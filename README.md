@@ -582,23 +582,27 @@ and `place(in:)` sets every node's position from it in the rect it's given,
 
 ```swift
 Column {
-    Item(heading, height: headingHeight, anchor: pt(0.5, 1))
+    Item(heading)
     Gap(.headingGap)
     Tiles(columns: columns, gap: sz(.tileGap)) {
         for tile in tiles { Item(tile, size: tileSize) }
     }
     Gap(.padding)
-    Item(closeButton, width: closeButton.width, height: .buttonHeight)
+    Item(closeButton)
 }
 .padding(top: .padding, bottom: .closeFoot)
 .place(in: sheetRect)
 ```
 
-- **Items** state the room they ask for, from tokens or a text block's
-  measured size; nodes are never measured. `Item` stands a node by its
-  anchor, read as it's placed (a label's alignment modes, a sprite's anchor
-  point, or the middle); `Item(size:place:)` hands its rect to a closure (a
-  backdrop, a card's face).
+- **Items** state the room they ask for; nodes are never measured (their
+  frames take in shadows, glows and running animations). A node that knows
+  its size adopts `LayoutSized` (`layoutSize`, and `layoutAnchor` if its
+  origin isn't its middle), so `Item(node)` needs nothing more; a
+  `TextBlockNode` does, from its measured lines. Any other node takes
+  `size:`, `width:` or `height:`, which also override. `Item` stands a node
+  by its anchor, read as it's placed (`layoutAnchor`, a label's alignment
+  modes, a sprite's anchor point, or the middle); `Item(size:place:)` hands
+  its rect to a closure (a backdrop, a card's face).
 - **Stacks:** `Column`, `Row`, `Tiles(columns:)` and `Overlay`, whose braces
   take `if`, `switch` and `for`. A stack's `gap` goes between neighbours, a
   `Gap` in between stands in for it, and `align` stands each item across

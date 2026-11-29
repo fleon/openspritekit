@@ -185,9 +185,10 @@ extension Layout {
 extension Layout {
     /// `node`, `size` big, standing in the middle of the room it's given,
     /// its position where `anchor` (a share of `size`) falls. By default,
-    /// read as it's placed: where a label's alignment modes put its text (a
-    /// baseline on the foot), a sprite's anchor point, or the middle, as a
-    /// container node draws round its origin.
+    /// read as it's placed: a `LayoutSized` node's `layoutAnchor`, where a
+    /// label's alignment modes put its text (a baseline on the foot), a
+    /// sprite's anchor point, or the middle, as a container node draws
+    /// round its origin.
     static func node(_ node: SKNode, size: CGSize, anchor: CGPoint? = nil) -> Layout {
         Layout(size: size) { room, _ in
             let anchor = anchor ?? defaultAnchor(of: node)
@@ -197,6 +198,7 @@ extension Layout {
     }
 
     private static func defaultAnchor(of node: SKNode) -> CGPoint {
+        if let anchor = (node as? LayoutSized)?.layoutAnchor { return anchor }
         if let label = node as? SKLabelNode {
             let x: CGFloat = switch label.horizontalAlignmentMode {
             case .left: 0

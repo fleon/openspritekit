@@ -72,22 +72,45 @@ public struct Overlay: LayoutItem {
     }
 }
 
-/// A node, `size` big, standing in the middle of the room it's given, its
-/// position where `anchor` (a share of `size`) falls. By default, read as
-/// it's placed: where a label's alignment modes put its text (a baseline on
-/// the foot), a sprite's anchor point, or the middle, as a container node
-/// draws round its origin.
+/// A node that knows the room it takes, so `Item(node)` needs no size: a
+/// game's button, its board, a text block. A size given to `Item` wins.
+public protocol LayoutSized: SKNode {
+    /// The room it asks for, read as the layout is made.
+    var layoutSize: CGSize { get }
+    /// Where its position falls in that room, as a share of it, read as it's
+    /// placed; nil (the default) for an item's usual default.
+    var layoutAnchor: CGPoint? { get }
+}
+
+extension LayoutSized {
+    public var layoutAnchor: CGPoint? { nil }
+}
+
+/// A node standing in the middle of the room it's given, its position where
+/// `anchor` (a share of its size) falls. By default, read as it's placed: a
+/// `LayoutSized` node's `layoutAnchor`, where a label's alignment modes put
+/// its text (a baseline on the foot), a sprite's anchor point, or the
+/// middle, as a container node draws round its origin.
 public struct Item: LayoutItem {
     public let layout: Layout
+
+    /// A node that knows its size (`LayoutSized`).
+    public init(_ node: some LayoutSized, anchor: CGPoint? = nil) {
+        layout = .node(node, size: node.layoutSize, anchor: anchor)
+    }
 
     public init(_ node: SKNode, size: CGSize, anchor: CGPoint? = nil) {
         layout = .node(node, size: size, anchor: anchor)
     }
 
-    /// A node where only its height counts (in a column) or only its width
-    /// (in a row).
-    public init(_ node: SKNode, width: CGFloat = 0, height: CGFloat = 0, anchor: CGPoint? = nil) {
+    /// A node where only its height counts (in a column), or its width too.
+    public init(_ node: SKNode, width: CGFloat = 0, height: CGFloat, anchor: CGPoint? = nil) {
         layout = .node(node, size: sz(width, height), anchor: anchor)
+    }
+
+    /// A node where only its width counts (in a row).
+    public init(_ node: SKNode, width: CGFloat, anchor: CGPoint? = nil) {
+        layout = .node(node, size: sz(width, 0), anchor: anchor)
     }
 
     /// Asks for `size` and hands `place` the rect it's given, whole: for

@@ -271,13 +271,15 @@ let package = Package(
             ],
             swiftSettings: settings
         ),
-        // Optional, adopted screen by screen: rows, columns, grids and
-        // overlays with gaps, padding and alignment, placed in a rect
-        // (`Layout`) instead of worked out position by position.
+        // Optional, adopted screen by screen: columns, rows, tiles and
+        // overlays with gaps, padding and alignment, written in a result
+        // builder and placed in a rect instead of worked out position by
+        // position. Text blocks (`PlatformSprite`) know their own size.
         .target(
             name: "PlatformLayout",
             dependencies: [
                 "PlatformCore",
+                "PlatformSprite",
                 .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
             ],
             swiftSettings: settings

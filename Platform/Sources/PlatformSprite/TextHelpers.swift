@@ -299,6 +299,9 @@ public final class TextBlockNode: SKNode {
     public let lineAdvance: CGFloat
     /// The lines, top first.
     public let lines: [SKLabelNode]
+    /// How far the block's top stands above its origin: 0 hung from its
+    /// top, the first line's ascent above its baseline otherwise.
+    public let topAboveOrigin: CGFloat
 
     public convenience init(
         _ text: String,
@@ -340,9 +343,17 @@ public final class TextBlockNode: SKNode {
         height = CGFloat(texts.count) * advance - lineSpacing
         width = texts.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
         self.font = font
+        let topBandMiddle = -font.baseline(.center, at: 0, band: band)
         let bandMiddle: CGFloat? = switch anchor {
-        case .top: -font.baseline(.center, at: 0, band: band)
+        case .top: topBandMiddle
         case .firstBaseline: nil
+        }
+        // Hung from its baseline, the top stands where the first baseline
+        // would stand below it hung from its top.
+        topAboveOrigin = switch anchor {
+        case .top: 0
+        case .firstBaseline:
+            -(textBlockBaselines(count: 1, advance: advance, lineSpacing: lineSpacing, bandMiddle: topBandMiddle).first ?? 0)
         }
         let baselines = textBlockBaselines(count: texts.count, advance: advance, lineSpacing: lineSpacing, bandMiddle: bandMiddle)
         lines = zip(texts, baselines).map { line, baseline in

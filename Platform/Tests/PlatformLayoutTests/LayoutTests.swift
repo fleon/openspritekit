@@ -2,6 +2,13 @@ import Foundation
 import Testing
 import SpriteKitShim
 @testable import PlatformLayout
+import PlatformSprite
+
+/// A node that says its own size and where it hangs, as a game's button would.
+private final class Badge: SKNode, LayoutSized {
+    var layoutSize: CGSize { sz(40, 20) }
+    var layoutAnchor: CGPoint? = pt(0, 1)
+}
 
 struct LayoutTests {
     private let room = rect(-100, -200, 200, 400)
@@ -256,6 +263,38 @@ struct LayoutTests {
         }
         #expect(column.size == sz(10, 40))
     }
+
+    /// `Item(node)` takes a `LayoutSized` node's size, and its anchor as
+    /// it's placed; a size given wins.
+    @Test func aSizedNodeNeedsNoSize() {
+        let badge = Badge()
+        let item = Item(badge)
+        #expect(item.size == sz(40, 20))
+        badge.layoutAnchor = pt(0.5, 0.5)
+        item.place(in: rect(0, 0, 40, 20))
+        #expect(badge.position == pt(20, 10))
+        badge.layoutAnchor = pt(0, 1)
+        Item(badge, height: 30).place(in: rect(0, 0, 0, 30))
+        #expect(badge.position == pt(0, 30))
+    }
+
+    #if canImport(UIKit)
+    /// A text block asks for its measured lines and hangs by its alignment
+    /// from its top, or from its first baseline that far below it.
+    @Test func aTextBlockKnowsItsSize() {
+        for anchor in [TextBlockNode.Anchor.top, .firstBaseline] {
+            let block = TextBlockNode(
+                "Two words", maxWidth: 1000, font: .systemFont(ofSize: 20), color: .white,
+                alignment: .left, anchor: anchor)
+            let item = Item(block)
+            #expect(item.size == sz(block.width, block.height))
+            item.place(in: rect(0, 0, block.width, block.height))
+            #expect(abs(block.position.x) < 1e-9)
+            #expect(abs(block.position.y + block.topAboveOrigin - block.height) < 1e-9)
+            #expect((anchor == .top) == (block.topAboveOrigin == 0))
+        }
+    }
+    #endif
 
     @Test func placingLeavesRunningActionsAlone() {
         let a = SKNode()
