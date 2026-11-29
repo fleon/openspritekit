@@ -7,7 +7,14 @@ import UIKit
 #endif
 @_exported import PlatformCore
 
-/// A screen's arrangement, said once: rows and columns with gaps, grids,
+/// What every item in a layout is: a node, a stack, a space, or one of
+/// those with a modifier on it. `Column`, `Row`, `Tiles`, `Overlay`,
+/// `Item`, `Gap` and `Spacer` are items; a modifier makes a `Layout`.
+public protocol LayoutItem {
+    var layout: Layout { get }
+}
+
+/// A screen's arrangement, said once: rows and columns with gaps, tiles,
 /// overlays, padding and alignment, placed in a rect (one of
 /// `SceneLayout`'s, or a card's own) instead of worked out position by
 /// position.
@@ -19,17 +26,19 @@ import UIKit
 ///
 /// Rows run from the reading direction's leading edge, and `leading` and
 /// `trailing` mirror in a right-to-left language. Nothing grows or wraps
-/// except spaces: `space(_:scales:)` and `spacer(_:)` take up or give back
-/// a stack's spare room.
+/// except spaces: a scaled `Gap` and a `Spacer` take up or give back a
+/// stack's spare room.
 ///
-///     Layout.column([
-///         .node(title, size: sz(.titleWidth, .titleHeight), anchor: pt(0.5, 1)),
-///         .grid(tiles.map { .node($0, size: .tileSize) }, columns: 2, gap: sz(.tileGap)),
-///     ], gap: .listGap)
+///     Column(gap: .listGap) {
+///         Item(title, height: .titleHeight, anchor: pt(0.5, 1))
+///         Tiles(columns: 2, gap: sz(.tileGap)) {
+///             for tile in tiles { Item(tile, size: .tileSize) }
+///         }
+///     }
 ///     .padding(top: .titleGap)
 ///     .aligned(.center, .top)
 ///     .place(in: layout.contentRect)
-public struct Layout {
+public struct Layout: LayoutItem {
     /// The room the item asks for, padding included.
     public let size: CGSize
     /// How a space stretches along its stack; nil for everything else.
@@ -42,10 +51,17 @@ public struct Layout {
         self.placer = placer
     }
 
+    public var layout: Layout { self }
+}
+
+extension LayoutItem {
+    /// The room the item asks for, padding included.
+    public var size: CGSize { layout.size }
+
     /// Places the item, and all it holds, in `rect`: an item with nothing
     /// that stretches stands in the middle of it at its own size.
     public func place(in rect: CGRect, direction: LayoutDirection = .current) {
-        placer(rect, direction)
+        layout.placer(rect, direction)
     }
 }
 
@@ -167,28 +183,21 @@ extension Layout {
 // MARK: - Leaves
 
 extension Layout {
-    /// `node`, `size` big, standing in the middle of the room it's given.
-    /// Its position goes where `anchor` (a share of `size`) falls: by
-    /// default a sprite's anchor point, read as it's placed, else the
-    /// middle, as a container node draws round its origin.
-    public static func node(_ node: SKNode, size: CGSize, anchor: CGPoint? = nil) -> Layout {
+    /// `node`, `size` big, standing in the middle of the room it's given,
+    /// its position where `anchor` (a share of `size`) falls. By default,
+    /// read as it's placed: where a label's alignment modes put its text (a
+    /// baseline on the foot), a sprite's anchor point, or the middle, as a
+    /// container node draws round its origin.
+    static func node(_ node: SKNode, size: CGSize, anchor: CGPoint? = nil) -> Layout {
         Layout(size: size) { room, _ in
-            let anchor = anchor ?? (node as? SKSpriteNode)?.anchorPoint ?? pt(0.5, 0.5)
+            let anchor = anchor ?? defaultAnchor(of: node)
             let frame = room.aligning(size, .center, .center)
             node.position = pt(frame.minX + anchor.x * size.width, frame.minY + anchor.y * size.height)
         }
     }
 
-    /// `node` where only its height counts (in a column) or only its width
-    /// (in a row).
-    public static func node(_ node: SKNode, width: CGFloat = 0, height: CGFloat = 0, anchor: CGPoint? = nil) -> Layout {
-        self.node(node, size: sz(width, height), anchor: anchor)
-    }
-
-    /// `label`, `size` big, its position where its alignment modes put the
-    /// text, read as it's placed (a baseline stands on the foot).
-    public static func label(_ label: SKLabelNode, size: CGSize) -> Layout {
-        Layout(size: size) { room, _ in
+    private static func defaultAnchor(of node: SKNode) -> CGPoint {
+        if let label = node as? SKLabelNode {
             let x: CGFloat = switch label.horizontalAlignmentMode {
             case .left: 0
             case .right: 1
@@ -199,27 +208,27 @@ extension Layout {
             case .top: 1
             default: 0
             }
-            let frame = room.aligning(size, .center, .center)
-            label.position = pt(frame.minX + x * size.width, frame.minY + y * size.height)
+            return pt(x, y)
         }
+        return (node as? SKSpriteNode)?.anchorPoint ?? pt(0.5, 0.5)
     }
 
     /// Asks for `size` and hands `place` the rect it's given, whole: for
     /// what's sized to its room (a backdrop, a card's face) or placed by
     /// rules of its own.
-    public static func custom(size: CGSize = .zero, _ place: @escaping (CGRect) -> Void) -> Layout {
+    static func custom(size: CGSize = .zero, _ place: @escaping (CGRect) -> Void) -> Layout {
         Layout(size: size) { room, _ in place(room) }
     }
 
     /// `length` of room along a stack, in place of its gap.
-    public static func space(_ length: CGFloat) -> Layout {
+    static func space(_ length: CGFloat) -> Layout {
         Layout(size: sz(length), flex: Flex(natural: length, minimum: length, maximum: length, weight: 0)) { _, _ in }
     }
 
     /// `length` of room along a stack that grows to fill the stack's spare
     /// room, or gives it back where it's short, by a factor within
     /// `scales`. A stack's scaled spaces keep their proportions.
-    public static func space(_ length: CGFloat, scales: ClosedRange<CGFloat>) -> Layout {
+    static func space(_ length: CGFloat, scales: ClosedRange<CGFloat>) -> Layout {
         Layout(
             size: sz(length),
             flex: Flex(natural: length, minimum: length * scales.lowerBound, maximum: length * scales.upperBound, weight: length)
@@ -229,7 +238,7 @@ extension Layout {
     /// Room that takes a share of a stack's spare room, `weight` against
     /// the stack's other spacers: spacers at both ends and between spread a
     /// row evenly. Never less than `minimum`.
-    public static func spacer(_ weight: CGFloat = 1, minimum: CGFloat = 0) -> Layout {
+    static func spacer(_ weight: CGFloat = 1, minimum: CGFloat = 0) -> Layout {
         Layout(size: sz(minimum), flex: Flex(natural: minimum, minimum: minimum, maximum: .infinity, weight: weight)) { _, _ in }
     }
 }
@@ -241,7 +250,7 @@ extension Layout {
     /// gap), each standing across the column as `align` says: by default
     /// given the column's whole width, in the middle of which an item that
     /// doesn't stretch stands.
-    public static func column(_ items: [Layout], gap: CGFloat = 0, align: Layout.Horizontal = .fill) -> Layout {
+    static func column(_ items: [Layout], gap: CGFloat = 0, align: Layout.Horizontal = .fill) -> Layout {
         stack(items, vertical: true, gap: gap) { room, size, direction in
             room.aligning(size, align, .fill, direction: direction)
         }
@@ -251,14 +260,14 @@ extension Layout {
     /// stands in for the gap), each standing across the row as `align` says:
     /// by default given the row's whole height, so a column in it can
     /// stretch its spaces.
-    public static func row(_ items: [Layout], gap: CGFloat = 0, align: Layout.Vertical = .fill) -> Layout {
+    static func row(_ items: [Layout], gap: CGFloat = 0, align: Layout.Vertical = .fill) -> Layout {
         stack(items, vertical: false, gap: gap) { room, size, direction in
             room.aligning(size, .fill, align, direction: direction)
         }
     }
 
     /// `items` one over another in the same rect, as big as the biggest.
-    public static func overlay(_ items: [Layout]) -> Layout {
+    static func overlay(_ items: [Layout]) -> Layout {
         let size = sz(items.map(\.size.width).max() ?? 0, items.map(\.size.height).max() ?? 0)
         return Layout(size: size) { room, direction in
             for item in items { item.placer(room, direction) }
@@ -268,7 +277,7 @@ extension Layout {
     /// `items` in `columns` across, filled a row at a time from the leading
     /// top corner, each cell as big as the biggest item and `gap` apart
     /// (across, then down). A short last row starts at the leading edge.
-    public static func grid(_ items: [Layout], columns: Int, gap: CGSize = .zero) -> Layout {
+    static func grid(_ items: [Layout], columns: Int, gap: CGSize = .zero) -> Layout {
         let columns = max(1, columns)
         let cell = sz(items.map(\.size.width).max() ?? 0, items.map(\.size.height).max() ?? 0)
         let across = min(columns, items.count)
@@ -331,21 +340,23 @@ extension Layout {
 
 // MARK: - Modifiers
 
-extension Layout {
+extension LayoutItem {
     /// Stands the item at its own size in its room, as `horizontal` and
     /// `vertical` say, rather than in the middle (or across the whole of
     /// it, where they `fill`).
     public func aligned(_ horizontal: Layout.Horizontal = .center, _ vertical: Layout.Vertical = .center) -> Layout {
-        Layout(size: size, flex: flex) { room, direction in
-            placer(room.aligning(size, horizontal, vertical, direction: direction), direction)
+        let item = layout
+        return Layout(size: item.size, flex: item.flex) { room, direction in
+            item.placer(room.aligning(item.size, horizontal, vertical, direction: direction), direction)
         }
     }
 
     /// Keeps `insets` of room round the item.
     public func padding(_ insets: Layout.Insets) -> Layout {
-        let padded = sz(size.width + insets.leading + insets.trailing, size.height + insets.top + insets.bottom)
+        let item = layout
+        let padded = sz(item.size.width + insets.leading + insets.trailing, item.size.height + insets.top + insets.bottom)
         return Layout(size: padded) { room, direction in
-            placer(room.inset(by: insets, direction: direction), direction)
+            item.placer(room.inset(by: insets, direction: direction), direction)
         }
     }
 
@@ -360,8 +371,9 @@ extension Layout {
     /// Asks for `width` and `height` in place of the item's own (each where
     /// given); the item stands in the middle of what it's then given.
     public func frame(width: CGFloat? = nil, height: CGFloat? = nil) -> Layout {
-        Layout(size: sz(width ?? size.width, height ?? size.height)) { room, direction in
-            placer(room, direction)
+        let item = layout
+        return Layout(size: sz(width ?? item.size.width, height ?? item.size.height)) { room, direction in
+            item.placer(room, direction)
         }
     }
 
@@ -369,7 +381,8 @@ extension Layout {
     /// (a board, a track): where the item itself stands is still its
     /// parent's to say.
     public func direction(_ direction: LayoutDirection) -> Layout {
-        Layout(size: size, flex: flex) { room, _ in placer(room, direction) }
+        let item = layout
+        return Layout(size: item.size, flex: item.flex) { room, _ in item.placer(room, direction) }
     }
 }
 
