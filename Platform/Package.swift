@@ -49,6 +49,7 @@ let package = Package(
         .library(name: "PlatformAndroid", targets: ["PlatformAndroid"]),
         .library(name: "PlatformAndroidHost", targets: ["PlatformAndroidHost"]),
         .library(name: "PlatformSprite", targets: ["PlatformSprite"]),
+        .library(name: "PlatformLayout", targets: ["PlatformLayout"]),
         .library(name: "PlatformGameCenter", targets: ["PlatformGameCenter"]),
         .library(name: "PlatformStore", targets: ["PlatformStore"]),
         .library(name: "PlatformShare", targets: ["PlatformShare"]),
@@ -267,6 +268,25 @@ let package = Package(
                 "PlatformSprite",
                 "Macros",
                 .product(name: "SpriteKitShim", package: "spritekit-android"),
+            ],
+            swiftSettings: settings
+        ),
+        // Optional, adopted screen by screen: rows, columns, grids and
+        // overlays with gaps, padding and alignment, placed in a rect
+        // (`Layout`) instead of worked out position by position.
+        .target(
+            name: "PlatformLayout",
+            dependencies: [
+                "PlatformCore",
+                .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
+            ],
+            swiftSettings: settings
+        ),
+        .testTarget(
+            name: "PlatformLayoutTests",
+            dependencies: [
+                "PlatformLayout",
+                .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
             ],
             swiftSettings: settings
         ),

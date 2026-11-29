@@ -91,6 +91,7 @@ IDs, achievement IDs, constants), and the module does the rest.
 | --- | --- |
 | `PlatformCore` | Geometry shorthands, timing curves and eased `SKAction`s, a node added at its z-position in one line, action keys as an enum, seeded randomness you can replay, a launch-argument reader for debug switches, notification observers removed together (`ObserverBag`), stepping through an enum's cases (`index`, `next()`, `previous()`) |
 | `PlatformSprite` | A texture cache and sprite helpers, path and label builders, colours, text and font handling, SVG paths drawn as icons, shape sprites without `SKShapeNode`, scenes built off the main thread behind a loading screen, a studio's launch splash, safe-area layout, localization, debug markers |
+| `PlatformLayout` | Optional, adopted a screen at a time: rows, columns, grids and overlays with gaps, padding and alignment, placed in `SceneLayout`'s rects, so positions stop being arithmetic and mirror for right-to-left languages |
 | `PlatformAudio` | Sound effects, and a soundtrack that loops seamlessly, crossfades between tracks, ducks for a jingle, and follows only the game's music switch, whatever other apps play |
 | `PlatformStore` | In-app purchases (StoreKit 2, or Play Billing): products, entitlements, restores, promoted purchases |
 | `PlatformGameCenter` | Sign-in, achievements and leaderboards that catch up from saved progress (GameKit, or Play Games) |
@@ -227,7 +228,9 @@ Platform/            The platform code games share, on Apple platforms and
                      soundtrack), `PlatformSprite` (the texture cache and
                      sprite helpers, colours, text and fonts, SVG paths and
                      icons, shape sprites, scene loading, localization,
-                     debug markers), `PlatformDevice` (haptics, rating
+                     debug markers), `PlatformLayout` (rows, columns,
+                     grids and overlays placed in a rect; optional),
+                     `PlatformDevice` (haptics, rating
                      prompts, play time), `PlatformSync` (synced saved
                      data), `PlatformAndroid` (Android's Play and device
                      wiring), `PlatformAndroidHost` (what a game's Android
@@ -570,6 +573,52 @@ decides, it hands in:
   as its zero when the key isn't given. It reads the enclosing type's static
   `reader`, or the expression `reader:` names, and diagnoses a type it can't
   read, which keeps a hand-written getter.
+### Layout (`PlatformLayout`)
+
+Optional: a game links it and moves a screen onto it when it next works on
+that screen. `Layout` says a screen's arrangement once, and `place(in:)`
+sets every node's position from it in the rect it's given, `SceneLayout`'s
+or a card's own:
+
+```swift
+Layout.column([
+    .node(heading, height: headingHeight, anchor: pt(0.5, 1)),
+    .space(.headingGap),
+    .grid(tiles.map { .node($0, size: tileSize) }, columns: columns, gap: sz(.tileGap)),
+    .space(.padding),
+    .node(closeButton, width: closeButton.width, height: .buttonHeight),
+])
+.padding(top: .padding, bottom: .closeFoot)
+.place(in: sheetRect)
+```
+
+- **Items** state the room they ask for, from tokens or a text block's
+  measured size; nodes are never measured. `node` stands a node by its
+  anchor (a sprite's anchor point, read as it's placed), `label` by its
+  alignment modes, and `custom` hands its rect to a closure (a backdrop, a
+  card's face).
+- **Containers:** `column`, `row`, `grid` and `overlay`. A stack's `gap`
+  goes between neighbours, a `space` in between stands in for it, and
+  `align` stands each item across the stack (by default each gets the whole
+  width or height and stands in its middle). `size` is the whole thing's
+  size, so a card's face is drawn from the same description its content is
+  placed by.
+- **Stretching:** only spaces stretch. `space(_:scales:)` grows into a
+  stack's spare room or gives it back where it's short, within a factor of
+  its length; `spacer(_:)` takes a weighted share of what's spare, so
+  spacers at both ends and between spread a row evenly. Items don't grow or
+  wrap.
+- **Modifiers:** `aligned`, `padding`, `frame` and `direction`.
+- **Direction:** rows run from the leading edge, and `leading`, `trailing`
+  and padding mirror with `LayoutDirection.current`. `direction(_:)` keeps
+  a board's or a track's contents as drawn, while where it stands is still
+  its parent's to say. `left` and `right` are physical.
+- **When:** on load and when `SceneLayout` changes, never per frame.
+  Placing sets resting positions and leaves running actions alone.
+
+Round buttons in the screen's corners stay with `SceneLayout`'s helpers
+(`cornerButtonCenter`, the rail); `Layout` places what stands between them.
+
 ### Haptics, ratings and play time (`PlatformDevice`)
 
 `HapticsManager` plays UIKit's kinds of feedback (`lightImpact()`,
