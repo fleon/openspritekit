@@ -4,6 +4,8 @@ import Foundation
 import Android
 #elseif canImport(Glibc)
 import Glibc
+#elseif os(Windows)
+import WinSDK
 #endif
 
 /// Which thread the game is allowed to call itself the main one on.
@@ -45,7 +47,11 @@ import Glibc
 public enum MainThread {
     /// The thread the game runs on, once it has said so. Read by
     /// `_CFIsMainThread` below, which is why it is not private.
+    #if os(Windows)
+    nonisolated(unsafe) static var claimed: DWORD?
+    #else
     nonisolated(unsafe) static var claimed: pthread_t?
+    #endif
 
     /// Whether the claim has been made and took.
     public private(set) nonisolated(unsafe) static var isClaimed = false
@@ -54,13 +60,29 @@ public enum MainThread {
     /// early as the process can.
     @discardableResult
     public static func claim() -> Bool {
+        #if os(Windows)
+        claimed = GetCurrentThreadId()
+        #else
         claimed = pthread_self()
+        #endif
         isClaimed = Thread.isMainThread
         return isClaimed
     }
+
+    /// A key for the calling thread, unique among the threads alive.
+    public static var currentThreadKey: UInt {
+        #if os(Windows)
+        UInt(GetCurrentThreadId())
+        #else
+        UInt(bitPattern: pthread_self())
+        #endif
+    }
 }
 
-#if !canImport(Darwin)
+// On Windows the desktop shell runs the game on the process's first thread,
+// which is CoreFoundation's main thread already, and a DLL can't take another's
+// symbol's place this way.
+#if !canImport(Darwin) && !os(Windows)
 /// Stands in for CoreFoundation's own, as `MainThread` explains. Before a
 /// claim it answers the same way CoreFoundation's does.
 @_cdecl("_CFIsMainThread")

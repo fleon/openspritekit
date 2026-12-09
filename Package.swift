@@ -24,8 +24,9 @@ import PackageDescription
 // package as "spritekit-android").
 // Where the shim stands in for Apple's frameworks, as in Platform/: a native
 // macOS build is the host the tests run on; iPhone, iPad, Apple TV and the
-// Mac app (Catalyst) build the passthrough.
-let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: [.android, .linux, .macOS]))
+// Mac app (Catalyst) build the passthrough. Windows builds the shim too, for
+// the desktop shell (`Desktop/`).
+let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: [.android, .linux, .macOS, .windows]))
 let v5 = SwiftSetting.swiftLanguageMode(.v5)
 // SpriteKit's nodes and UIKit's views are main-actor isolated, as on Apple
 // (they descend from `UIResponder`), so the tests that build scenes run on

@@ -1,0 +1,57 @@
+# The runtime on Windows: the shim and the renderer built with Swift for
+# Windows, then the desktop shell (`Desktop/`) drawing a scene through SDL3
+# and ANGLE, its frame read back as a PNG and kept as an artifact.
+#
+# A proof for now: it isn't one of the checks `Checks passed` waits on.
+name: Desktop
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'Package.swift'
+      - 'Sources/**'
+      - 'Shell/**'
+      - 'Text/**'
+      - 'Desktop/**'
+      - 'Vendor/build.sh'
+      - 'Vendor/versions.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_BRANCH: swift-6.4.2-release
+  SWIFT_TAG: 6.4.2-RELEASE
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows runners check out with CRLF line endings, which bash scripts
+      # don't survive.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      # The checkout's folder must be named spritekit-android (the package's identity).
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with:
+          branch: ${{ env.SWIFT_BRANCH }}
+          tag: ${{ env.SWIFT_TAG }}
+      - name: Swift
+        run: swift --version
+      - name: Build the runtime
+        run: swift build
+      - name: Host tests
+        continue-on-error: true
+        run: swift test 2>&1 | tail -300

@@ -68,7 +68,7 @@ open class SKShader: @unchecked Sendable {
 
     private static func noteMade(_ shader: SKShader) {
         guard !Thread.isMainThread else { return }
-        let thread = UInt(bitPattern: pthread_self())
+        let thread = MainThread.currentThreadKey
         made.withLock { made in
             var list = made[thread] ?? []
             if list.count >= madeLimit { list.removeAll { $0.shader == nil } }
@@ -80,7 +80,7 @@ open class SKShader: @unchecked Sendable {
 
     /// The shaders made on the calling thread since it last asked, still alive.
     public static func takeMadeOnThisThread() -> [SKShader] {
-        let thread = UInt(bitPattern: pthread_self())
+        let thread = MainThread.currentThreadKey
         let list = made.withLock { $0.removeValue(forKey: thread) ?? [] }
         return list.compactMap(\.shader)
     }
