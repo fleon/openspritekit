@@ -2203,8 +2203,8 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         glBindBuffer(indexTarget, ebo)
         let stores = (stagedVertexCapacity, stagedIndexCapacity)
         if !RenderPoison.stream || stagedStores != stores {
-            glBufferData(vertexTarget, stagedVertexCapacity, nil, GLenum(GL_STREAM_DRAW))
-            glBufferData(indexTarget, stagedIndexCapacity, nil, GLenum(GL_STREAM_DRAW))
+            glBufferData(vertexTarget, GLsizeiptr(stagedVertexCapacity), nil, GLenum(GL_STREAM_DRAW))
+            glBufferData(indexTarget, GLsizeiptr(stagedIndexCapacity), nil, GLenum(GL_STREAM_DRAW))
             stagedStores = stores
         }
 
@@ -2227,7 +2227,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
     private func map(_ target: GLenum, bytes: Int) -> UnsafeMutableRawPointer? {
         streamMaps += 1
         let access = GLbitfield(GL_MAP_WRITE_BIT) | GLbitfield(GL_MAP_INVALIDATE_BUFFER_BIT)
-        return glMapBufferRange(target, 0, bytes, access)
+        return glMapBufferRange(target, 0, GLsizeiptr(bytes), access)
     }
 
     /// Labels and shapes made into their coverage runs, ahead of the
@@ -2366,12 +2366,12 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         glBindBuffer(indexTarget, dynamicEBO)
         streamMaps += 2
         vertices.withUnsafeBytes { source in
-            glBufferData(vertexTarget, source.count, source.baseAddress, GLenum(GL_STREAM_DRAW))
+            glBufferData(vertexTarget, GLsizeiptr(source.count), source.baseAddress, GLenum(GL_STREAM_DRAW))
         }
         var rebased = [UInt32](repeating: 0, count: indices.count)
         rebased.withUnsafeMutableBytes { StreamWriter.rebase(indices, by: 0, into: $0.baseAddress!) }
         rebased.withUnsafeBytes { source in
-            glBufferData(indexTarget, source.count, source.baseAddress, GLenum(GL_STREAM_DRAW))
+            glBufferData(indexTarget, GLsizeiptr(source.count), source.baseAddress, GLenum(GL_STREAM_DRAW))
         }
         glBindBuffer(vertexTarget, 0)
         glBindBuffer(indexTarget, 0)
