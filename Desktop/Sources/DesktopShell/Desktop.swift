@@ -136,11 +136,12 @@ public enum Desktop {
 
             var event = SDL_Event()
             while SDL_PollEvent(&event) {
-                switch event.type {
-                case SDL_EVENT_QUIT.rawValue, SDL_EVENT_TERMINATING.rawValue:
+                // SDL's event types are a C enum, `Int32` under MSVC.
+                switch SDL_EventType(rawValue: SDL_EventType.RawValue(truncatingIfNeeded: event.type)) {
+                case SDL_EVENT_QUIT, SDL_EVENT_TERMINATING:
                     Log.info("shutting down")
                     running = false
-                case SDL_EVENT_KEY_DOWN.rawValue:
+                case SDL_EVENT_KEY_DOWN:
                     let key = event.key
                     // Escape is the game's Back, as Android's back button is.
                     if key.scancode == SDL_SCANCODE_ESCAPE {
@@ -149,16 +150,16 @@ public enum Desktop {
                         // SDL's scancodes are HID usages, as UIKit's are.
                         _ = renderer.receive(.key(usage: Int(key.scancode.rawValue), modifiers: modifierFlags(key.mod)))
                     }
-                case SDL_EVENT_TEXT_INPUT.rawValue:
+                case SDL_EVENT_TEXT_INPUT:
                     if let text = event.text.text { _ = renderer.receive(.text(String(cString: text))) }
-                case SDL_EVENT_FINGER_DOWN.rawValue,
-                     SDL_EVENT_FINGER_MOTION.rawValue,
-                     SDL_EVENT_FINGER_UP.rawValue,
-                     SDL_EVENT_FINGER_CANCELED.rawValue:
+                case SDL_EVENT_FINGER_DOWN,
+                     SDL_EVENT_FINGER_MOTION,
+                     SDL_EVENT_FINGER_UP,
+                     SDL_EVENT_FINGER_CANCELED:
                     renderer.receive(touchEvent(event.tfinger))
-                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED.rawValue,
-                     SDL_EVENT_WINDOW_DISPLAY_CHANGED.rawValue,
-                     SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED.rawValue:
+                case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED,
+                     SDL_EVENT_WINDOW_DISPLAY_CHANGED,
+                     SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                     let updated = drawableSize(of: window)
                     if updated != size {
                         size = updated
@@ -170,9 +171,9 @@ public enum Desktop {
                         metrics = updatedMetrics
                         renderer.windowMetricsDidChange(metrics)
                     }
-                case SDL_EVENT_WINDOW_MINIMIZED.rawValue:
+                case SDL_EVENT_WINDOW_MINIMIZED:
                     renderer.applicationStateDidChange(active: false)
-                case SDL_EVENT_WINDOW_RESTORED.rawValue:
+                case SDL_EVENT_WINDOW_RESTORED:
                     renderer.applicationStateDidChange(active: true)
                 default:
                     break

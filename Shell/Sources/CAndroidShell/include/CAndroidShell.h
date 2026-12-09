@@ -16,6 +16,9 @@
 #ifdef __ANDROID__
 #include <android/log.h>
 #else
+/* `SDL_SetMainReady`, for a desktop `main` that isn't SDL's. */
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL_main.h>
 /* The desktop's log takes Android's priorities (`desktop.c`). */
 typedef enum android_LogPriority {
     ANDROID_LOG_UNKNOWN = 0,
