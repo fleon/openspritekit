@@ -29,7 +29,7 @@ enum SceneDump {
         guard !first || value != "0", let scene = view.scene else { return }
         lines = ["dump \(value): \(type(of: scene)) \(scene.size)", GLESBackend.controller?.debugSummary ?? ""]
         walk(scene, depth: 0)
-        let cache = SDL_GetAndroidCachePath().map { String(cString: $0) } ?? NSTemporaryDirectory()
+        let cache = ShellPaths.cache ?? NSTemporaryDirectory()
         let path = cache + "/scene-dump.txt"
         try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
         Log.info("dump \(value): \(lines.count) nodes in \(path)")

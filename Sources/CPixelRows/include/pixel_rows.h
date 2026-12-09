@@ -8,7 +8,7 @@
 /// its `stride` bytes; `out` (`stride` x `height` bytes) gets the rows.
 /// `channels` is the bytes a pixel, the distance to the left neighbour.
 /// Returns the first row with a filter PNG doesn't define, or -1.
-long pixel_rows_unfilter(const uint8_t *raw, uint8_t *out, size_t stride, size_t height, size_t channels);
+ptrdiff_t pixel_rows_unfilter(const uint8_t *raw, uint8_t *out, size_t stride, size_t height, size_t channels);
 
 /// Straight RGBA8 premultiplied in place, `bytes` long (a whole number of
 /// pixels): each colour times its alpha, rounded to nearest.

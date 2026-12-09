@@ -50,8 +50,8 @@ public enum ResourceBundle {
     /// Installs the providers. Call once, before the first scene builds.
     public static func install(folder rule: @escaping FolderRule = defaultFolder) {
         folder = rule
-        guard let path = SDL_GetAndroidCachePath().map({ String(cString: $0) }) else {
-            Log.error("no Android cache path — nothing can be read from Bundle.main")
+        guard let path = ShellPaths.cache else {
+            Log.error("no cache path — nothing can be read from Bundle.main")
             return
         }
         cache = URL(fileURLWithPath: path).appendingPathComponent("bundle")

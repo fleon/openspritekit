@@ -12,6 +12,19 @@ import Glibc
 /// they are touched, so a large font costs what is drawn from it, not its
 /// size.
 enum MappedFile {
+    #if os(Windows)
+    // No mmap: the file read whole into memory of its own, freed by `unmap`.
+    static func map(_ path: String) -> UnsafeRawBufferPointer? {
+        guard let data = FileManager.default.contents(atPath: path), !data.isEmpty else { return nil }
+        let bytes = UnsafeMutableRawBufferPointer.allocate(byteCount: data.count, alignment: 16)
+        data.copyBytes(to: bytes)
+        return UnsafeRawBufferPointer(bytes)
+    }
+
+    static func unmap(_ bytes: UnsafeRawBufferPointer) {
+        bytes.deallocate()
+    }
+    #else
     static func map(_ path: String) -> UnsafeRawBufferPointer? {
         let descriptor = open(path, O_RDONLY)
         guard descriptor >= 0 else { return nil }
@@ -29,5 +42,6 @@ enum MappedFile {
     static func unmap(_ bytes: UnsafeRawBufferPointer) {
         if let base = bytes.baseAddress { munmap(UnsafeMutableRawPointer(mutating: base), bytes.count) }
     }
+    #endif
 }
 #endif

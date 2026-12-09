@@ -1,4 +1,6 @@
+#if canImport(Android)
 import Android
+#endif
 import Foundation
 import ShellCore
 import SpriteKitShim
@@ -31,6 +33,9 @@ nonisolated struct LaunchTimings {
     /// Seconds since this process started: `/proc/self/stat`'s start time
     /// (clock ticks since boot) against the boot clock, else none.
     private static func processAge() -> TimeInterval {
+        #if !canImport(Android)
+        return 0
+        #else
         guard let stat = try? String(contentsOfFile: "/proc/self/stat", encoding: .utf8),
               let close = stat.lastIndex(of: ")") else { return 0 }
         // Fields after the command's closing parenthesis start at the third
@@ -41,6 +46,7 @@ nonisolated struct LaunchTimings {
         var now = timespec()
         clock_gettime(CLOCK_BOOTTIME, &now)
         return max(0, Double(now.tv_sec) + Double(now.tv_nsec) / 1_000_000_000 - started)
+        #endif
     }
 
     /// A touch, key or button pressed.

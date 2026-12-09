@@ -6,7 +6,7 @@
 // In C rather than Swift: a debug build compiles Swift's per-byte loops
 // without optimisation, which took seconds an image a few thousand pixels
 // on a side, where unoptimised C takes a fraction of one.
-long pixel_rows_unfilter(const uint8_t *raw, uint8_t *out, size_t stride, size_t height, size_t channels) {
+ptrdiff_t pixel_rows_unfilter(const uint8_t *raw, uint8_t *out, size_t stride, size_t height, size_t channels) {
     size_t lead = channels < stride ? channels : stride;
     for (size_t y = 0; y < height; y++) {
         uint8_t filter = raw[y * (stride + 1)];
@@ -47,7 +47,7 @@ long pixel_rows_unfilter(const uint8_t *raw, uint8_t *out, size_t stride, size_t
             }
             break;
         default:
-            return (long)y;
+            return (ptrdiff_t)y;
         }
     }
     return -1;

@@ -28,12 +28,15 @@ permissions:
 env:
   SWIFT_BRANCH: swift-6.4.2-release
   SWIFT_TAG: 6.4.2-RELEASE
+  # SDL3, ANGLE (GLES 3 and EGL over Direct3D 11) and zlib, from vcpkg.
+  VCPKG_PORTS: sdl3 angle zlib
+  VCPKG_ROOT_OUT: C:/vcpkg-desktop
 
 jobs:
   windows:
     name: Windows
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -52,6 +55,72 @@ jobs:
         run: swift --version
       - name: Build the runtime
         run: swift build
+
+      # MSVC for FreeType and HarfBuzz, and vcpkg's ports.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: actions/cache@v4
+        id: vcpkg-cache
+        with:
+          path: ${{ env.VCPKG_ROOT_OUT }}
+          key: vcpkg-${{ runner.os }}-sdl3-angle-zlib-v1
+      - name: SDL3, ANGLE and zlib
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        run: |
+          vcpkg="$(cygpath -u "$VCPKG_INSTALLATION_ROOT")"
+          git -C "$vcpkg" pull --quiet
+          cmd //c "$VCPKG_INSTALLATION_ROOT\\bootstrap-vcpkg.bat" -disableMetrics
+          # shellcheck disable=SC2086
+          "$vcpkg/vcpkg" install $VCPKG_PORTS --triplet x64-windows --x-install-root="$VCPKG_ROOT_OUT" --clean-after-build
+      - name: What vcpkg installed
+        run: |
+          ls "$VCPKG_ROOT_OUT/x64-windows/lib" "$VCPKG_ROOT_OUT/x64-windows/bin"
+          ls "$VCPKG_ROOT_OUT/x64-windows/include"
+      - uses: actions/cache@v4
+        id: vendor-cache
+        with:
+          path: |
+            Vendor/src/*.tar.xz
+            Vendor/out/windows
+          key: vendor-windows-${{ hashFiles('Vendor/versions.sh', 'Vendor/build.sh') }}
+      - name: FreeType and HarfBuzz for Windows
+        if: steps.vendor-cache.outputs.cache-hit != 'true'
+        env:
+          CC: cl
+          CXX: cl
+        run: Vendor/build.sh windows
+
+      - name: Build the desktop shell and its demo
+        run: |
+          prefix="$VCPKG_ROOT_OUT/x64-windows"
+          # zlib's import library, under the name the CZlib module links.
+          cp "$prefix/lib/zlib.lib" "$prefix/lib/z.lib"
+          PKG_CONFIG_PATH="$(cygpath -m "$PWD/Vendor/out/windows/lib/pkgconfig")" \
+            swift build --package-path Desktop --product DesktopDemo \
+              -Xcc -I"$prefix/include" -Xswiftc -L"$prefix/lib"
+      - name: Run the demo
+        run: |
+          prefix="$VCPKG_ROOT_OUT/x64-windows"
+          bin="$(swift build --package-path Desktop --show-bin-path)"
+          cp "$prefix"/bin/*.dll "$bin/"
+          mkdir -p "$bin/fonts"
+          cp Text/Tests/Fixtures/Fonts/Montserrat.ttf "$bin/fonts/"
+          mkdir -p out
+          cd "$bin"
+          status=0
+          timeout 300 ./DesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/frame.png" -QuitAfter 60 \
+            > "$GITHUB_WORKSPACE/out/demo.log" 2>&1 || status=$?
+          cat "$GITHUB_WORKSPACE/out/demo.log"
+          echo "exit status $status"
+          [ -s "$GITHUB_WORKSPACE/out/frame.png" ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-windows
+          path: out/
+          if-no-files-found: ignore
+
       - name: Host tests
         continue-on-error: true
         run: swift test 2>&1 | tail -300

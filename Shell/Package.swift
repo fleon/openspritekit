@@ -1,9 +1,10 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-// Android-only. Do not build this package on a Mac: it reaches
+// Android, and the renderer's half (`ShellRenderer`) for the desktop shell
+// (`Desktop/`) on Windows. Do not build this package on a Mac: it reaches
 // SDL3 and GLES headers that only exist in the Android sysroot and in the
-// cross-compiled SDL prefix.
+// cross-compiled SDL prefix (on Windows, vcpkg's SDL3 and ANGLE).
 //
 // It is a package of its own rather than a target in ../Package.swift so that
 // the shim there keeps building and testing on the host, which is how that
@@ -63,6 +64,9 @@ let package = Package(
         // loads. The shell
         // depends on no game.
         .library(name: "AndroidShellKit", targets: ["AndroidShell", "GLESBackend", "ShellCore"]),
+        // The renderer and the seam without the Android shell, for the
+        // desktop's (`Desktop/`).
+        .library(name: "ShellRenderer", targets: ["GLESBackend", "ShellCore", "CAndroidShell"]),
     ],
     dependencies: [
         .package(path: ".."),
@@ -71,7 +75,17 @@ let package = Package(
         .package(path: "../Text"),
     ],
     targets: [
-        .target(name: "CAndroidShell", path: "Sources/CAndroidShell"),
+        .target(
+            name: "CAndroidShell",
+            path: "Sources/CAndroidShell",
+            // On Windows: SDL3, and ANGLE's GLES and EGL (the shared
+            // context, `egl.c`). Android's are AndroidShell's.
+            linkerSettings: [
+                .linkedLibrary("SDL3", .when(platforms: [.windows])),
+                .linkedLibrary("libGLESv2", .when(platforms: [.windows])),
+                .linkedLibrary("libEGL", .when(platforms: [.windows])),
+            ]
+        ),
         .target(name: "CAndroidAudio", path: "Sources/CAndroidAudio"),
         .target(name: "CAndroidMedia", path: "Sources/CAndroidMedia"),
         // Video encoding, over MediaCodec and MediaMuxer: the
