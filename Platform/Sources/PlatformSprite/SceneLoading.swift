@@ -28,8 +28,8 @@ public enum TransitionManager {
     /// The scenes faded out, kept until no build runs (`BuildGate`): one
     /// freed while a build attaches shaders off the main thread would take
     /// its own off the lights' shared uniforms as the build adds others.
-    /// SpriteKit still updates a scene (and `SKView.scene` is still it)
-    /// while the next fades in.
+    /// A scene still updates while it fades out (and on the shim, whose
+    /// `SKTransition` draws both, while the next fades in too).
     private static var leavingScenes: [SKScene] = []
 
     /// Whether `scene` is fading out, or has.
@@ -52,21 +52,105 @@ public enum TransitionManager {
     public static func show(_ scene: SKScene, in view: SKView) {
         let leaving = view.scene
         if let leaving { leavingScenes.append(leaving) }
-        willPresent?()
-        scene.scaleMode = scaleMode
-        let size = sceneSize(view.bounds.size)
-        if scene.size != size { scene.size = size }
+        #if SPRITEKIT_SHIM
+        size(scene, for: view)
         let transition = SKTransition.fade(withDuration: duration)
         transition.pausesIncomingScene = false
         transition.pausesOutgoingScene = false
         view.presentScene(scene, transition: transition)
         Markers.note("scene \(String(describing: type(of: scene)))", in: scene)
+        #else
+        fadeThroughBlack(to: scene, in: view)
+        #endif
         guard let leaving else { return }
         // Once SpriteKit has let it go too.
         DispatchQueue.main.asyncAfter(deadline: .now() + duration * 2) {
             BuildGate.unlessBuilding("leaving \(ObjectIdentifier(leaving))") { leavingScenes.removeAll { $0 === leaving } }
         }
     }
+
+    /// Sizes and scales `scene` as every scene is, as it's about to show.
+    private static func size(_ scene: SKScene, for view: SKView) {
+        willPresent?()
+        scene.scaleMode = scaleMode
+        let size = sceneSize(view.bounds.size)
+        if scene.size != size { scene.size = size }
+    }
+
+    #if !SPRITEKIT_SHIM
+    private static let veilName = "TransitionManager.veil"
+    private static let veilFade = "TransitionManager.veil.fade"
+    /// The scene change under way: one made while another fades takes the
+    /// fade over from where it got to.
+    private static var fade = 0
+    /// The last change whose scene has been presented.
+    private static var presented = 0
+
+    /// Fades the scene on screen to black under a black sprite of its own,
+    /// presents `scene` under another, and fades that away. Each frame
+    /// draws one scene, and nothing over the view changes: SpriteKit's own
+    /// fade (`SKTransition`), like any view laid over the game's, sets the
+    /// rigs' meshes (`RigMeshNode`) drawing as scattered shards for a frame
+    /// or two as it starts.
+    private static func fadeThroughBlack(to scene: SKScene, in view: SKView) {
+        fade += 1
+        let id = fade
+        guard let leaving = view.scene else {
+            reveal(scene, id, in: view)
+            return
+        }
+        let veil = veil(over: leaving, in: view)
+        let left = duration / 2 * Double(1 - veil.alpha)
+        veil.removeAction(forKey: veilFade)
+        veil.run(.sequence([
+            .fadeAlpha(to: 1, duration: left),
+            .run { MainActor.assumeIsolated { reveal(scene, id, in: view) } },
+        ]), withKey: veilFade)
+        // On time even if the scene's actions don't run (it paused itself).
+        DispatchQueue.main.asyncAfter(deadline: .now() + left + duration / 2) { reveal(scene, id, in: view) }
+    }
+
+    /// Presents `scene` under black and fades it in.
+    private static func reveal(_ scene: SKScene, _ id: Int, in view: SKView) {
+        guard id == fade, presented != id else { return }
+        presented = id
+        size(scene, for: view)
+        view.presentScene(scene)
+        Markers.note("scene \(String(describing: type(of: scene)))", in: scene)
+        let veil = veil(over: scene, in: view)
+        veil.alpha = 1
+        veil.removeAction(forKey: veilFade)
+        veil.run(.sequence([.fadeOut(withDuration: duration / 2), .removeFromParent()]), withKey: veilFade)
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration * 2) { [weak veil] in
+            guard id == fade else { return }
+            veil?.removeFromParent()
+        }
+    }
+
+    /// The black sprite over everything `scene` shows in `view`, clear when
+    /// made: on its camera if it has one, timed by the clock alone whatever
+    /// speed the scene runs at.
+    private static func veil(over scene: SKScene, in view: SKView) -> SKSpriteNode {
+        let parent: SKNode = scene.camera ?? scene
+        if let veil = parent.childNode(withName: veilName) as? SKSpriteNode { return veil }
+        let corners = [CGPoint.zero, CGPoint(x: view.bounds.maxX, y: view.bounds.maxY)]
+            .map { parent.convert(scene.convertPoint(fromView: $0), from: scene) }
+        let veil = SKSpriteNode(color: .black, size: CGSize(width: abs(corners[1].x - corners[0].x) + 2, height: abs(corners[1].y - corners[0].y) + 2))
+        veil.name = veilName
+        veil.position = CGPoint(x: (corners[0].x + corners[1].x) / 2, y: (corners[0].y + corners[1].y) / 2)
+        veil.zPosition = 1_000_000
+        veil.alpha = 0
+        var speed: CGFloat = 1
+        var node: SKNode? = parent
+        while let current = node {
+            speed *= current.speed
+            node = current.parent
+        }
+        veil.speed = speed > 0 ? 1 / speed : 1
+        parent.addChild(veil)
+        return veil
+    }
+    #endif
 }
 
 /// Runs `work`, isolated to the main actor, on the calling thread instead:
