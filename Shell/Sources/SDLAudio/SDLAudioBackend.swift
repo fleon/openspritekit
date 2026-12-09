@@ -68,9 +68,11 @@ public final class SDLAudioBackend: AudioBackend {
         // MediaCodec reads the music straight out of the APK, which needs the
         // activity's asset manager. SDL owns the activity, so it is the one
         // that can hand it over.
+        #if os(Android)
         if !ska_audio_use_asset_manager(SDL_GetAndroidJNIEnv(), SDL_GetAndroidActivity()) {
             Log.error("no asset manager — the soundtrack will not play")
         }
+        #endif
         mixer = MusicMixer(device: device, rate: Self.deviceRate)
         Log.info("audio: device \(device), \(Self.deviceRate) Hz, \(Self.channels) ch")
     }

@@ -8,15 +8,15 @@ final class DemoScene: SKScene {
         backgroundColor = UIColor(red: 0.10, green: 0.12, blue: 0.20, alpha: 1)
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
 
-        let title = SKLabelNode(fontNamed: nil)
+        let title = SKLabelNode(fontNamed: "Montserrat-Bold")
         title.text = "SpriteKit on Windows"
         title.fontSize = 56
         title.fontColor = .white
         title.position = CGPoint(x: 0, y: size.height * 0.32)
         addChild(title)
 
-        let subtitle = SKLabelNode(fontNamed: nil)
-        subtitle.text = "The Android runtime's renderer, through SDL3 and ANGLE"
+        let subtitle = SKLabelNode(fontNamed: "Montserrat-Medium")
+        subtitle.text = "The Android runtime's renderer, through SDL3 and ANGLE; music through Media Foundation"
         subtitle.fontSize = 24
         subtitle.fontColor = UIColor(white: 1, alpha: 0.7)
         subtitle.position = CGPoint(x: 0, y: size.height * 0.32 - 44)

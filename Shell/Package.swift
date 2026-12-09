@@ -67,6 +67,8 @@ let package = Package(
         // The renderer and the seam without the Android shell, for the
         // desktop's (`Desktop/`).
         .library(name: "ShellRenderer", targets: ["GLESBackend", "ShellCore", "CAndroidShell"]),
+        // SDL's audio and the soundtrack's decoder, for the desktop's shell.
+        .library(name: "ShellAudio", targets: ["SDLAudio", "CAndroidAudio"]),
     ],
     dependencies: [
         .package(path: ".."),
@@ -86,7 +88,17 @@ let package = Package(
                 .linkedLibrary("libEGL", .when(platforms: [.windows])),
             ]
         ),
-        .target(name: "CAndroidAudio", path: "Sources/CAndroidAudio"),
+        .target(
+            name: "CAndroidAudio",
+            path: "Sources/CAndroidAudio",
+            // Windows decodes the soundtrack with Media Foundation (`decoder_mf.c`).
+            linkerSettings: [
+                .linkedLibrary("mfplat", .when(platforms: [.windows])),
+                .linkedLibrary("mfreadwrite", .when(platforms: [.windows])),
+                .linkedLibrary("mfuuid", .when(platforms: [.windows])),
+                .linkedLibrary("ole32", .when(platforms: [.windows])),
+            ]
+        ),
         .target(name: "CAndroidMedia", path: "Sources/CAndroidMedia"),
         // Video encoding, over MediaCodec and MediaMuxer: the
         // device half of PlatformShim's AVFoundation stand-ins.
@@ -107,6 +119,8 @@ let package = Package(
             dependencies: [
                 "CAndroidShell",
                 .product(name: "SpriteKitShim", package: "spritekit-android"),
+                // The saved data and launch defaults (`GameEnvironment`).
+                .product(name: "PlatformShim", package: "spritekit-android"),
             ],
             path: "Sources/ShellCore",
             swiftSettings: [v5, shimDefine, mainActor]

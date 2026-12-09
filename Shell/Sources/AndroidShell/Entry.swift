@@ -77,7 +77,11 @@ extension Shell {
             // What SDL was handed by MainActivity.getArguments(). The process's own
             // argv is the zygote's, so this is the only place they exist.
             ShellArguments.install(argc: argc, argv: argv)
-            GameEnvironment.install(defaults: launchDefaults)
+            GameEnvironment.install(
+                defaults: launchDefaults,
+                storage: SDL_GetAndroidInternalStoragePath().map { String(cString: $0) },
+                cache: SDL_GetAndroidCachePath().map { String(cString: $0) }
+            )
             // Play Billing, Play Games and the device, before the game's
             // managers start and pick their backends.
             PlatformBridge.install()

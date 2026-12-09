@@ -14,6 +14,7 @@ on:
       - 'Shell/**'
       - 'Text/**'
       - 'Desktop/**'
+      - 'Platform/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
   workflow_dispatch:
@@ -114,6 +115,14 @@ jobs:
           cat "$GITHUB_WORKSPACE/out/demo.log"
           echo "exit status $status"
           [ -s "$GITHUB_WORKSPACE/out/frame.png" ]
+      # The soundtrack's decoder (Media Foundation), without an audio device.
+      - name: Decode a music file
+        run: |
+          bin="$(swift build --package-path Desktop --show-bin-path)"
+          "$bin/DesktopDemo.exe" -DecodeCheck "$(cygpath -w "$PWD/Desktop/Fixtures/tone.m4a")" | tee out/decode.log
+      # The toolkit (`Platform/`), macros and all, as a game builds it.
+      - name: Build the toolkit
+        run: swift build --package-path Platform
       - uses: actions/upload-artifact@v4
         if: always()
         with:
