@@ -101,8 +101,12 @@ write_pc() { # prefix
     # One .pc for the single system-library target, so SwiftPM never has to
     # resolve a Requires: chain. Only -I, -L and -l, which is all SwiftPM's
     # pkg-config allowlist accepts.
+    # SwiftPM's pkg-config parser takes a drive letter's colon for a
+    # field's, so on Windows the prefix is found from the file instead.
+    local pcprefix="$prefix"
+    if [ "${MSVC_BUILD:-0}" = 1 ]; then pcprefix='${pcfiledir}/../..'; fi
     cat > "$prefix/lib/pkgconfig/spritekit-text.pc" <<EOF
-prefix=$prefix
+prefix=$pcprefix
 Name: spritekit-text
 Description: FreeType $FREETYPE_VERSION and HarfBuzz $HARFBUZZ_VERSION, pinned by Vendor/versions.sh
 Version: ${FREETYPE_VERSION}+${HARFBUZZ_VERSION}
