@@ -112,6 +112,29 @@ public final class RigMeshNode: SKNode {
         }
     }
 
+    /// Runs `work` with every mesh under `node` hidden, then shows them as
+    /// they were: for drawing a scene not on screen (`SKView.texture(from:)`)
+    /// while meshes are. Meshes that share a shader share SpriteKit's buffer
+    /// of their triangles, and one drawn off screen writes into the part a
+    /// frame still on its way to the screen reads: the meshes there crack
+    /// apart for a frame or two.
+    public static func hidingMeshes<T>(in node: SKNode, _ work: () -> T) -> T {
+        var hidden: [RigMeshNode] = []
+        func hide(_ node: SKNode) {
+            if let mesh = node as? RigMeshNode {
+                if !mesh.isHidden {
+                    mesh.isHidden = true
+                    hidden.append(mesh)
+                }
+                return
+            }
+            for child in node.children { hide(child) }
+        }
+        hide(node)
+        defer { for mesh in hidden { mesh.isHidden = false } }
+        return work()
+    }
+
     /// Whether shaders made wait to be primed.
     public static var hasPendingShaders: Bool {
         shaderState.withLock { !$0.pending.isEmpty }
