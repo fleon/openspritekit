@@ -25,6 +25,8 @@ import SpriteKitShim
 ///
 /// The window opens at `windowSize` (`-WindowSize 1280x800`), or full screen
 /// with `-Fullscreen`; F11 and Alt+Enter switch between the two.
+/// `-Screenshot <png>` saves the frame drawn `-ScreenshotAfter` seconds in
+/// (8 by default) and quits: a game's screen captured with no code of its own.
 public enum Desktop {
     /// Ends the frame loop after the frame in hand.
     public static func quit() { running = false }
@@ -166,6 +168,8 @@ public enum Desktop {
         var lastReport = previous
         // `-QuitAfter <seconds>`: a run that ends by itself (CI).
         let quitAfter = ShellArguments.value(after: "-QuitAfter").flatMap(Double.init)
+        var screenshot = ShellArguments.value(after: "-Screenshot")
+        let screenshotAfter = ShellArguments.value(after: "-ScreenshotAfter").flatMap(Double.init) ?? 8
         running = true
 
         while running {
@@ -264,6 +268,17 @@ public enum Desktop {
                 GameEnvironment.save()
                 Log.info("\(index) frames, \(String(format: "%.1f", Double(index) / time)) fps average")
                 lastReport = time
+            }
+            if let path = screenshot, time >= screenshotAfter, let scene = renderer as? SceneRenderer {
+                screenshot = nil
+                scene.captureNextFrame { image in
+                    if let image, let png = PNGEncoder.encode(image), (try? png.write(to: URL(fileURLWithPath: path))) != nil {
+                        Log.info("screenshot saved to \(path)")
+                    } else {
+                        Log.error("screenshot: no frame saved to \(path)")
+                    }
+                    quit()
+                }
             }
             if let quitAfter, time >= quitAfter {
                 Log.info("quitting after \(quitAfter) s, as asked")

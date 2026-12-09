@@ -17,6 +17,14 @@ on:
       - 'Platform/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
+  # On main too, so its caches (vcpkg's ANGLE build above all) are there for
+  # every branch: a branch's own caches are its own.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'Desktop/**'
+      - 'Shell/**'
   workflow_dispatch:
 
 concurrency:

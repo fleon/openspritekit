@@ -25,11 +25,17 @@ enum DecodeCheck {
         }
         print("decode: \(rate) Hz, \(channels) ch, \(total) frames (\(String(format: "%.3f", Double(total) / Double(max(rate, 1)))) s), container says \(ska_audio_duration_us(decoder)) us, peak \(peak)")
 
+        // The music's own frames, the encoder's priming and padding trimmed,
+        // as the container counts them.
+        let expected = ska_audio_duration_us(decoder) * Int64(rate) / 1_000_000
+        let exact = abs(total - expected) <= 1
+        print("decode: \(exact ? "exactly" : "NOT") the container's \(expected) frames")
+
         let target = Int64(rate)
         let sought = ska_audio_seek_frame(decoder, target)
         var position: Int64 = -1
         let after = buffer.withUnsafeMutableBufferPointer { ska_audio_read(decoder, $0.baseAddress, chunk, &position) }
         print("decode: seek to frame \(target) \(sought ? "landed" : "failed"), then read \(after) frames from \(position) us; now at frame \(ska_audio_frame(decoder))")
-        return total > 0 && peak > 0 && sought && after > 0 ? 0 : 1
+        return total > 0 && peak > 0 && exact && sought && after > 0 ? 0 : 1
     }
 }
