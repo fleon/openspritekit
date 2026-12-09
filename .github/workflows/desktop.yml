@@ -95,7 +95,7 @@ jobs:
         run: |
           prefix="$VCPKG_ROOT_OUT/x64-windows"
           # zlib's import library, under the name the CZlib module links.
-          cp "$prefix/lib/zlib.lib" "$prefix/lib/z.lib"
+          cp "$prefix/lib/libz.lib" "$prefix/lib/z.lib"
           PKG_CONFIG_PATH="$(cygpath -m "$PWD/Vendor/out/windows/lib/pkgconfig")" \
             swift build --package-path Desktop --product DesktopDemo \
               -Xcc -I"$prefix/include" -Xswiftc -L"$prefix/lib"
