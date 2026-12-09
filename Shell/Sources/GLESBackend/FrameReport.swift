@@ -1,3 +1,6 @@
+#if os(Windows)
+import WinSDK
+#endif
 import CAndroidShell
 import Foundation
 import GLESRenderer
@@ -86,9 +89,17 @@ struct FrameReport {
     /// The calling thread's CPU time, in seconds: what it worked, its waits
     /// on the GPU and the swap left out.
     static func threadTime() -> Double {
+        #if os(Windows)
+        // Kernel and user time, in 100 ns ticks.
+        var created = FILETIME(), exited = FILETIME(), kernel = FILETIME(), user = FILETIME()
+        guard GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user) else { return 0 }
+        func ticks(_ time: FILETIME) -> Double { Double(UInt64(time.dwHighDateTime) << 32 | UInt64(time.dwLowDateTime)) }
+        return (ticks(kernel) + ticks(user)) / 10_000_000
+        #else
         var now = timespec()
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
         return Double(now.tv_sec) + Double(now.tv_nsec) / 1_000_000_000
+        #endif
     }
 
     private func report(_ renderer: SceneRenderer) {
