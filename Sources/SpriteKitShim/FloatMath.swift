@@ -4,6 +4,8 @@ import Foundation
 import Android
 #elseif canImport(Glibc)
 import Glibc
+#elseif canImport(ucrt)
+import ucrt
 #endif
 
 // Darwin's overlay gives `sin`, `sqrt` and the rest of libm a `Float`

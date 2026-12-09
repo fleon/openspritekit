@@ -7,6 +7,8 @@
 #   ./build.sh android      just the two device ABIs
 #   ./build.sh arm64-v8a    one device ABI (or x86_64): what the scripts
 #                           build on demand when a checkout has none
+#   ./build.sh windows      Windows, for the desktop shell: from Git Bash in a
+#                           Visual Studio developer environment (MSVC)
 #
 # Nothing binary is committed: this fetches the pinned tarballs in
 # versions.sh, checks their hashes and builds static libraries into
@@ -27,11 +29,16 @@ mkdir -p "$SRC" "$OUT"
 
 NDK="${ANDROID_NDK_HOME:-$HOME/Library/Android/android-ndk-r30}"
 
+# shasum where there is one (the Mac), else coreutils' (Git Bash on Windows).
+sha256() {
+    if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi
+}
+
 fetch() { # url sha256 file
     local url="$1" want="$2" file="$SRC/$3"
     if [ -f "$file" ]; then
         local have
-        have="$(shasum -a 256 "$file" | cut -d' ' -f1)"
+        have="$(sha256 "$file" | cut -d' ' -f1)"
         [ "$have" = "$want" ] && return 0
         echo "  $3 hash mismatch, refetching" >&2
         rm -f "$file"
@@ -39,7 +46,7 @@ fetch() { # url sha256 file
     echo "  fetching $3"
     curl -fsSL -o "$file" "$url"
     local have
-    have="$(shasum -a 256 "$file" | cut -d' ' -f1)"
+    have="$(sha256 "$file" | cut -d' ' -f1)"
     if [ "$have" != "$want" ]; then
         echo "error: $3 sha256 $have, expected $want" >&2
         rm -f "$file"
@@ -94,8 +101,12 @@ write_pc() { # prefix
     # One .pc for the single system-library target, so SwiftPM never has to
     # resolve a Requires: chain. Only -I, -L and -l, which is all SwiftPM's
     # pkg-config allowlist accepts.
+    # SwiftPM's pkg-config parser takes a drive letter's colon for a
+    # field's, so on Windows the prefix is found from the file instead.
+    local pcprefix="$prefix"
+    if [ "${MSVC_BUILD:-0}" = 1 ]; then pcprefix='${pcfiledir}/../..'; fi
     cat > "$prefix/lib/pkgconfig/spritekit-text.pc" <<EOF
-prefix=$prefix
+prefix=$pcprefix
 Name: spritekit-text
 Description: FreeType $FREETYPE_VERSION and HarfBuzz $HARFBUZZ_VERSION, pinned by Vendor/versions.sh
 Version: ${FREETYPE_VERSION}+${HARFBUZZ_VERSION}
@@ -104,9 +115,19 @@ Libs: -L\${prefix}/lib -lharfbuzz -lfreetype
 EOF
 }
 
+# A static library's file name: lib<name>.a, or <name>.lib from MSVC.
+static_lib() {
+    if [ "${MSVC_BUILD:-0}" = 1 ]; then echo "$1.lib"; else echo "lib$1.a"; fi
+}
+
 build_one() { # label  <extra cmake args...>
     local label="$1"; shift
     local prefix="$OUT/$label"
+    # MSVC's tools and SwiftPM's pkg-config want Windows paths.
+    if [ "$label" = windows ]; then
+        MSVC_BUILD=1
+        prefix="$(cygpath -m "$prefix")"
+    fi
     echo "== $label"
     rm -rf "$prefix"
     mkdir -p "$prefix"
@@ -134,7 +155,7 @@ build_one() { # label  <extra cmake args...>
         -DBUILD_SHARED_LIBS=OFF \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
         -DCMAKE_PREFIX_PATH="$prefix" \
-        -DFREETYPE_LIBRARY="$prefix/lib/libfreetype.a" \
+        -DFREETYPE_LIBRARY="$prefix/lib/$(static_lib freetype)" \
         -DFREETYPE_INCLUDE_DIRS="$prefix/include/freetype2" \
         "${HB_FLAGS[@]}" "$@" > "$hbbuild/configure.log" 2>&1 \
         || { cat "$hbbuild/configure.log"; exit 1; }
@@ -143,7 +164,7 @@ build_one() { # label  <extra cmake args...>
     echo "  harfbuzz $HARFBUZZ_VERSION"
 
     write_pc "$prefix"
-    for lib in "$prefix"/lib/*.a; do echo "  ${lib##*/}"; done
+    for lib in "$prefix"/lib/*.a "$prefix"/lib/*.lib; do if [ -e "$lib" ]; then echo "  ${lib##*/}"; fi; done
 }
 
 build_android() { # abi  triple
@@ -176,7 +197,8 @@ case "$what" in
     all)     build_one host "${HOST_FLAGS[@]}"
              build_android arm64-v8a aarch64-linux-android
              build_android x86_64    x86_64-linux-android ;;
-    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|all]" >&2; exit 2 ;;
+    windows) build_one windows ;;
+    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|windows|all]" >&2; exit 2 ;;
 esac
 
 echo

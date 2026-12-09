@@ -49,13 +49,13 @@ struct StreamWriter {
         if mappedVertices {
             glUnmapBuffer(vertexTarget)
         } else if let vertices {
-            glBufferSubData(vertexTarget, 0, vertexOffset, vertices)
+            glBufferSubData(vertexTarget, 0, GLsizeiptr(vertexOffset), vertices)
             vertices.deallocate()
         }
         if mappedIndices {
             glUnmapBuffer(indexTarget)
         } else if let indices {
-            glBufferSubData(indexTarget, 0, indexCount * 4, indices)
+            glBufferSubData(indexTarget, 0, GLsizeiptr(indexCount * 4), indices)
             indices.deallocate()
         }
         vertices = nil

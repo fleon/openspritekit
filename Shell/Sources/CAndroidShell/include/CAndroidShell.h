@@ -2,7 +2,9 @@
 #define CANDROIDSHELL_H
 
 // The only C in the Android shell: the handful of things Swift cannot reach
-// through the clang importer on its own.
+// through the clang importer on its own. The desktop shell (`Desktop/`)
+// builds it too, with the part it needs in `desktop.c`; on Windows SDL and
+// GLES come from vcpkg (ANGLE's GLES).
 //
 // Including SDL and GLES here (rather than in a system-library module map)
 // keeps the include path a build-time flag — `-Xcc -I<sdl prefix>/include` —
@@ -11,7 +13,25 @@
 
 #include <SDL3/SDL.h>
 #include <GLES3/gl3.h>
+#ifdef __ANDROID__
 #include <android/log.h>
+#else
+/* `SDL_SetMainReady`, for a desktop `main` that isn't SDL's. */
+#define SDL_MAIN_HANDLED
+#include <SDL3/SDL_main.h>
+/* The desktop's log takes Android's priorities (`desktop.c`). */
+typedef enum android_LogPriority {
+    ANDROID_LOG_UNKNOWN = 0,
+    ANDROID_LOG_DEFAULT,
+    ANDROID_LOG_VERBOSE,
+    ANDROID_LOG_DEBUG,
+    ANDROID_LOG_INFO,
+    ANDROID_LOG_WARN,
+    ANDROID_LOG_ERROR,
+    ANDROID_LOG_FATAL,
+    ANDROID_LOG_SILENT,
+} android_LogPriority;
+#endif
 
 /// `__android_log_print` is variadic, which Swift cannot call. This is the
 /// one way into logcat; `Log` in Swift is the only caller.
@@ -28,6 +48,14 @@ static const SDL_InitFlags SKA_INIT_FLAGS =
 /// carry a GL surface.
 static const SDL_WindowFlags SKA_WINDOW_FLAGS =
     SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_RESIZABLE;
+
+/// The desktop's window: a resizable one, drawn at the display's pixels.
+/// `SKA_DESKTOP_HIDDEN` keeps it off screen, for a capture on a machine
+/// with no one watching (CI).
+static const SDL_WindowFlags SKA_DESKTOP_WINDOW_FLAGS =
+    SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+static const SDL_WindowFlags SKA_DESKTOP_HIDDEN = SDL_WINDOW_HIDDEN;
+static const SDL_InitFlags SKA_DESKTOP_INIT_FLAGS = SDL_INIT_VIDEO | SDL_INIT_GAMEPAD;
 
 /// `SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK` is a cast macro, which the clang
 /// importer does not turn into a Swift constant either.

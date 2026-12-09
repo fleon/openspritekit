@@ -1,4 +1,6 @@
+#if canImport(Android)
 import Android
+#endif
 import CAndroidShell
 import Foundation
 import ShellCore
@@ -48,7 +50,9 @@ nonisolated final class GLBuilderThread: @unchecked Sendable {
     }
 
     private func run() {
+        #if canImport(Android)
         setpriority(PRIO_PROCESS, 0, Self.niceness)
+        #endif
         let current = ska_gl_share_make_current(share) == 1
         if !current { Log.error("the GL builder's context couldn't be made current") }
         while true {
