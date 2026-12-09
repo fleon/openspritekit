@@ -33,6 +33,7 @@ let package = Package(
             name: "DesktopShell",
             dependencies: [
                 .product(name: "ShellRenderer", package: "Shell"),
+                .product(name: "ShellAudio", package: "Shell"),
                 .product(name: "SpriteKitShim", package: "spritekit-android"),
                 .product(name: "PlatformShim", package: "spritekit-android"),
                 .product(name: "PlatformServices", package: "spritekit-android"),
@@ -42,12 +43,14 @@ let package = Package(
         ),
         // A scene with no game behind it, drawn through the desktop shell:
         // shapes, a crop, a label and an action, saved as a PNG with
-        // `-Capture <file>`.
+        // `-Capture <file>`. `-DecodeCheck <file>` decodes a music file
+        // through the shell's decoder instead (`Fixtures/tone.m4a`).
         .executableTarget(
             name: "DesktopDemo",
             dependencies: [
                 "DesktopShell",
                 .product(name: "ShellRenderer", package: "Shell"),
+                .product(name: "ShellAudio", package: "Shell"),
                 .product(name: "SpriteKitShim", package: "spritekit-android"),
                 .product(name: "PlatformServices", package: "spritekit-android"),
             ],

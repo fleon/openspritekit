@@ -1,3 +1,5 @@
+// Android's decoder; `decoder_mf.c` is Windows'.
+#ifdef __ANDROID__
 #include "CAndroidAudio.h"
 
 #include <android/asset_manager.h>
@@ -331,3 +333,4 @@ void ska_audio_close(SkaAudioDecoder *d) {
     free(d->scratch);
     free(d);
 }
+#endif /* __ANDROID__ */
