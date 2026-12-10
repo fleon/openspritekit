@@ -25,7 +25,8 @@ import SpriteKitShim
 ///
 /// `debug.<app>.programcache`, read at start: `off` neither loads nor
 /// keeps any, `clear` deletes every kept program first (every launch while
-/// it's set: cold launches, for measuring).
+/// it's set: cold launches, for measuring), `on` keeps them under ANGLE too,
+/// where they're off otherwise.
 ///
 /// Used from the frame thread and the program builder's (`GLBuilderThread`)
 /// at once; GL calls go to whichever context is current on the caller's.
@@ -74,6 +75,16 @@ nonisolated final class ProgramCache: @unchecked Sendable {
         let setting = DebugProperty.string("programcache")
         if setting == "off" {
             Log.info("program cache off")
+            return nil
+        }
+        // ANGLE (Windows: GLES over Direct3D 11) crashed at the first draw
+        // with a program loaded from its binary on the builder's shared
+        // context (a null pointer inside libGLESv2, Switchlings' loading
+        // screen on its second launch), where the same program linked from
+        // source drew fine. Its programs are built every launch there;
+        // `on` keeps them anyway, to try again.
+        if driver.contains("ANGLE"), setting != "on" {
+            Log.info("program cache off: ANGLE")
             return nil
         }
         var formats: GLint = 0
