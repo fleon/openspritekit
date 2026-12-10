@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import GLESBackend
 import PlatformServices
 import ShellCore
@@ -48,6 +51,23 @@ public final class DemoController: GameHost {
         // `-Music <track>`: a soundtrack from the shell's audio, as a game's.
         if let track = ShellArguments.value(after: "-Music") {
             Self.audio?.playMusic(track, loop: nil, volume: 1, over: 0)
+        }
+        // `-Fetch <url>`: a POST to a server and what it answered, in the
+        // log, as a game that shares or downloads something.
+        if let address = ShellArguments.value(after: "-Fetch"), let url = URL(string: address) {
+            var request = URLRequest(url: url, timeoutInterval: 10)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data(#"{"demo":true}"#.utf8)
+            Task {
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    Log.info("demo: fetched \(status), \(data.count) bytes: \(String(decoding: data, as: UTF8.self))")
+                } catch {
+                    Log.error("demo: fetch failed: \(error)")
+                }
+            }
         }
         // `-Capture <file>`: the frame a moment after the scene shows, as a
         // PNG, then quit.

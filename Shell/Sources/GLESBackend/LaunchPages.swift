@@ -46,7 +46,7 @@ nonisolated final class LaunchPages: @unchecked Sendable {
         guard let pages, let url, let data = try? JSONEncoder().encode(pages) else { return }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomicIfAvailable)
+            try data.write(to: url, options: .atomic)
         } catch {
             Log.warning("couldn't keep the launch's pages: \(error)")
         }

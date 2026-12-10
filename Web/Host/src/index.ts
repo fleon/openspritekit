@@ -16,6 +16,7 @@ import { GameAudio } from "./audio.js";
 import { Input, type InputExports } from "./input.js";
 import { LoadingScreen, type LoadingOptions } from "./loading.js";
 import { Memory, type ModuleExports } from "./memory.js";
+import { Network, type NetworkExports } from "./network.js";
 import { SavedData } from "./storage.js";
 import { makeGL } from "./webgl.js";
 
@@ -50,7 +51,7 @@ export interface Game {
     readFile(path: string): Uint8Array | null;
 }
 
-interface Exports extends ModuleExports, InputExports {
+interface Exports extends ModuleExports, InputExports, NetworkExports {
     _initialize(): void;
     __main_argc_argv(argc: number, argv: number): number;
     ska_web_frame(): number;
@@ -122,6 +123,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     const input = new Input(canvas, () => exports, (bytes) => memory.allocBytes(bytes), (pointer) => memory.free(pointer));
     const glImports = makeGL(gl, memory);
     const audio = new GameAudio((path) => read(root, path));
+    const network = new Network(memory, () => exports);
     let wakeLock: WakeLockSentinel | null = null;
     const persist = () => saved.save(flatten(data));
 
@@ -156,6 +158,11 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
             audio_music: (path: number, length: number, start: number, end: number, volume: number, fade: number) =>
                 audio.music(path ? memory.string(path, length) : null, start, end, volume, fade),
             audio_suspend: (suspended: number) => audio.suspend(!!suspended),
+            fetch_start: (id: number, url: number, urlLength: number, method: number, methodLength: number,
+                headers: number, headersLength: number, body: number, bodyLength: number, timeout: number, cache: number) =>
+                network.start(id, memory.string(url, urlLength), memory.string(method, methodLength),
+                    memory.string(headers, headersLength), memory.u8().slice(body, body + bodyLength), timeout, cache),
+            fetch_cancel: (id: number) => network.cancel(id),
         },
     });
     exports = instance.exports as unknown as Exports;

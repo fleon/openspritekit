@@ -18,6 +18,7 @@ around it:
 | `Scripts/capture.mjs` | Opens a build in headless Chromium and saves what it drew. |
 | `Scripts/check-imports.mjs` | Checks the page answers every import a linked module has. |
 | `Sources/Dispatch` | `import Dispatch`, for a game whose files say it: the web has no libdispatch. |
+| `Host/src/network.ts` | The module's `URLSession` requests, made with `fetch`. |
 
 ## Building
 
@@ -69,6 +70,10 @@ openspritekit/Web/Scripts/build.sh --release \
   --package-path Web/Game --product MyGameWeb \
   --files <the game's packed assets> --out Web/out
 ```
+
+`--define NAME` sets a compilation condition for every target the build
+compiles (`#if NAME` in the game's sources), as `-Xswiftc -DNAME` would
+without reaching the host build of a package's macros: a demo build, say.
 
 The files folder is laid out as the game's APK's assets are: the packed art
 (the asset index and its pages), `fonts/`, `audio/Music` and `audio/SFX`,
@@ -128,6 +133,13 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
 - **Sound** is Web Audio, decoding the game's own files. A browser lets a
   page play sound only after the player's first touch or key: what the game
   asks before then starts on that gesture.
+- **Networking.** `URLSession` and `URLRequest` (the runtime's
+  `Sources/WASINetworking`, since WASI has no FoundationNetworking) make
+  their requests with the page's `fetch`: `data(for:)`, `data(from:)`,
+  `upload(for:from:)` and `dataTask(with:)`, with a method, headers, a body
+  and a timeout. The browser keeps the cache and cookies, and a server
+  answers only a page whose origin it allows (CORS): one that doesn't reads
+  to the game as a failed connection.
 - **Saved data.** What the game saves goes to `/data`, which the page keeps
   in IndexedDB under the game's key: every few seconds when its user
   defaults changed, and all of it (files the game writes there itself too)
@@ -184,9 +196,6 @@ names; the CI job's summary has the demo's sizes for each change.
 - **Threads.** One thread, as above. The Swift SDK's threads target needs a
   page served cross-origin isolated (COOP and COEP headers), which many
   hosts can't do.
-- **Atomic file writes.** WASI has no temporary files, so a game's
-  `write(to:options: .atomic)` doesn't compile for the web; the runtime's own
-  writes use `.atomicIfAvailable` (`PlatformServices`).
 - **Waiting for a GPU command buffer.** `SKRenderer`'s buffer draws in the
   next frame, which can't come while the one thread waits:
   `waitUntilCompleted()` fails the buffer with an error instead. Read the
@@ -197,6 +206,10 @@ names; the CI job's summary has the demo's sizes for each change.
   paste, which a text field takes as typed text.
 
 ## Foundation on WASI
+
+WASI has no temporary files, so Foundation there marks `.atomic` writes
+unavailable; `WASIDispatch` gives `.atomic` back as a plain write, which is
+whole on the one thread, so a game's `write(to:options: .atomic)` compiles.
 
 The Swift SDK's static `libFoundation.a` can leave Foundation's bridging
 conformances out of a link (swift-corelibs-foundation#5580): without

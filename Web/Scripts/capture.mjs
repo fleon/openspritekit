@@ -6,6 +6,9 @@
 //
 //   node Web/Scripts/capture.mjs <build folder> <out folder> [-- <launch args...>]
 //
+// `{origin}` in an argument is the server's own address, which also answers
+// `/echo`: the request's method and body, as JSON (`-Fetch {origin}/echo`).
+//
 // The page is 1280 × 800 CSS pixels at a device pixel ratio of
 // CAPTURE_SCALE (1 by default; 2 for a high-density display).
 //
@@ -27,11 +30,19 @@ if (!folder || !out || (separator !== undefined && separator !== "--")) {
     console.error("usage: capture.mjs <build folder> <out folder> [-- <launch args...>]");
     process.exit(2);
 }
-const args = ["-Capture", "/tmp/frame.png", ...rest];
 mkdirSync(out, { recursive: true });
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".map": "application/json" };
 const server = createServer((request, response) => {
+    if (request.url === "/echo") {
+        const chunks = [];
+        request.on("data", (chunk) => chunks.push(chunk));
+        request.on("end", () => {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify({ method: request.method, body: Buffer.concat(chunks).toString() }));
+        });
+        return;
+    }
     const path = normalize(decodeURIComponent(new URL(request.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
     const file = join(folder, path.endsWith("/") ? `${path}index.html` : path);
     try {
@@ -44,7 +55,9 @@ const server = createServer((request, response) => {
     }
 });
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const url = `http://127.0.0.1:${server.address().port}/?args=${encodeURIComponent(args.join(","))}`;
+const origin = `http://127.0.0.1:${server.address().port}`;
+const args = ["-Capture", "/tmp/frame.png", ...rest.map((arg) => arg.replaceAll("{origin}", origin))];
+const url = `${origin}/?args=${encodeURIComponent(args.join(","))}`;
 
 const browser = await chromium.launch({
     channel: "chromium",

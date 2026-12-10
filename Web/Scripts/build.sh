@@ -5,12 +5,14 @@
 # files, into one folder any static server can serve.
 #
 #   Web/Scripts/build.sh [--release] [--package-path <dir>] [--product <name>]
-#                        [--files <dir>] [--out <dir>]
+#                        [--files <dir>] [--out <dir>] [--define <NAME>]...
 #
 # Defaults build this repository's demo (`WebDemo`, with the test fonts)
 # into Web/out/. A game passes its own package (one with a product that
 # calls `Web.start`), its product and its files' folder (laid out as its
-# APK's assets are). The folder written holds:
+# APK's assets are), and `--define` sets a compilation condition the game's
+# sources test (`#if NAME`), for every target the build compiles. The folder
+# written holds:
 #
 #   index.html          the page (Host/page/index.html), to keep or replace
 #   openspritekit.js    the loader and host: boot() (Host/src/index.ts)
@@ -33,14 +35,16 @@ package="$WEB"
 product=WebDemo
 files=""
 out="$WEB/out"
+defines=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --release) configuration=release ;;
+        --define) defines+=("-D$2"); shift ;;
         --package-path) package="$(cd "$2" && pwd)"; shift ;;
         --product) product="$2"; shift ;;
         --files) files="$(cd "$2" && pwd)"; shift ;;
         --out) mkdir -p "$2"; out="$(cd "$2" && pwd)"; shift ;;
-        *) echo "usage: build.sh [--release] [--package-path <dir>] [--product <name>] [--files <dir>] [--out <dir>]" >&2; exit 2 ;;
+        *) echo "usage: build.sh [--release] [--package-path <dir>] [--product <name>] [--files <dir>] [--out <dir>] [--define <NAME>]..." >&2; exit 2 ;;
     esac
     shift
 done
@@ -58,6 +62,8 @@ echo "==> $product ($configuration)"
 toolset="$(mktemp)"
 trap 'rm -f "$toolset"' EXIT
 link=(
+    # The game's own conditions (`--define`).
+    ${defines[@]+"${defines[@]}"}
     # FreeType's headers reach setjmp, which wasm spells with exceptions.
     "-Xcc" "-mexception-handling" "-Xcc" "-I$vendor/include" "-L$vendor/lib"
     # A reactor: the page calls main, then a frame at a time.

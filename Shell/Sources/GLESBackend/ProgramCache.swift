@@ -217,7 +217,7 @@ nonisolated final class ProgramCache: @unchecked Sendable {
         let finished = data
         writes.async { [self] in
             do {
-                try finished.write(to: url, options: .atomicIfAvailable)
+                try finished.write(to: url, options: .atomic)
                 count { $0.saved += 1; $0.savedBytes += finished.count }
             } catch {
                 Log.warning("couldn't keep a program: \(error)")

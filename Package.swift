@@ -45,12 +45,22 @@ let package = Package(
     targets: [
         // libdispatch's surface on WebAssembly, where the Swift SDK has none
         // and a browser gives one thread: cooperative queues the web shell
-        // runs between frames, and the `NotificationCenter` posting and
-        // block observers Foundation leaves out without them. Empty on
-        // every other platform; re-exported where Foundation is.
+        // runs between frames, the `NotificationCenter` posting and block
+        // observers Foundation leaves out without them, and `.atomic` writes.
+        // Empty on every other platform; re-exported where Foundation is.
         .target(
             name: "WASIDispatch",
             path: "Sources/WASIDispatch",
+            swiftSettings: [v5]
+        ),
+        // FoundationNetworking's surface on WebAssembly, where the Swift SDK
+        // has none: `URLSession` and `URLRequest` over the page's `fetch`.
+        // Empty on every other platform; re-exported where Foundation is.
+        .target(name: "CWASINetworking", path: "Sources/CWASINetworking"),
+        .target(
+            name: "WASINetworking",
+            dependencies: ["CWASINetworking"],
+            path: "Sources/WASINetworking",
             swiftSettings: [v5]
         ),
         // What a game's services stand on, on every platform: the
@@ -60,7 +70,10 @@ let package = Package(
         // (through Platform/) share it as Android's do.
         .target(
             name: "PlatformServices",
-            dependencies: [.target(name: "WASIDispatch", condition: .when(platforms: [.wasi]))],
+            dependencies: [
+                .target(name: "WASIDispatch", condition: .when(platforms: [.wasi])),
+                .target(name: "WASINetworking", condition: .when(platforms: [.wasi])),
+            ],
             path: "Sources/PlatformServices",
             swiftSettings: [v5]
         ),
