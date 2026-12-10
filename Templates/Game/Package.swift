@@ -4,13 +4,13 @@ import PackageDescription
 // Android-only. Do not build this package on a Mac: the runtime's module-name
 // targets (CoreGraphics, UIKit, …) cycle with the real modules there.
 //
-// GAME_NAME on SpriteKit for Android (the submodule at ../spritekit-android):
+// GAME_NAME on OpenSpriteKit (the submodule at ../../openspritekit):
 // its own sources compiled unmodified against the runtime
 // (Sources/GameCompat/Source links the repository's Source/ folder) over the
-// shared platform code (../spritekit-android/Platform), its controller, and
+// shared platform code (../../openspritekit/Platform), its controller, and
 // its entry, whose `AndroidShell` product is the library the APK loads.
 //
-//   ../spritekit-android/Scripts/build-shell.sh --debug arm64-v8a
+//   ../../openspritekit/Scripts/build-shell.sh --debug arm64-v8a
 let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM")
 let v5 = SwiftSetting.swiftLanguageMode(.v5)
 
@@ -36,10 +36,10 @@ let package = Package(
         .library(name: "AndroidShell", type: .dynamic, targets: ["GAME_MODULEEntry"]),
     ],
     dependencies: [
-        .package(path: "../spritekit-android"),
-        .package(path: "../spritekit-android/Modules"),
-        .package(path: "../spritekit-android/Shell"),
-        .package(path: "../spritekit-android/Platform"),
+        .package(path: "../../openspritekit"),
+        .package(path: "../../openspritekit/Modules"),
+        .package(path: "../../openspritekit/Shell"),
+        .package(path: "../../openspritekit/Platform"),
     ],
     targets: [
         // The game's sources and its controller. Keep the products it
@@ -47,8 +47,8 @@ let package = Package(
         .target(
             name: "GameCompat",
             dependencies: [
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit"),
                 .product(name: "Macros", package: "Platform"),
                 .product(name: "PlatformCore", package: "Platform"),
                 .product(name: "PlatformSprite", package: "Platform"),
@@ -89,7 +89,7 @@ let package = Package(
             dependencies: [
                 "GameCompat",
                 .product(name: "AndroidShellKit", package: "Shell"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
                 .product(name: "PlatformAndroidHost", package: "Platform"),
             ],
             path: "Sources/GAME_MODULEEntry",

@@ -15,9 +15,9 @@ import PackageDescription
 //               --triple aarch64-unknown-linux-android23
 let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM")
 let v5 = SwiftSetting.swiftLanguageMode(.v5)
-let shim = Target.Dependency.product(name: "SpriteKitShim", package: "spritekit-android")
-let platform = Target.Dependency.product(name: "PlatformShim", package: "spritekit-android")
-let services = Target.Dependency.product(name: "PlatformServices", package: "spritekit-android")
+let shim = Target.Dependency.product(name: "SpriteKitShim", package: "openspritekit")
+let platform = Target.Dependency.product(name: "PlatformShim", package: "openspritekit")
+let services = Target.Dependency.product(name: "PlatformServices", package: "openspritekit")
 
 /// A module-name target: `Sources/<name>`, in Swift 5 with the shim's define.
 func module(_ name: String, _ dependencies: [Target.Dependency]) -> Target {
@@ -25,7 +25,7 @@ func module(_ name: String, _ dependencies: [Target.Dependency]) -> Target {
 }
 
 let package = Package(
-    name: "SpriteKitAndroidModules",
+    name: "OpenSpriteKitModules",
     products: [
         .library(name: "SpriteKit", targets: ["SpriteKit"]),
         .library(name: "UIKit", targets: ["UIKit"]),

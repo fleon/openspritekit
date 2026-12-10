@@ -64,7 +64,7 @@ Each sets the settings and runs the tool, so callers keep their old command:
 #!/usr/bin/env python3
 # Google Play prices for this game: the runtime's Tools/Pricing/play.py on this game's pricing.json.
 import os, runpy; here = os.path.dirname(os.path.abspath(__file__)); os.environ["PRICING"] = os.path.join(here, "pricing.json")
-runpy.run_path(os.path.join(here, "../../Android/spritekit-android/Tools/Pricing/play.py"), init_globals={"SHIM": __file__}, run_name="__main__")
+runpy.run_path(os.path.join(here, "../../openspritekit/Tools/Pricing/play.py"), init_globals={"SHIM": __file__}, run_name="__main__")
 ```
 
 `SHIM` lets the tool name the game's own command in what it writes.
@@ -75,7 +75,7 @@ Play directory as `play.js` does:
 #!/usr/bin/env node
 // The one-time product on Google Play: the runtime's Tools/Pricing/product.js on this directory.
 process.env.PLAY_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Pricing/product.js');
+require('../../openspritekit/Tools/Pricing/product.js');
 ```
 
 ## Rules it keeps

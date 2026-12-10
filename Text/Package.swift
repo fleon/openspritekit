@@ -47,8 +47,8 @@ let package = Package(
             name: "TextShaping",
             dependencies: [
                 "CTextShaping",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/TextShaping",
             swiftSettings: [v5, shimDefine],
@@ -58,13 +58,13 @@ let package = Package(
         ),
         .executableTarget(
             name: "TextProbe",
-            dependencies: ["TextShaping", .product(name: "SpriteKitShim", package: "spritekit-android")],
+            dependencies: ["TextShaping", .product(name: "SpriteKitShim", package: "openspritekit")],
             path: "Sources/TextProbe",
             swiftSettings: [v5, shimDefine]
         ),
         .testTarget(
             name: "TextShapingTests",
-            dependencies: ["TextShaping", .product(name: "SpriteKitShim", package: "spritekit-android")],
+            dependencies: ["TextShaping", .product(name: "SpriteKitShim", package: "openspritekit")],
             path: "Tests/TextShapingTests",
             swiftSettings: [v5, shimDefine]
         ),

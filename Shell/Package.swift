@@ -56,7 +56,7 @@ let v5 = SwiftSetting.swiftLanguageMode(.v5)
 let mainActor = SwiftSetting.defaultIsolation(MainActor.self)
 
 let package = Package(
-    name: "SpriteKitAndroidShell",
+    name: "OpenSpriteKitShell",
     products: [
         // The shell, for a game's package to build its app library from: the
         // game's entry target calls `Shell.start(argc:argv:game:)` from its
@@ -107,7 +107,7 @@ let package = Package(
             dependencies: [
                 "CAndroidAudio",
                 "CAndroidMedia",
-                .product(name: "PlatformShim", package: "spritekit-android"),
+                .product(name: "PlatformShim", package: "openspritekit"),
             ],
             path: "Sources/FilmMedia",
             swiftSettings: [v5, shimDefine]
@@ -118,9 +118,9 @@ let package = Package(
             name: "ShellCore",
             dependencies: [
                 "CAndroidShell",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
                 // The saved data and launch defaults (`GameEnvironment`).
-                .product(name: "PlatformShim", package: "spritekit-android"),
+                .product(name: "PlatformShim", package: "openspritekit"),
             ],
             path: "Sources/ShellCore",
             swiftSettings: [v5, shimDefine, mainActor]
@@ -132,8 +132,8 @@ let package = Package(
                 "CAndroidShell",
                 "CAndroidAudio",
                 "ShellCore",
-                .product(name: "PlatformShim", package: "spritekit-android"),
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "PlatformShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/SDLAudio",
             swiftSettings: [v5, shimDefine, mainActor]
@@ -145,11 +145,11 @@ let package = Package(
                 "CAndroidShell",
                 "CZlib",
                 "ShellCore",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "GLESRenderer", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "GLESRenderer", package: "openspritekit"),
                 .product(name: "TextShaping", package: "Text"),
-                .product(name: "PlatformShim", package: "spritekit-android"),
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "PlatformShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/GLESBackend",
             swiftSettings: [v5, shimDefine, mainActor]
@@ -163,7 +163,7 @@ let package = Package(
                 "GLESBackend",
                 "SDLAudio",
                 "FilmMedia",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             path: "Sources/AndroidShell",
             swiftSettings: [v5, shimDefine],

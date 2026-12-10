@@ -33,7 +33,7 @@ The game's `upload-achievements.js`:
 #!/usr/bin/env node
 // Game Center for this game: the runtime's Tools/GameCenter/gamecenter.js on this directory.
 process.env.GAME_CENTER_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/GameCenter/gamecenter.js');
+require('../../openspritekit/Tools/GameCenter/gamecenter.js');
 ```
 
 and its `generate-art.js` the same, requiring `generate-art.js`.

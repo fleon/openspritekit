@@ -27,11 +27,11 @@ RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENDOR_DIR="$RUNTIME_DIR/Vendor"
 
 # The game being built. The runtime is checked out as a submodule named
-# spritekit-android inside the game's Android directory, so that directory
-# is the runtime's parent unless GAME_ANDROID_DIR says otherwise. The game's
-# package (the one with the AndroidShell product: its sources, its entry and
-# the shell) and its Gradle project default to Game/ and App/ there.
-GAME_ANDROID_DIR="${GAME_ANDROID_DIR:-$(cd "$RUNTIME_DIR/.." && pwd)}"
+# openspritekit at the root of the game's repository, so the game's Android
+# directory is Android/ beside it unless GAME_ANDROID_DIR says otherwise. The
+# game's package (the one with the AndroidShell product: its sources, its
+# entry and the shell) and its Gradle project default to Game/ and App/ there.
+GAME_ANDROID_DIR="${GAME_ANDROID_DIR:-$(cd "$RUNTIME_DIR/.." && pwd)/Android}"
 GAME_PACKAGE_DIR="${GAME_PACKAGE_DIR:-$GAME_ANDROID_DIR/Game}"
 APP_DIR="${APP_DIR:-$GAME_ANDROID_DIR/App}"
 SDL_SRC="$VENDOR_DIR/SDL"

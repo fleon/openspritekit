@@ -1,4 +1,4 @@
-# Agent guide: games built on SpriteKit for Android
+# Agent guide: games built on OpenSpriteKit
 
 Conventions shared by every SpriteKit game that uses this runtime and its
 toolkit (`Platform/`). A game's own `AGENTS.md` points here and adds only what
@@ -225,7 +225,7 @@ would want.
   writes only what's its own (first scene, scene size, Back, keys, links).
 - The game links its `Source/` folders whole, never file by file; what
   Android leaves out goes in the target's `exclude:`.
-- The runtime is a git submodule at `Android/spritekit-android`. Run
+- The runtime is a git submodule at `openspritekit`. Run
   `git submodule update --init` after cloning, in every new worktree, and
   after pulling a change that moves it: the iOS project builds `Platform/`
   from it too.

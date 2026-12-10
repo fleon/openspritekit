@@ -24,7 +24,7 @@ test('flags', () => {
 });
 
 test('settings default to the game around the runtime', () => {
-  const s = pack.settings({ flags: {}, env: {}, cwd: '/elsewhere', runtimeDir: '/game/Android/spritekit-android' });
+  const s = pack.settings({ flags: {}, env: {}, cwd: '/elsewhere', runtimeDir: '/game/openspritekit' });
   assert.deepStrictEqual(s, {
     root: '/game', catalogs: ['/game/Assets/Assets.xcassets'], out: '/game/Android/Assets', cache: null, png: false,
   });

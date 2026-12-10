@@ -12,7 +12,7 @@
 // The game's settings, from its Android/Scripts/runtime.sh, are paths from
 // the game's root (GAME_ANDROID_DIR's parent):
 //
-//   GAME_ANDROID_DIR   the game's Android directory (default: the runtime's parent)
+//   GAME_ANDROID_DIR   the game's Android directory (default: Android/ beside the runtime)
 //   SKA_ART_CATALOGS   its catalogs, space-separated, in order (default Assets/Assets.xcassets)
 //   SKA_ART_OUT        where the pack goes (default Android/Assets)
 //   SKA_ART_PNG        1 for PNG pages, which need no encoder, instead of ASTC
@@ -55,7 +55,7 @@ function parseArgs(argv) {
 
 /// What to pack and where, from the flags and the game's settings.
 function settings({ flags, env, cwd, runtimeDir = RUNTIME_DIR }) {
-  const androidDir = path.resolve(env.GAME_ANDROID_DIR || path.join(runtimeDir, '..'));
+  const androidDir = path.resolve(env.GAME_ANDROID_DIR || path.join(runtimeDir, '../Android'));
   const root = path.dirname(androidDir);
   const catalogs = (env.SKA_ART_CATALOGS || 'Assets/Assets.xcassets').split(/\s+/).filter(Boolean)
     .map((catalog) => path.resolve(root, catalog));

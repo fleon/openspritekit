@@ -3,7 +3,7 @@
 A game's Swift package for Android (`<game>/Android/Game`): its sources over
 the runtime, its controller, and the entry whose `AndroidShell` library the
 APK loads. Copy it beside the submodule (`<game>/Android/Game`, next to
-`spritekit-android/` and `App/`, which comes from `../App/base`).
+`openspritekit/` and `App/`, which comes from `../App/base`).
 
 ```
 Package.swift                                   the targets and their settings

@@ -56,9 +56,9 @@ Open an issue with:
    `PlatformTestSupport` in `Platform/`, rather than a copy of their own.
 
    `swift test --package-path Platform` needs the checkout's folder to be
-   named `spritekit-android`: SwiftPM takes the package's name from it. From
+   named `openspritekit`: SwiftPM takes the package's name from it. From
    a worktree with another name, run it in
-   `git worktree add --detach <dir>/spritekit-android HEAD`, and remove that
+   `git worktree add --detach <dir>/openspritekit HEAD`, and remove that
    worktree afterwards.
 
    The pull request's checks (`.github/workflows/checks.yml`) run these and

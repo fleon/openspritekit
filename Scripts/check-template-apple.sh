@@ -10,7 +10,7 @@
 #
 # The app's code is a package under .build/template-apple, as a game's
 # Xcode target compiles it (Swift 5, main-actor isolation by default).
-# Needs Xcode, and the checkout's folder named spritekit-android (Platform/
+# Needs Xcode, and the checkout's folder named openspritekit (Platform/
 # reaches the runtime as `..`, by that name).
 
 set -euo pipefail

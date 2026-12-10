@@ -25,7 +25,7 @@ Each game keeps `Tools/Audio/` with:
 #!/usr/bin/env node
 // The game's soundtrack: the runtime's Tools/Audio/music.js on this directory.
 process.env.MUSIC_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Audio/music.js');
+require('../../openspritekit/Tools/Audio/music.js');
 ```
 
 | Key | What it says |

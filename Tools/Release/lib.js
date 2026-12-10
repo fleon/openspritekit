@@ -196,7 +196,7 @@ function settingsFrom(json) {
   need('project');
   need('playDir');
   s.branch ??= 'main';
-  s.submodule ??= 'Android/spritekit-android';
+  s.submodule ??= 'openspritekit';
   s.version = { exportPrefix: 'GAME', patchNames: false, ...(s.version ?? {}) };
   if (s.appStore) s.appStore = { platforms: ['IOS'], ...s.appStore };
   for (const p of s.appStore?.platforms ?? []) if (!PLATFORMS[p]) throw new Error(`release.json: unknown platform ${p} (${Object.keys(PLATFORMS).join(', ')})`);

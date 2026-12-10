@@ -21,7 +21,7 @@ Each game keeps `Tools/Assets/` with:
 #!/usr/bin/env node
 // The game's asset names: the runtime's Tools/Assets/assets.js on this directory.
 process.env.ASSETS_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Assets/assets.js');
+require('../../openspritekit/Tools/Assets/assets.js');
 ```
 
 | Key | What it says |

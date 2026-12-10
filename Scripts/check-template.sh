@@ -20,7 +20,7 @@ abis=("$@")
 [ ${#abis[@]} -eq 0 ] && abis=("${ABIS[@]}")
 
 game="$RUNTIME_DIR/.build/template-check"
-runtime="$game/Android/spritekit-android"
+runtime="$game/openspritekit"
 module="TemplateCheck"
 package="com.example.templatecheck"
 

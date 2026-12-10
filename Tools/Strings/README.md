@@ -21,7 +21,7 @@ Each game keeps `Tools/Strings/` with:
 #!/usr/bin/env node
 // The game's strings: the runtime's Tools/Strings/strings.js on this directory.
 process.env.STRINGS_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Strings/strings.js');
+require('../../openspritekit/Tools/Strings/strings.js');
 ```
 
 | Key | What it says |

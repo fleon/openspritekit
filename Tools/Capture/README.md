@@ -81,7 +81,7 @@ the path its callers know:
 #!/bin/zsh
 # Launches each screenshot state on an Android emulator and captures it.
 # The runtime's Tools/Capture/capture.js, with capture.json.
-exec node "${0:A:h:h:h:h}/Android/spritekit-android/Tools/Capture/capture.js" --settings "${0:A:h}/capture.json" shoot android "$@"
+exec node "${0:A:h:h:h:h}/openspritekit/Tools/Capture/capture.js" --settings "${0:A:h}/capture.json" shoot android "$@"
 ```
 
 | Key | What it says |
@@ -104,7 +104,7 @@ and keep beside it what's the game's: the launch arguments that quiet it,
 its screens, the progress it seeds.
 
 ```js
-const apple = require('../../Android/spritekit-android/Tools/Capture/apple.js')({
+const apple = require('../../openspritekit/Tools/Capture/apple.js')({
   root, bundle: 'com.example.game', project: 'Game.xcodeproj', scheme: 'Game', app: 'Game',
   macEntitlements: 'Game-macOS.entitlements', unfoldedDuo: 'Game Duo (unfolded)',
 });

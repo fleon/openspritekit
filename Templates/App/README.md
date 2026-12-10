@@ -108,7 +108,7 @@ itself.
 
 | File | What it does |
 | --- | --- |
-| `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradlew*`, `gradle/` | The Gradle project and wrapper, including the library's modules from `../spritekit-android/Library`; SDK levels in `gradle.properties` |
+| `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradlew*`, `gradle/` | The Gradle project and wrapper, including the library's modules from `../../openspritekit/Library`; SDK levels in `gradle.properties` |
 | `app/build.gradle.kts` | The app: the game's assets staged into the APK, version from the Xcode project, the beta flag, signing, Play Games' ID and the licence key (`resValue`), the library modules it uses, and the guards that stop an APK with no native libraries or no art |
 | `app/src/main/AndroidManifest.xml` | GLES 3, the vibrator, SDL's activity settings, the game category; the library's entries are merged in |
 | `MainActivity.java` | `SpriteKitActivity`, adding Play Billing (`addServices`) |

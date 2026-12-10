@@ -51,7 +51,7 @@ import org.libsdl.app.SDLSurface;
  *
  * <p>SDL owns the Android side of the port — the activity lifecycle, the GL
  * surface, touch, keyboard, gamepads and audio. Everything above the GL
- * context is Swift, in libAndroidShell.so (SpriteKit for Android's shell,
+ * context is Swift, in libAndroidShell.so (OpenSpriteKit's shell,
  * with the game in it).
  *
  * <p>Here: launch arguments in debuggable builds, the version, device and

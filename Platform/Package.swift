@@ -21,7 +21,7 @@ import PackageDescription
 //
 // A game adds this package to its Xcode project as a local package
 // (`<submodule>/Platform`) and to its Android package by path; it reaches
-// the runtime as `..`, so both resolve the one `spritekit-android` package.
+// the runtime as `..`, so both resolve the one `openspritekit` package.
 
 // Where the shim stands in for Apple's frameworks. A native macOS build is
 // the host the tests run on; the Mac app is Catalyst, which is Apple's own.
@@ -71,7 +71,7 @@ let package = Package(
             name: "Macros",
             dependencies: [
                 "MacrosPlugin",
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ]
         ),
         // The shorthands and small pieces every game's code leans on:
@@ -81,8 +81,8 @@ let package = Package(
         .target(
             name: "PlatformCore",
             dependencies: [
-                .product(name: "PlatformServices", package: "spritekit-android"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "PlatformServices", package: "openspritekit"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -94,7 +94,7 @@ let package = Package(
             dependencies: [
                 "PlatformCore",
                 "Macros",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             exclude: ["LICENSE"],
             swiftSettings: settings
@@ -108,7 +108,7 @@ let package = Package(
             dependencies: [
                 "PlatformCore",
                 "Macros",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -118,7 +118,7 @@ let package = Package(
             name: "PlatformDisplay",
             dependencies: [
                 "PlatformCore",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -156,7 +156,7 @@ let package = Package(
             name: "PlatformAudio",
             dependencies: [
                 "PlatformCore",
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -170,9 +170,9 @@ let package = Package(
         .target(
             name: "PlatformDevice",
             dependencies: [
-                .product(name: "PlatformServices", package: "spritekit-android"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformServices", package: "openspritekit"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -187,7 +187,7 @@ let package = Package(
         .target(
             name: "PlatformSync",
             dependencies: [
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -202,8 +202,8 @@ let package = Package(
         .target(
             name: "PlatformAndroid",
             dependencies: [
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
-                .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
+                .product(name: "SpriteKitShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -211,7 +211,7 @@ let package = Package(
             name: "PlatformAndroidTests",
             dependencies: [
                 "PlatformAndroid",
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -231,8 +231,8 @@ let package = Package(
                 .target(name: "PlatformGameCenter", condition: onShim),
                 .target(name: "PlatformStore", condition: onShim),
                 .target(name: "PlatformSync", condition: onShim),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
-                .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
+                .product(name: "SpriteKitShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -241,8 +241,8 @@ let package = Package(
             dependencies: [
                 "PlatformAndroidHost",
                 "PlatformAndroid",
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
-                .product(name: "SpriteKitShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
+                .product(name: "SpriteKitShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -256,7 +256,7 @@ let package = Package(
             name: "PlatformSprite",
             dependencies: [
                 "PlatformCore",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -266,7 +266,7 @@ let package = Package(
                 "PlatformTestSupport",
                 "PlatformSprite",
                 "Macros",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),
@@ -277,9 +277,9 @@ let package = Package(
             name: "PlatformGameCenter",
             dependencies: [
                 "PlatformSprite",
-                .product(name: "PlatformServices", package: "spritekit-android"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformServices", package: "openspritekit"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -294,8 +294,8 @@ let package = Package(
         .target(
             name: "PlatformStore",
             dependencies: [
-                .product(name: "PlatformServices", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "PlatformServices", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -305,8 +305,8 @@ let package = Package(
             name: "PlatformShare",
             dependencies: [
                 "PlatformSprite",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -314,8 +314,8 @@ let package = Package(
             name: "PlatformShareTests",
             dependencies: [
                 "PlatformShare",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android", condition: onShim),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit", condition: onShim),
             ],
             swiftSettings: settings
         ),
@@ -329,7 +329,7 @@ let package = Package(
             name: "MacrosUsageTests",
             dependencies: [
                 "Macros",
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
             ],
             swiftSettings: settings
         ),

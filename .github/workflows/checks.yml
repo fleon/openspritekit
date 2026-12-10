@@ -147,7 +147,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
-      # The checkout's folder must be named spritekit-android: SwiftPM takes
+      # The checkout's folder must be named openspritekit: SwiftPM takes
       # the package's identity from it (Actions checks out into the repo's name).
       - uses: actions/checkout@v4
       - name: Select Xcode
@@ -210,7 +210,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
-      # Named spritekit-android, as the host tests need it (the package's identity).
+      # Named openspritekit, as the host tests need it (the package's identity).
       - uses: actions/checkout@v4
       - name: Select Xcode
         run: |
@@ -336,7 +336,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
-      # Named spritekit-android, which Platform/ reaches the runtime by.
+      # Named openspritekit, which Platform/ reaches the runtime by.
       - uses: actions/checkout@v4
       - name: Select Xcode
         run: |
