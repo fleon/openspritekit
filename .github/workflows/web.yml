@@ -74,7 +74,13 @@ jobs:
           tar -zxf "swiftly-$(uname -m).tar.gz"
           ./swiftly init --assume-yes --quiet-shell-followup --skip-install
           . "$HOME/.local/share/swiftly/env.sh"
-          swiftly install --use --assume-yes "$SWIFT_VERSION"
+          # swiftly fails on system packages it would like (gold, libcurl's
+          # headers) unless it can write them down: a wasm build needs
+          # neither, so a runner whose apt can't install them goes on.
+          swiftly install --use --assume-yes --post-install-file "$RUNNER_TEMP/swift-post-install.sh" "$SWIFT_VERSION"
+          if [ -s "$RUNNER_TEMP/swift-post-install.sh" ]; then
+            sudo bash "$RUNNER_TEMP/swift-post-install.sh" || echo "::warning::Swift's system packages didn't install; the wasm build doesn't need them"
+          fi
           echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
           swift sdk install "$WASM_SDK_URL" --checksum "$WASM_SDK_SHA256"
           swift sdk list
