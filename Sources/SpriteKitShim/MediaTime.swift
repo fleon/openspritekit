@@ -38,7 +38,7 @@ public enum MediaTime {
     }
 
     private static func monotonic() -> TimeInterval {
-        #if os(Windows)
+        #if os(Windows) || os(WASI)
         return TimeInterval(DispatchTime.now().uptimeNanoseconds) / 1_000_000_000
         #else
         var now = timespec()

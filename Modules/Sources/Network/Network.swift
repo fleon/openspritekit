@@ -2,7 +2,10 @@
 // the internet goes. The app's platform services ask Android's
 // ConnectivityManager (`SystemServices.connection`) whenever the path is
 // read.
+// The web has no libdispatch: its queues come with the shim (`WASIDispatch`).
+#if canImport(Dispatch)
 import Dispatch
+#endif
 import Foundation
 import SpriteKitShim
 

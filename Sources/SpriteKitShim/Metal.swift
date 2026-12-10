@@ -239,7 +239,7 @@ public final class MTLCommandBuffer: @unchecked Sendable {
         lock.lock()
         while !isFinished {
             if _status == .notEnqueued || _status == .enqueued { break }
-            lock.wait()
+            lock.waitForSignal()
         }
         lock.unlock()
     }

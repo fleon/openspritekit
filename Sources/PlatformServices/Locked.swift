@@ -32,3 +32,21 @@ extension NSLock {
         return try body()
     }
 }
+
+extension NSCondition {
+    /// `wait()`, called with the condition locked, as it is. On WASI no
+    /// other thread can signal it: the web's one thread runs the work queued
+    /// meanwhile (`Cooperative`) instead, which is what would have, and
+    /// returns for the caller to check again.
+    public func waitForSignal() {
+        #if os(WASI)
+        unlock()
+        defer { lock() }
+        if !Cooperative.runSome() {
+            fatalError("waiting on a condition nothing queued can signal: on the web's one thread it would never return")
+        }
+        #else
+        wait()
+        #endif
+    }
+}

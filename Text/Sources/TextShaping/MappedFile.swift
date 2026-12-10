@@ -12,7 +12,7 @@ import Glibc
 /// they are touched, so a large font costs what is drawn from it, not its
 /// size.
 enum MappedFile {
-    #if os(Windows)
+    #if os(Windows) || os(WASI)
     // No mmap: the file read whole into memory of its own, freed by `unmap`.
     static func map(_ path: String) -> UnsafeRawBufferPointer? {
         guard let data = FileManager.default.contents(atPath: path), !data.isEmpty else { return nil }

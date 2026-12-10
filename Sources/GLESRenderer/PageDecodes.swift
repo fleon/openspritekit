@@ -73,7 +73,7 @@ public final class PageDecodes: @unchecked Sendable {
             }
         }
         condition.lock()
-        while pages.contains(where: { inFlight.contains($0) }) { condition.wait() }
+        while pages.contains(where: { inFlight.contains($0) }) { condition.waitForSignal() }
         condition.unlock()
     }
 
@@ -115,7 +115,7 @@ public final class PageDecodes: @unchecked Sendable {
     /// decoded here and now.
     public func take(_ page: Int) -> Page? {
         condition.lock()
-        while inFlight.contains(page) { condition.wait() }
+        while inFlight.contains(page) { condition.waitForSignal() }
         resident.insert(page)
         let decoded = ready.removeValue(forKey: page)
         if let decoded {
