@@ -51,12 +51,12 @@ function apple({ root, bundle, project, scheme, app, macEntitlements, unfoldedDu
   // MARK: - Build
 
   // The iOS project links the shared platform code from the runtime
-  // submodule (`Android/spritekit-android/Platform`), so a checkout without
+  // submodule (`openspritekit/Platform`), so a checkout without
   // it can't build: fetch it first, as the game's `Android/Scripts` do.
   function ensureRuntime() {
-    if (fs.existsSync(path.join(root, 'Android/spritekit-android/Platform/Package.swift'))) return;
-    console.error('fetching SpriteKit for Android (git submodule update --init Android/spritekit-android)');
-    execFileSync('git', ['-C', root, 'submodule', 'update', '--init', 'Android/spritekit-android'], { stdio: 'inherit' });
+    if (fs.existsSync(path.join(root, 'openspritekit/Platform/Package.swift'))) return;
+    console.error('fetching OpenSpriteKit (git submodule update --init openspritekit)');
+    execFileSync('git', ['-C', root, 'submodule', 'update', '--init', 'openspritekit'], { stdio: 'inherit' });
   }
 
   function appPath(out, platform) {

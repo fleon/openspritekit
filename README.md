@@ -1,8 +1,8 @@
-# SpriteKit for Android
+# OpenSpriteKit
 
 **Bring your SpriteKit game to Android without rewriting it.**
 
-## Games built using SpriteKit Android
+## Games built using OpenSpriteKit
 
 <table>
   <tr>
@@ -39,9 +39,9 @@
   </tr>
 </table>
 
-Shipped a game with SpriteKit Android? Open a pull request to add it here.
+Shipped a game with OpenSpriteKit? Open a pull request to add it here.
 
-SpriteKit for Android is a Swift runtime that lets a SpriteKit game's own
+OpenSpriteKit is a Swift runtime that lets a SpriteKit game's own
 sources compile and run on Android, unedited. Your code keeps `import
 SpriteKit`, `import UIKit`, `import CoreGraphics` and the rest; this runtime
 answers those imports with its own implementation of the SpriteKit, UIKit,
@@ -116,15 +116,15 @@ You'll need a Mac (the host tests compare against Apple's frameworks) and:
 - Android NDK r30 at `$ANDROID_NDK_HOME`, JDK 17, cmake and ninja.
 
 ```bash
-git clone https://github.com/fleon/spritekit-android.git
-cd spritekit-android
+git clone https://github.com/fleon/openspritekit.git
+cd openspritekit
 swift test                                  # host tests: no device needed
 Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (building SDL, FreeType and HarfBuzz the first time)
 ```
 
 ### Bring your game to Android
 
-1. Add this repository as a submodule at `<game>/Android/spritekit-android`.
+1. Add this repository as a submodule at `<game>/openspritekit`.
 2. Copy `Templates/App/base` to `<game>/Android/App` and fill in its
    placeholders (`Templates/App/README.md` walks through them).
 3. Make a Swift package at `<game>/Android/Game` that links your game's
@@ -134,8 +134,8 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
    SDL, FreeType and HarfBuzz for it), then the app:
 
    ```bash
-   Scripts/build-shell.sh --debug arm64-v8a
-   (cd ../App && ./gradlew installDebug)
+   openspritekit/Scripts/build-shell.sh --debug arm64-v8a
+   (cd Android/App && ./gradlew installDebug)
    ```
 
 "Using it in a game" below has each step in detail, and "How it works"
@@ -144,7 +144,7 @@ explains the runtime itself.
 ### Use just the toolkit in an Apple game
 
 1. Add this repository to your game as a git submodule, for example at
-   `Android/spritekit-android` (the path the runtime expects, so it's
+   `openspritekit` (the path the runtime expects, so it's
    ready if you port later).
 2. In Xcode, add `<submodule>/Platform` as a local package (File → Add
    Package Dependencies → Add Local…) and link the products you want to
@@ -282,7 +282,7 @@ CoreGraphics and UIKit, and compiles nothing else), and never `Modules/`,
 whose targets collide with Apple's frameworks. `#if SPRITEKIT_SHIM` is kept
 for what really differs between the two. It
 reaches this package as `..`, so a game's graph holds one
-`spritekit-android`.
+`openspritekit`.
 
 A game adds `<submodule>/Platform` to its Xcode project as a local package
 and links the products it uses (in place of its own `Macros` package, which
@@ -819,22 +819,23 @@ which builds it for Android.
 
 ## Using it in a game
 
-Add this repository as a git submodule named `spritekit-android` inside the
-game's Android directory. The name matters: a package's identity is its
+Add this repository as a git submodule named `openspritekit` at the root
+of the game's repository. The name matters: a package's identity is its
 directory's name, and the manifests here refer to this package as
-`spritekit-android`.
+`openspritekit`.
 
 ```
-<game>/Android/
-  spritekit-android/   this repository (submodule)
-  Game/                the game's package (GAME_PACKAGE_DIR)
-  App/                 the game's Gradle project (APP_DIR), copied from
+<game>/
+  openspritekit/       this repository (submodule)
+  Android/
+    Game/              the game's package (GAME_PACKAGE_DIR)
+    App/               the game's Gradle project (APP_DIR), copied from
                        Templates/App/base, which builds the runtime's
                        Library/ modules in place
 ```
 
-The game's package depends on `../spritekit-android`,
-`../spritekit-android/Modules` and `../spritekit-android/Shell` by path, and
+The game's package depends on `../../openspritekit`,
+`../../openspritekit/Modules` and `../../openspritekit/Shell` by path, and
 holds:
 
 - **Its sources**, as symlinks into the game's `Source/` at their own paths,
@@ -895,7 +896,8 @@ pressed again on its title) calls `Shell.finishActivity()`, Android's
 
 ### Scripts
 
-The scripts find the game from the runtime's parent directory, or from
+The scripts find the game's Android directory beside the runtime
+(`<game>/Android`), or from
 `GAME_ANDROID_DIR`, `GAME_PACKAGE_DIR` (default `Game/`) and `APP_DIR`
 (default `App/`), in `Scripts/config.sh`.
 
@@ -1175,7 +1177,7 @@ from `runtime.sh`, as the other scripts do:
 
 ```bash
 #!/bin/bash
-# SpriteKit for Android's Scripts/art.sh, with the game's paths (runtime.sh).
+# OpenSpriteKit's Scripts/art.sh, with the game's paths (runtime.sh).
 . "$(dirname "$0")/runtime.sh"
 exec "$RUNTIME_DIR/Scripts/art.sh" "$@"
 ```
@@ -1645,7 +1647,7 @@ node --test Tools/guard.test.js
 
 A game keeps a shim at its own `Tools/guard.js`, so `node Tools/guard.js …` in
 its scripts and docs runs this one. The shim requires
-`../Android/spritekit-android/Tools/guard.js`, and when the submodule isn't
+`../openspritekit/Tools/guard.js`, and when the submodule isn't
 checked out (a fresh worktree) it says so and exits 2 rather than run the
 command unguarded.
 
@@ -1769,7 +1771,7 @@ debug keystore is missing, so they don't stop for Touch ID:
 
 ```kotlin
 val uploadItem = "<Game> Android Upload Key"
-val signingScript = file("../../spritekit-android/Scripts/signing.sh").path
+val signingScript = file("../../../openspritekit/Scripts/signing.sh").path
 fun signing(vararg args: String): String =
     providers.exec { commandLine(signingScript, *args) }.standardOutput.asText.get().trim()
 val signsRelease = gradle.startParameter.taskNames.any { "Release" in it }

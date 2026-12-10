@@ -1,7 +1,7 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-// SpriteKit for Android: the scene graph, the renderer's GL-free half and the
+// OpenSpriteKit: the scene graph, the renderer's GL-free half and the
 // platform layer.
 //
 // On Apple platforms SpriteKitShim is a no-op that re-exports the real
@@ -19,9 +19,9 @@ import PackageDescription
 // manifests.
 //
 // A game depends on these packages by path, with this repository checked
-// out as a submodule named `spritekit-android` (a package's identity is its
+// out as a submodule named `openspritekit` (a package's identity is its
 // directory's name, so the name matters: manifests here refer to this
-// package as "spritekit-android").
+// package as "openspritekit").
 // Where the shim stands in for Apple's frameworks, as in Platform/: a native
 // macOS build is the host the tests run on; iPhone, iPad, Apple TV and the
 // Mac app (Catalyst) build the passthrough. Windows builds the shim too, for
@@ -34,7 +34,7 @@ let v5 = SwiftSetting.swiftLanguageMode(.v5)
 let testIsolation = SwiftSetting.defaultIsolation(MainActor.self)
 
 let package = Package(
-    name: "SpriteKitAndroid",
+    name: "OpenSpriteKit",
     products: [
         .library(name: "SpriteKitShim", targets: ["SpriteKitShim"]),
         .library(name: "GLESRenderer", targets: ["GLESRenderer"]),

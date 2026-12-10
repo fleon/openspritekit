@@ -26,8 +26,8 @@ Each game runs them through small shims, with its settings in
 ```bash
 #!/bin/bash
 # This game's nightly release: the runtime's Tools/Release/nightly.js with release.json.
-HERE="$(cd "$(dirname "$0")" && pwd)"; TOOL="$HERE/../../Android/spritekit-android/Tools/Release/nightly.js"
-[ -f "$TOOL" ] || git -C "$HERE/../.." submodule update -q --init Android/spritekit-android || exit 1
+HERE="$(cd "$(dirname "$0")" && pwd)"; TOOL="$HERE/../../openspritekit/Tools/Release/nightly.js"
+[ -f "$TOOL" ] || git -C "$HERE/../.." submodule update -q --init openspritekit || exit 1
 RELEASE_CONFIG="$HERE/release.json" exec node "$TOOL" "$@"
 ```
 
@@ -41,7 +41,7 @@ the paths to where it sits):
 #!/usr/bin/env node
 // This game's build number: the runtime's Tools/Release/version.js with Tools/Release/release.json.
 process.env.RELEASE_CONFIG = require('path').join(__dirname, '../../Tools/Release/release.json');
-require('../../Android/spritekit-android/Tools/Release/version.js');
+require('../../openspritekit/Tools/Release/version.js');
 ```
 
 ## Settings
@@ -57,7 +57,7 @@ require('../../Android/spritekit-android/Tools/Release/version.js');
 | `art` | Steps that make art both platforms need, before either builds; when one fails, neither builds. |
 | `parallel` | `false` builds and uploads the platforms one after another; by default every Apple platform and Android run side by side, each in its own DerivedData and logs. |
 | `notes` | For notes drafted without `--notes`: `tooling` (a regex of paths players never see; PRs touching only those are left out), `fallback` (the line when nothing's left, default `• Fixes and improvements.`), `draft: false` (the fallback alone). |
-| `root`, `submodule` | Rarely: the repository root from the settings file (default `../..`) and the runtime submodule (default `Android/spritekit-android`). |
+| `root`, `submodule` | Rarely: the repository root from the settings file (default `../..`) and the runtime submodule (default `openspritekit`). |
 
 A step is `{ "name": "<log name>", "run": ["<command>", "<arg>", …] }`, run
 in the release worktree. Arguments may name `{runtime}` (the worktree's

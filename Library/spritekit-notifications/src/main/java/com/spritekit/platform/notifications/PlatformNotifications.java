@@ -34,7 +34,7 @@ import java.util.TimeZone;
 
 /**
  * Local notifications for the game's {@code UNUserNotificationCenter}
- * (spritekit-android's {@code PlatformShim/UserNotifications.swift}): asking
+ * (openspritekit's {@code PlatformShim/UserNotifications.swift}): asking
  * to notify, scheduling, what's pending, and the player tapping one.
  *
  * <p>Calls ({@code notifications.*}), each answered at once:

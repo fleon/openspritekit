@@ -28,7 +28,7 @@ The game's `play.js`:
 #!/usr/bin/env node
 // Google Play for this game: the runtime's Tools/Play/play.js on this directory.
 process.env.PLAY_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Play/play.js');
+require('../../openspritekit/Tools/Play/play.js');
 ```
 
 ## Versions
@@ -62,7 +62,7 @@ The game's `games.js`:
 #!/usr/bin/env node
 // Play Games for this game: the runtime's Tools/Play/games.js on this directory.
 process.env.PLAY_DIR = __dirname;
-require('../../Android/spritekit-android/Tools/Play/games.js');
+require('../../openspritekit/Tools/Play/games.js');
 ```
 
 ## The nightly testing build

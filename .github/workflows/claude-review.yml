@@ -16,7 +16,7 @@
 #
 #   jobs:
 #     review:
-#       uses: fleon/spritekit-android/.github/workflows/claude-review.yml@main
+#       uses: fleon/openspritekit/.github/workflows/claude-review.yml@main
 #       secrets: inherit
 #
 # It authenticates with whichever of the calling repository's secrets is set:
@@ -93,12 +93,12 @@ jobs:
             file in full, and what it calls or overrides, before judging a
             change: a diff alone hides what the surrounding code expects.
 
-            This repository is either SpriteKit for Android itself (a runtime
+            This repository is either OpenSpriteKit itself (a runtime
             that compiles SpriteKit games for Android unedited, and the
             toolkit in Platform/ that the games share), or a game built on
-            it, with the runtime at the Android/spritekit-android submodule.
+            it, with the runtime at the openspritekit submodule.
             Read AGENTS.md first, and every file it points to (a game's
-            points to Android/spritekit-android/AGENTS.md), and
+            points to openspritekit/AGENTS.md), and
             CONTRIBUTING.md if there is one: they are the house rules, and a
             game's own AGENTS.md wins where the two differ.
 
@@ -190,7 +190,7 @@ jobs:
           # reading as "Claude has already commented", which would stop it.
           claude_args: |
             --model claude-opus-5-5 --effort high
-            --append-system-prompt "This repository keeps its rules in AGENTS.md, not CLAUDE.md: wherever the review looks for CLAUDE.md files, use AGENTS.md (and the files it points to, such as Android/spritekit-android/AGENTS.md in a game) in their place. A separate house-rules review posts as the same account at the same time; its comments (a summary headed 'Claude review (house rules)', and its inline comments) don't count as Claude having already commented, so never stop because of them. If the review finds no issues, post nothing to the pull request: no summary, no top-level comment, no inline comment. Post only findings, each as an inline comment."
+            --append-system-prompt "This repository keeps its rules in AGENTS.md, not CLAUDE.md: wherever the review looks for CLAUDE.md files, use AGENTS.md (and the files it points to, such as openspritekit/AGENTS.md in a game) in their place. A separate house-rules review posts as the same account at the same time; its comments (a summary headed 'Claude review (house rules)', and its inline comments) don't count as Claude having already commented, so never stop because of them. If the review finds no issues, post nothing to the pull request: no summary, no top-level comment, no inline comment. Post only findings, each as an inline comment."
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Skill,Task,Agent,Read,Grep,Glob,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh search:*),Bash(git log:*),Bash(git blame:*),Bash(git show:*),Bash(git diff:*)"
           display_report: true
           prompt: /code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}

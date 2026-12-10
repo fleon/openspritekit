@@ -49,7 +49,7 @@ val checkSdlJava = tasks.register("checkSdlJava") {
     doFirst {
         if (!found) throw GradleException(
             "No SDL Java at $sdlJava: fetch SDL first, from the game's root:\n" +
-                "    Android/spritekit-android/Scripts/build-sdl.sh arm64-v8a"
+                "    openspritekit/Scripts/build-sdl.sh arm64-v8a"
         )
     }
 }

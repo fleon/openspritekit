@@ -72,7 +72,7 @@ done
 java_src="$SDL_SRC/android-project/app/src/main/java/org/libsdl/app"
 java_dst="$APP_DIR/app/src/main/java/org/libsdl/app"
 rm -rf "$java_dst"
-if grep -qs 'spritekit-android/Library' "$APP_DIR/settings.gradle.kts"; then
+if grep -qs 'openspritekit/Library' "$APP_DIR/settings.gradle.kts"; then
     echo "==> SDL's Java builds in the runtime's library, from $java_src"
 else
     mkdir -p "$java_dst"

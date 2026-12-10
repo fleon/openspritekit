@@ -34,9 +34,9 @@ let package = Package(
             dependencies: [
                 .product(name: "ShellRenderer", package: "Shell"),
                 .product(name: "ShellAudio", package: "Shell"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformShim", package: "spritekit-android"),
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/DesktopShell",
             swiftSettings: [v5, shimDefine, mainActor]
@@ -51,8 +51,8 @@ let package = Package(
                 "DesktopShell",
                 .product(name: "ShellRenderer", package: "Shell"),
                 .product(name: "ShellAudio", package: "Shell"),
-                .product(name: "SpriteKitShim", package: "spritekit-android"),
-                .product(name: "PlatformServices", package: "spritekit-android"),
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/DesktopDemo",
             swiftSettings: [v5, shimDefine, mainActor]

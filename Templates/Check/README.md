@@ -8,7 +8,7 @@ and the Apple side a game has (`GameViewController`, launching through
 game template's `exclude:` leaves out on Android.
 
 `Scripts/check-template.sh` lays it out as a game would be (`Source/`,
-`Android/spritekit-android`, `Android/Game`, `Android/App`), fills in the
+`openspritekit`, `Android/Game`, `Android/App`), fills in the
 templates' placeholders, packs the art, and builds the debug APK. The CI
 then installs that APK on an emulator and waits for the scene's message in
 logcat (`TitleScene.shownMessage`).

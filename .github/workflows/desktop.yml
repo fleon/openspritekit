@@ -62,7 +62,7 @@ jobs:
       # don't survive.
       - name: Keep line endings
         run: git config --global core.autocrlf false
-      # The checkout's folder must be named spritekit-android (the package's identity).
+      # The checkout's folder must be named openspritekit (the package's identity).
       - uses: actions/checkout@v4
       - uses: compnerd/gha-setup-swift@main
         with:

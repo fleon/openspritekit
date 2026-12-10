@@ -4,7 +4,7 @@ plugins {
 
 // Both ABIs unless `-Pgame.abis=arm64-v8a` asks for fewer: a quick build for
 // the Apple Silicon emulators, which needs only that ABI's
-// `spritekit-android/Scripts/build-shell.sh` run.
+// `openspritekit/Scripts/build-shell.sh` run.
 val abis = (findProperty("game.abis") as String?)?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }
     ?: listOf("arm64-v8a", "x86_64")
 
@@ -124,7 +124,7 @@ val checkBetaChoice = tasks.register("checkBetaChoice") {
 // leaves it for the next non-release build to delete. Debug builds sign with
 // the shared debug key, fetched only when ~/.android/debug.keystore is missing.
 val uploadItem = "GAME_SIGNING_ITEM"
-val signingScript = file("../../spritekit-android/Scripts/signing.sh").path
+val signingScript = file("../../../openspritekit/Scripts/signing.sh").path
 fun signing(vararg args: String): String =
     providers.exec { commandLine(signingScript, *args) }.standardOutput.asText.get().trim()
 val signsRelease = gradle.startParameter.taskNames.any { "Release" in it }
@@ -271,7 +271,7 @@ val checkNativeLibraries = tasks.register("checkNativeLibraries") {
             throw GradleException(
                 "No libAndroidShell.so for ${missing.joinToString(", ")}.\n" +
                     "Build the native side first, from the game's root:\n" +
-                    "    Android/spritekit-android/Scripts/build-sdl.sh <abi> && Android/spritekit-android/Scripts/build-shell.sh --debug <abi>"
+                    "    openspritekit/Scripts/build-sdl.sh <abi> && openspritekit/Scripts/build-shell.sh --debug <abi>"
             )
         }
     }
@@ -283,8 +283,8 @@ val checkArt = tasks.register("checkArt") {
     doFirst {
         if (!index.exists()) throw GradleException(
             "No Android/Assets/index.json: pack the art first, from the game's root\n" +
-                "(spritekit-android/README.md, \"Packing art from an asset catalog\"):\n" +
-                "    node Android/spritekit-android/Tools/guard.js 12 -- node Android/spritekit-android/Tools/Art/xcassets-art.js Android/Assets Assets/Assets.xcassets"
+                "(openspritekit/README.md, \"Packing art from an asset catalog\"):\n" +
+                "    node openspritekit/Tools/guard.js 12 -- node openspritekit/Tools/Art/xcassets-art.js Android/Assets Assets/Assets.xcassets"
         )
     }
 }
