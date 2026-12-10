@@ -522,8 +522,15 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
             }
         }
         // Programs are linked on a context of their own, off the frame
-        // thread, where EGL can share one; else a few a frame here.
-        if let builder = GLBuilderThread() {
+        // thread, where EGL can share one; else a few a frame here. Not
+        // under ANGLE (Windows: GLES over Direct3D 11): its libGLESv2 crashed
+        // in a draw (a null pointer read under `glDrawRangeElements`) every
+        // time Switchlings launched straight into a level, the builder
+        // linking that level's programs beside the splash's draws, with the
+        // program cache on or off. `debug.<app>.glbuilder=on` uses it anyway.
+        let shares = !Self.glString(GLenum(GL_RENDERER)).contains("ANGLE") || DebugProperty.string("glbuilder") == "on"
+        if !shares { Log.info("programs build on the frame thread: ANGLE") }
+        if shares, let builder = GLBuilderThread() {
             let device = device
             let builds = ProgramBuilds(schedule: { builder.async($0) }) { vertex, fragment in
                 let name = device.createProgram(vertex: vertex, fragment: fragment)
