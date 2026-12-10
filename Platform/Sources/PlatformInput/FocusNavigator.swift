@@ -83,10 +83,12 @@ public final class FocusNavigator {
     /// The index of the frame in `frames` that focus moving `direction`
     /// from `from` lands on, if any lies that way. Frames are in view
     /// coordinates, y growing downwards. A control wholly that way and in
-    /// line with `from` (overlapping it across the way) beats any that
-    /// still overlaps `from` along the way, however near: from the right of
-    /// a pair, left lands on its other half, not on a wide control under
-    /// both whose middle happens to lie a little left.
+    /// line with `from` (overlapping it across the way) beats any off to
+    /// the side that still overlaps `from` along the way, however near:
+    /// from the right of a pair, left lands on its other half, not on a
+    /// wide control under both whose middle happens to lie a little left.
+    /// One in line that overlaps by a point or two (packed tiles' glows)
+    /// stays a candidate, so focus never skips it.
     public static func nearest(from: CGRect, among frames: [CGRect], _ direction: Direction) -> Int? {
         let configuration = configuration
         var candidates: [(index: Int, score: CGFloat, isClear: Bool, isInLine: Bool)] = []
@@ -114,10 +116,10 @@ public final class FocusNavigator {
             let score = max(0, gap) + aside * configuration.asideWeight + offCentre * configuration.centreWeight
             candidates.append((index, score, gap >= 0, aside == 0))
         }
-        // Controls still overlapping `from` along the way only count when
-        // nothing in line lies wholly that way.
+        // Controls off to the side still overlapping `from` along the way
+        // only count when nothing in line lies wholly that way.
         if candidates.contains(where: { $0.isClear && $0.isInLine }) {
-            candidates.removeAll { !$0.isClear }
+            candidates.removeAll { !$0.isClear && !$0.isInLine }
         }
         return candidates.min { $0.score < $1.score }?.index
     }

@@ -43,13 +43,23 @@ struct FocusGeometryTests {
     @Test func aControlInLineBeatsOneOverlappingAlongTheWay() {
         // A pair side by side, and a wide control under both, a little left
         // of the pair's middle: its right edge passes the right one's left.
-        let thisWorld = rect(0, 0, 100, 40)
-        let fullGame = rect(200, 0, 100, 40)
-        let restore = rect(90, 60, 140, 40)
-        #expect(FocusNavigator.nearest(from: fullGame, among: [restore, thisWorld], .left) == 1)
+        let leftHalf = rect(0, 0, 100, 40)
+        let rightHalf = rect(200, 0, 100, 40)
+        let wideBelow = rect(90, 60, 140, 40)
+        #expect(FocusNavigator.nearest(from: rightHalf, among: [wideBelow, leftHalf], .left) == 1)
         // Down still lands on it, and so does left with nothing in line.
-        #expect(FocusNavigator.nearest(from: fullGame, among: [restore, thisWorld], .down) == 0)
-        #expect(FocusNavigator.nearest(from: fullGame, among: [restore], .left) == 0)
+        #expect(FocusNavigator.nearest(from: rightHalf, among: [wideBelow, leftHalf], .down) == 0)
+        #expect(FocusNavigator.nearest(from: rightHalf, among: [wideBelow], .left) == 0)
+    }
+
+    @Test func aNeighbourInLineOverlappingByAPointIsStillNext() {
+        // Packed tiles whose frames (glows, shadows) overlap a little: the
+        // next one along stays next, not the one past it.
+        let a = rect(0, 0, 42, 40)
+        let b = rect(40, 0, 42, 40)
+        let c = rect(80, 0, 42, 40)
+        #expect(FocusNavigator.nearest(from: a, among: [c, b], .right) == 1)
+        #expect(FocusNavigator.nearest(from: c, among: [a, b], .left) == 1)
     }
 
     @Test func centresWithinTheSlopAreNotThatWay() {
