@@ -123,8 +123,9 @@ jobs:
           cat "$GITHUB_WORKSPACE/out/demo.log"
           echo "exit status $status"
           [ -s "$GITHUB_WORKSPACE/out/frame.png" ]
-          # Under ANGLE programs link on the frame thread (`SceneRenderer`).
-          grep -q "programs build on the frame thread: ANGLE" "$GITHUB_WORKSPACE/out/demo.log"
+          # Under ANGLE's Direct3D 11 backend programs link on the frame
+          # thread (`SceneRenderer`).
+          grep -q "programs build on the frame thread: ANGLE over Direct3D 11" "$GITHUB_WORKSPACE/out/demo.log"
       # The soundtrack's decoder (Media Foundation), without an audio device.
       - name: Decode a music file
         run: |
