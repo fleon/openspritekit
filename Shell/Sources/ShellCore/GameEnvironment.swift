@@ -110,7 +110,7 @@ nonisolated public enum GameEnvironment {
         guard let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0),
               data != lastSaved else { return }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.write(to: url, options: .atomicIfAvailable)
             lastSaved = data
         } catch {
             Log.error("saved data would not write: \(error)")

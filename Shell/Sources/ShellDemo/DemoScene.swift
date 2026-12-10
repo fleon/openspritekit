@@ -2,21 +2,21 @@ import Foundation
 import SpriteKitShim
 
 /// Shapes, a crop with a shape mask, a GLSL shader, text and an action:
-/// a little of each thing the renderer draws.
+/// a little of each thing the renderer draws, under the shell's own title.
 final class DemoScene: SKScene {
     override func didMove(to view: SKView) {
         backgroundColor = UIColor(red: 0.10, green: 0.12, blue: 0.20, alpha: 1)
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
 
         let title = SKLabelNode(fontNamed: "Montserrat-Bold")
-        title.text = "SpriteKit on Windows"
+        title.text = DemoController.title
         title.fontSize = 56
         title.fontColor = .white
         title.position = CGPoint(x: 0, y: size.height * 0.32)
         addChild(title)
 
         let subtitle = SKLabelNode(fontNamed: "Montserrat-Medium")
-        subtitle.text = "The Android runtime's renderer, through SDL3 and ANGLE; music through Media Foundation"
+        subtitle.text = DemoController.subtitle
         subtitle.fontSize = 24
         subtitle.fontColor = UIColor(white: 1, alpha: 0.7)
         subtitle.position = CGPoint(x: 0, y: size.height * 0.32 - 44)
@@ -71,6 +71,18 @@ final class DemoScene: SKScene {
         """)
         shaded.position = CGPoint(x: 260, y: -170)
         addChild(shaded)
+    }
+
+    /// A ring where each touch lands: the shell's pointer, as a touch.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let ring = SKShapeNode(circleOfRadius: 36)
+            ring.strokeColor = .white
+            ring.lineWidth = 6
+            ring.fillColor = .clear
+            ring.position = touch.location(in: self)
+            addChild(ring)
+        }
     }
 
     private static func star(points: Int, outer: CGFloat, inner: CGFloat) -> CGPath {

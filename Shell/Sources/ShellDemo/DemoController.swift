@@ -1,0 +1,87 @@
+import Foundation
+import GLESBackend
+import PlatformServices
+import ShellCore
+import SpriteKitShim
+
+/// A game with one scene and nothing else, for a shell with no game of its
+/// own to draw (`Desktop/`'s and `Web/`'s demos): each names the scene and
+/// says how to end the run.
+public final class DemoController: GameHost {
+    /// The scene's heading and the line under it, set by the demo's `main`
+    /// before it starts the shell.
+    nonisolated(unsafe) public static var title = "OpenSpriteKit"
+    nonisolated(unsafe) public static var subtitle = ""
+    /// Ends the run: after a capture, or on Back.
+    nonisolated(unsafe) public static var quit: @MainActor () -> Void = {}
+
+
+    public let view: SKView
+    public var captureFrame: ((@escaping (RasterImage?) -> Void) -> Void)?
+
+    public init(view: SKView) {
+        self.view = view
+    }
+
+    public static func launch(link: URL?) {}
+    public static func useAudio(_ backend: AudioBackend) { audio = backend }
+    private static var audio: AudioBackend?
+    public static func sceneSize(for size: CGSize) -> CGSize { size }
+    public static var fixedFrameStep: TimeInterval? { nil }
+    public static var holdsFrameClock: Bool { false }
+    public static var displayChoices: (rate: Int, scales: [Double], governs: Bool, decided: Double?) { (60, [1], false, 1) }
+    public static var pinnedRenderScale: Double? { 1 }
+    public static func observeDisplayChoices(_ changed: @escaping @MainActor () -> Void) {}
+    public static func isMeasured(_ scene: SKScene?) -> Bool { false }
+    public static func setRunning(rate: Int, scale: Double) {}
+    public static func noteAutoChosen(rate: Int, scale: Double) {}
+
+    public func layout(size: CGSize, safeArea: UIEdgeInsets, orientation: UIInterfaceOrientation, idiom: UIUserInterfaceIdiom, maximumFramesPerSecond: Int) {
+        if let scene = view.scene as? DemoScene, scene.size == size { return }
+        let scene = DemoScene(size: size)
+        scene.scaleMode = .aspectFill
+        view.presentScene(scene)
+        Log.info("demo: presented a \(Int(size.width))x\(Int(size.height)) pt scene")
+    }
+
+    public func didAppear() {
+        // `-Music <track>`: a soundtrack from the shell's audio, as a game's.
+        if let track = ShellArguments.value(after: "-Music") {
+            Self.audio?.playMusic(track, loop: nil, volume: 1, over: 0)
+        }
+        // `-Capture <file>`: the frame a moment after the scene shows, as a
+        // PNG, then quit.
+        guard let path = ShellArguments.value(after: "-Capture") else { return }
+        view.scene?.run(.sequence([.wait(forDuration: 1.5), .run { [weak self] in self?.capture(to: path) }]))
+    }
+
+    private func capture(to path: String) {
+        guard let captureFrame else {
+            Log.error("demo: the renderer gave no way to capture a frame")
+            Self.quit()
+            return
+        }
+        captureFrame { image in
+            if let image, let png = PNGEncoder.encode(image) {
+                do {
+                    try png.write(to: URL(fileURLWithPath: path))
+                    Log.info("demo: saved the frame to \(path)")
+                } catch {
+                    Log.error("demo: couldn't write \(path): \(error)")
+                }
+            } else {
+                Log.error("demo: the frame came back empty")
+            }
+            Self.quit()
+        }
+    }
+
+    public func handleBack() -> Bool {
+        Self.quit()
+        return true
+    }
+
+    public func handleKey(_ key: UIKeyboardHIDUsage, modifiers: UIKeyModifierFlags) -> Bool { false }
+    public func open(_ url: URL) {}
+    public var debugSummary: String { "demo" }
+}

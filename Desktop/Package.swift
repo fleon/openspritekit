@@ -49,6 +49,7 @@ let package = Package(
             name: "DesktopDemo",
             dependencies: [
                 "DesktopShell",
+                .product(name: "ShellDemo", package: "Shell"),
                 .product(name: "ShellRenderer", package: "Shell"),
                 .product(name: "ShellAudio", package: "Shell"),
                 .product(name: "SpriteKitShim", package: "openspritekit"),

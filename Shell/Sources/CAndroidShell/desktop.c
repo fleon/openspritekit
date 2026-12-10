@@ -1,6 +1,7 @@
 // The desktop's half of the shell's C (Windows, through SDL3 and ANGLE):
 // what the frame thread and the renderer need of `shim.c`'s Android half.
-#ifndef __ANDROID__
+// The web's is `web.c`.
+#if !defined(__ANDROID__) && !defined(__wasi__)
 #include "include/CAndroidShell.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,4 +97,4 @@ void ska_drain_main_queue(void) {
 int64_t ska_monotonic_ns(void) {
     return (int64_t)SDL_GetTicksNS();
 }
-#endif /* !__ANDROID__ */
+#endif /* !__ANDROID__ && !__wasi__ */

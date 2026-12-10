@@ -93,7 +93,7 @@ public enum ResourceBundle {
             guard let data = AssetBundle.load(key) else { return nil }
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try data.write(to: url, options: .atomic)
+                try data.write(to: url, options: .atomicIfAvailable)
                 unpacked.insert(key)
                 return url
             } catch {

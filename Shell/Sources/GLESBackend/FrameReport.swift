@@ -95,6 +95,10 @@ struct FrameReport {
         guard GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user) else { return 0 }
         func ticks(_ time: FILETIME) -> Double { Double(UInt64(time.dwHighDateTime) << 32 | UInt64(time.dwLowDateTime)) }
         return (ticks(kernel) + ticks(user)) / 10_000_000
+        #elseif os(WASI)
+        // A browser keeps no CPU clock per thread: the page's one thread's
+        // wall time, GPU waits in it.
+        return ProcessInfo.processInfo.systemUptime
         #else
         var now = timespec()
         clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now)
