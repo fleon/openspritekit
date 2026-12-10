@@ -18,13 +18,21 @@ on:
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
   # On main too, so its caches (vcpkg's ANGLE build above all) are there for
-  # every branch: a branch's own caches are its own.
+  # every branch: a branch's own caches are its own. The same paths as a pull
+  # request's, so a FreeType or HarfBuzz bump (the vendor cache's key) saves
+  # its cache on main too.
   push:
     branches: [main]
     paths:
       - '.github/workflows/desktop.yml'
-      - 'Desktop/**'
+      - 'Package.swift'
+      - 'Sources/**'
       - 'Shell/**'
+      - 'Text/**'
+      - 'Desktop/**'
+      - 'Platform/**'
+      - 'Vendor/build.sh'
+      - 'Vendor/versions.sh'
   workflow_dispatch:
 
 concurrency:

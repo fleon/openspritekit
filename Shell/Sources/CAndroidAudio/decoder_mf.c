@@ -263,6 +263,14 @@ static int ska_fill(SkaAudioDecoder *decoder) {
             decoder->ended = 1;
             return 0;
         }
+        // A decode or stream error ends the track: the reader takes no more
+        // calls once it has set the flag.
+        if (flags & MF_SOURCE_READERF_ERROR) {
+            if (sample) { IMFSample_Release(sample); }
+            ska_mf_log("ReadSample (stream error)", hr);
+            decoder->ended = 1;
+            return 0;
+        }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
             if (sample) { IMFSample_Release(sample); }
             decoder->ended = 1;
