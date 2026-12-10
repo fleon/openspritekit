@@ -14,3 +14,23 @@ HARFBUZZ_SHA256=0fc7c565443a5f4be7da65ac5ee5bd737d9b158dc908708b7689a0a5796b0c8d
 
 # The Android API level the Swift SDK targets.
 ANDROID_API=23
+
+# The Swift SDK for WebAssembly the web shell builds with (`swift sdk list`),
+# matched to the toolchain: its WASI sysroot builds the wasm libraries.
+WASM_SWIFT_SDK=swift-6.4.2-RELEASE_wasm
+
+# What only the web shell's wasm build needs; every other platform has its
+# own (Android's NDK and system zlib, vcpkg's on Windows).
+#
+# zlib, for the art's PNGs.
+ZLIB_VERSION=1.4
+ZLIB_URL="https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz"
+ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+
+# Khronos's GLES 3 and KHR headers, at pinned registry commits: the renderer's
+# GL calls are the browser's WebGL 2 (Web/README.md).
+GLES_REGISTRY="https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/6af574a14089ccfee87efe230ebcdd8742859813/api"
+EGL_REGISTRY="https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/aa39a34729e6d20b0b982e279c351976a5c91075/api"
+GL3_H_SHA256=a0e4880142bd059bd4d7446f257920b5020b8bbb0a86eb0149cbd1ea2fcf8cb0
+GL3PLATFORM_H_SHA256=a9e060dae5a2b11c5a889b679692b7089a10a7e03ebfbb6cf28217f6e322fb08
+KHRPLATFORM_H_SHA256=7b1e01aaa7ad8f6fc34b5c7bdf79ebf5189bb09e2c4d2e79fc5d350623d11e83
