@@ -129,8 +129,9 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
   page play sound only after the player's first touch or key: what the game
   asks before then starts on that gesture.
 - **Saved data.** What the game saves goes to `/data`, which the page keeps
-  in IndexedDB under the game's key: every few seconds when something
-  changed, and as the page hides.
+  in IndexedDB under the game's key: every few seconds when its user
+  defaults changed, and all of it (files the game writes there itself too)
+  as the page hides or the game quits.
 - **Hidden pages** stop drawing and silence their sound, as an app in the
   background does.
 
@@ -186,6 +187,10 @@ names; the CI job's summary has the demo's sizes for each change.
 - **Atomic file writes.** WASI has no temporary files, so a game's
   `write(to:options: .atomic)` doesn't compile for the web; the runtime's own
   writes use `.atomicIfAvailable` (`PlatformServices`).
+- **Waiting for a GPU command buffer.** `SKRenderer`'s buffer draws in the
+  next frame, which can't come while the one thread waits:
+  `waitUntilCompleted()` fails the buffer with an error instead. Read the
+  result from `addCompletedHandler`.
 - **Stores and game services.** No purchases, achievements, leaderboards or
   cloud saves: their managers find no service, as on a device without one.
 - **The clipboard's contents.** A page reads the clipboard only from a

@@ -140,9 +140,10 @@ public enum Web {
         renderer.drawFrame(frame)
         index += 1
 
-        // Saved data goes to the page's storage on the same beat as Android's.
+        // Saved data goes to the page's storage on the same beat as Android's,
+        // when it changed.
         if time - lastSave >= 5 {
-            save()
+            save(always: false)
             lastSave = time
         }
         return running ? true : stop()
@@ -191,10 +192,11 @@ public enum Web {
         }
     }
 
-    /// Writes the saved data, and tells the page to keep `/data`.
-    fileprivate static func save() {
-        GameEnvironment.save()
-        ska_web_persist()
+    /// Writes the saved data, and tells the page to keep `/data`: only when
+    /// the defaults changed, or `always`, as the page hides or the game quits,
+    /// when files the game wrote itself under `/data` go too.
+    fileprivate static func save(always: Bool = true) {
+        if GameEnvironment.save() || always { ska_web_persist() }
     }
 
     // MARK: - The page

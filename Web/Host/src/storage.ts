@@ -1,7 +1,7 @@
 // What the game saves (`/data`) kept between visits, in IndexedDB under the
-// game's key: read before the game starts, written whenever the game says
-// (`persist`, every few seconds when something changed, and as the page
-// hides).
+// game's key: read before the game starts, written whenever the shell says
+// (`persist`: when its user defaults changed, and as the page hides or the
+// game quits).
 
 const databaseName = "openspritekit";
 const storeName = "data";
