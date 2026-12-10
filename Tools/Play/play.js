@@ -150,8 +150,12 @@ const REFUSES_HOLD = /changesNotSentForReview must not be set/i;
 let changes = 0;
 let failed = 0;
 let sentForReview = false;
-// Something went up without the hold (--without-hold): it went for review.
+// The listing or images went up without the hold (--without-hold): they
+// went for review.
 let sentUnheld = false;
+// A draft release went up without the hold: it reaches nobody, but anything
+// else waiting in the Play Console went for review.
+let draftUnheld = false;
 let unread = 0;
 let readOnly = false;
 
@@ -231,8 +235,13 @@ function stage(name, { lint, plan, apply }) {
     // review, and on a never-published app an approval can publish it.
     failed += 1;
     console.log(`${name}: Play won't hold this app's changes back from review, and without the hold every pending`);
-    console.log('         change would go for review. Nothing was sent. Once Publishing overview in the Play Console shows');
-    console.log(`         nothing else waiting, run this step alone again with --without-hold to send it for review.`);
+    if (lib.everPublished(maybe(online('tracks', 'list', '--output', 'json'))?.tracks)) {
+      console.log('         change would go for review. Nothing was sent. Once Publishing overview in the Play Console shows');
+      console.log(`         nothing else waiting, run this step alone again with --without-hold to send it for review.`);
+    } else {
+      console.log('         change would go for review, and the app has never been published. Nothing was sent: make this');
+      console.log('         change in the Play Console instead.');
+    }
     return false;
   }
   if (wrote.status !== 0) {
@@ -546,11 +555,14 @@ function releaseStep() {
   const checked = gplay([...argv, '--dry-run', '--package', PACKAGE]);
   if (checked.status !== 0) return refuse(`the artifact is wrong.\n${checked.err || checked.out}`);
   console.log(`Release: ${path.basename(ARTIFACT)} checks out for ${PACKAGE}, ready for ${TRACK}`
-    + `${also.length ? ` and ${also.join(', ')}` : ''}${rollout ? ', rolled out' : ', as a draft'}${forReview ? ', sent for review' : ''}.`);
+    + `${also.length ? ` and ${also.join(', ')}` : ''}${rollout ? ', rolled out' : ', as a draft'}${forReview ? ', sent for review' : ''}`
+    + `${withoutHold ? ', without the hold (anything else waiting in the Play Console goes for review)' : ''}.`);
   if (offline) return;
   changes += 1;
   if (!send) return;
   const published = lib.everPublished(maybe(online('tracks', 'list', '--output', 'json'))?.tracks);
+  // Unheld, a never-published app's approval can publish it.
+  if (withoutHold && !published) return refuse('this app has never been published, so --without-hold would send every pending change for review. Upload it in the Play Console instead.');
   // Sent for review, or a draft with --without-hold: no hold. Either way a
   // review already under way makes the commit fail rather than be cancelled.
   const commit = lib.commitFlags({ forReview, withoutHold });
@@ -562,7 +574,7 @@ function releaseStep() {
   }
   if (wrote.status !== 0) { failed += 1; console.log(`Release: failed.\n${wrote.err || wrote.out}`); return; }
   if (forReview) sentForReview = true;
-  if (withoutHold) sentUnheld = true;
+  if (withoutHold) draftUnheld = true;
   if (withoutHold) console.log('Release: committed without the hold. Anything else waiting in the Play Console went for review with it.');
   console.log(production
     ? 'Release: uploaded as a draft on production. It reaches nobody until it is rolled out in the Play Console.'
@@ -679,6 +691,7 @@ else if (changes === 0 && readOnly) console.log(step ? 'Nothing was sent.' : 'No
 else if (changes === 0) console.log('Google Play is up to date.');
 else if (send && sentForReview) console.log(`Sent ${changes} changes, the release sent for review (testing tracks only).`);
 else if (send && sentUnheld) console.log(`Sent ${changes} changes without the hold: they went for review, with anything else waiting in the Play Console.`);
+else if (send && draftUnheld) console.log(`Sent ${changes} changes, the release as a draft without the hold: anything else waiting in the Play Console went for review.`);
 else if (send) console.log(`Sent ${changes} changes. They wait in the Play Console: nothing was submitted for review.`);
 else console.log(`${changes} changes. Run with --send to make them.`);
 process.exit(failed ? 1 : 0);
