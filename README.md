@@ -41,8 +41,8 @@
 
 Shipped a game with OpenSpriteKit? Open a pull request to add it here.
 
-OpenSpriteKit is a Swift runtime that lets a SpriteKit game's own
-sources compile and run on Android and Windows, unedited. Your code keeps `import
+OpenSpriteKit is a Swift runtime that lets a SpriteKit game's own sources
+compile and run on Android and Windows, unedited. Your code keeps `import
 SpriteKit`, `import UIKit`, `import CoreGraphics` and the rest; this runtime
 answers those imports with its own implementation of the SpriteKit, UIKit,
 CoreGraphics and CoreText surface a game uses, draws with OpenGL ES 3
