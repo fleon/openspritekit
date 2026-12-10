@@ -522,8 +522,18 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
             }
         }
         // Programs are linked on a context of their own, off the frame
-        // thread, where EGL can share one; else a few a frame here.
-        if let builder = GLBuilderThread() {
+        // thread, where EGL can share one; else a few a frame here. Not
+        // under ANGLE's Direct3D 11 backend (the desktop on Windows), whose
+        // contexts share one D3D11 device: its libGLESv2 crashed in a draw (a
+        // null pointer read under `glDrawRangeElements`) every time a game
+        // launched straight into a scene whose programs the builder linked
+        // beside the splash's draws, with the program cache on or off. ANGLE
+        // over Vulkan (some Android devices' system driver) keeps the builder.
+        // `debug.<app>.glbuilder=on` uses it anyway.
+        let renderer = Self.glString(GLenum(GL_RENDERER))
+        let shares = !(renderer.contains("ANGLE") && renderer.contains("Direct3D11")) || DebugProperty.string("glbuilder") == "on"
+        if !shares { Log.info("programs build on the frame thread: ANGLE over Direct3D 11") }
+        if shares, let builder = GLBuilderThread() {
             let device = device
             let builds = ProgramBuilds(schedule: { builder.async($0) }) { vertex, fragment in
                 let name = device.createProgram(vertex: vertex, fragment: fragment)
