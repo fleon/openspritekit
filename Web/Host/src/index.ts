@@ -159,9 +159,9 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
                 audio.music(path ? memory.string(path, length) : null, start, end, volume, fade),
             audio_suspend: (suspended: number) => audio.suspend(!!suspended),
             fetch_start: (id: number, url: number, urlLength: number, method: number, methodLength: number,
-                headers: number, headersLength: number, body: number, bodyLength: number, timeout: number, cache: number) =>
+                headers: number, headersLength: number, body: number, bodyLength: number, idle: number, deadline: number, cache: number) =>
                 network.start(id, memory.string(url, urlLength), memory.string(method, methodLength),
-                    memory.string(headers, headersLength), memory.u8().slice(body, body + bodyLength), timeout, cache),
+                    memory.string(headers, headersLength), memory.u8().slice(body, body + bodyLength), idle, deadline, cache),
             fetch_cancel: (id: number) => network.cancel(id),
         },
     });

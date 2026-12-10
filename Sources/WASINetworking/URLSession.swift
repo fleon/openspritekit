@@ -191,8 +191,10 @@ open class URLSessionTask: @unchecked Sendable {
     open func cancel() {
         switch state {
         case .running:
+            // Finished now, as Apple's is; the page's answer, when it comes,
+            // finds nothing waiting.
             state = .canceling
-            ska_web_fetch_cancel(Int32(truncatingIfNeeded: taskIdentifier))
+            PageFetches.cancel(taskIdentifier)
         case .suspended:
             state = .completed
             let cancelled = URLError(.cancelled)
@@ -220,15 +222,24 @@ open class URLSession: @unchecked Sendable {
 
     // MARK: async
 
+    /// Cancelling the calling `Task` cancels the request, which throws
+    /// `URLError(.cancelled)` at once, as Apple's does.
     public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            dataTask(with: request) { data, response, error in
-                if let response, error == nil {
-                    continuation.resume(returning: (data ?? Data(), response))
-                } else {
-                    continuation.resume(throwing: error ?? URLError(.unknown))
+        let pending = PendingTask()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = dataTask(with: request) { data, response, error in
+                    if let response, error == nil {
+                        continuation.resume(returning: (data ?? Data(), response))
+                    } else {
+                        continuation.resume(throwing: error ?? URLError(.unknown))
+                    }
                 }
-            }.resume()
+                pending.task = task
+                if Task.isCancelled || pending.isCancelled { task.cancel() } else { task.resume() }
+            }
+        } onCancel: {
+            pending.cancel()
         }
     }
 
@@ -262,6 +273,18 @@ open class URLSession: @unchecked Sendable {
     open func invalidateAndCancel() {}
 }
 
+/// The task an `async` request runs on, for its `Task`'s cancellation to
+/// reach, which may come before the task is made. One thread: no lock.
+private final class PendingTask: @unchecked Sendable {
+    var task: URLSessionTask?
+    private(set) var isCancelled = false
+
+    func cancel() {
+        isCancelled = true
+        task?.cancel()
+    }
+}
+
 /// The requests the page has under way, by id, until it says each is done.
 enum PageFetches {
     typealias Done = (Data?, URLResponse?, Error?) -> Void
@@ -286,7 +309,13 @@ enum PageFetches {
         let json = (try? JSONSerialization.data(withJSONObject: headers)) ?? Data("{}".utf8)
         let method = request.httpMethod ?? "GET"
         let body = request.httpBody ?? Data()
-        let timeout = min(request.timeoutInterval, configuration.timeoutIntervalForRequest)
+        // Apple's timeouts: the request's an idle one (no data for that
+        // long), the resource's a deadline for the whole transfer.
+        let idle = min(request.timeoutInterval, configuration.timeoutIntervalForRequest)
+        let deadline = configuration.timeoutIntervalForResource
+        func milliseconds(_ seconds: TimeInterval) -> Int32 {
+            seconds > 0 ? Int32(min(seconds * 1000, Double(Int32.max))) : 0
+        }
         // The browser's cache, as the request's policy (or the session's)
         // asks: its `fetch` cache modes, 0 default, 1 no-store, 2
         // force-cache, 3 only-if-cached.
@@ -310,13 +339,22 @@ enum PageFetches {
                             methodBytes, Int32(strlen(methodBytes)),
                             headerBytes.baseAddress?.assumingMemoryBound(to: CChar.self), Int32(headerBytes.count),
                             bodyBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), Int32(bodyBytes.count),
-                            Int32(timeout > 0 ? min(timeout * 1000, Double(Int32.max)) : 0),
+                            milliseconds(idle),
+                            milliseconds(deadline),
                             cache
                         )
                     }
                 }
             }
         }
+    }
+
+    /// Fails request `id` as cancelled now, and has the page abort it.
+    static func cancel(_ id: Int) {
+        let key = Int32(truncatingIfNeeded: id)
+        guard let (_, done) = pending.removeValue(forKey: key) else { return }
+        ska_web_fetch_cancel(key)
+        done(nil, nil, URLError(.cancelled))
     }
 
     static func finish(_ id: Int32, status: Int32, headers: Data, body: Data, failure: Int32) {

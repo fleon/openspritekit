@@ -21,17 +21,48 @@ export class Network {
 
     constructor(private readonly memory: Memory, private readonly module: () => NetworkExports | null) {}
 
-    start(id: number, url: string, method: string, headers: string, body: Uint8Array<ArrayBuffer>, timeout: number, cache: number): void {
+    /**
+     * Starts request `id`. `idle` is how long it may go without the
+     * response or its next bytes, and `deadline` how long the whole transfer
+     * may take, in milliseconds (0 for no limit): Apple's request and
+     * resource timeouts. Either running out fails it as timed out.
+     */
+    start(id: number, url: string, method: string, headers: string, body: Uint8Array<ArrayBuffer>, idle: number, deadline: number, cache: number): void {
         const controller = new AbortController();
         const request = { controller, timedOut: false };
         this.requests.set(id, request);
-        const timer = timeout > 0 ? setTimeout(() => { request.timedOut = true; controller.abort(); }, timeout) : undefined;
+        const timeOut = () => { request.timedOut = true; controller.abort(); };
+        let idleTimer: ReturnType<typeof setTimeout> | undefined;
+        const stillWaiting = () => {
+            if (idle <= 0) return;
+            if (idleTimer !== undefined) clearTimeout(idleTimer);
+            idleTimer = setTimeout(timeOut, idle);
+        };
+        const deadlineTimer = deadline > 0 ? setTimeout(timeOut, deadline) : undefined;
+        stillWaiting();
         let fields: Record<string, string> = {};
         try { fields = JSON.parse(headers) as Record<string, string>; } catch { /* none */ }
         const withBody = body.length > 0 && method !== "GET" && method !== "HEAD";
         fetch(url, { method, headers: fields, body: withBody ? body : undefined, signal: controller.signal, cache: cacheModes[cache] ?? "default" })
             .then(async (response) => {
-                const data = new Uint8Array(await response.arrayBuffer());
+                stillWaiting();
+                const chunks: Uint8Array[] = [];
+                let length = 0;
+                const reader = response.body?.getReader();
+                for (;;) {
+                    if (!reader) break;
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    stillWaiting();
+                    chunks.push(value);
+                    length += value.length;
+                }
+                const data = new Uint8Array(length);
+                let at = 0;
+                for (const chunk of chunks) {
+                    data.set(chunk, at);
+                    at += chunk.length;
+                }
                 const answered: Record<string, string> = {};
                 response.headers.forEach((value, key) => { answered[key] = value; });
                 this.answer(id, response.status, JSON.stringify(answered), data, Failure.None);
@@ -40,7 +71,8 @@ export class Network {
                 this.answer(id, 0, "{}", new Uint8Array(0), request.timedOut ? Failure.TimedOut : controller.signal.aborted ? Failure.Cancelled : Failure.Network);
             })
             .finally(() => {
-                if (timer !== undefined) clearTimeout(timer);
+                if (idleTimer !== undefined) clearTimeout(idleTimer);
+                if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
                 this.requests.delete(id);
             });
     }
