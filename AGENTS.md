@@ -30,7 +30,9 @@ would want.
   copy. Keep scratch images small, in 8-bit buffers.
 - Every task that edits a game works in its own git worktree, on a branch
   from the remote's default branch as just fetched (`git fetch origin`, then
-  `git worktree add -b <branch> <path> origin/main`), and ends in a pull
+  `git worktree add --no-track -b <branch> <path> origin/main`, published
+  with `git push -u origin <branch>`: a branch tracking `origin/main` would
+  offer to push straight to it), and ends in a pull
   request: never edit the main checkout, which may hold the person's own
   work, and never branch from its local `main`, which is often far behind. Once its pull request is
   merged (or the work is dropped), remove the worktree, delete its local and

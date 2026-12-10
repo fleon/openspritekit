@@ -98,9 +98,11 @@ round, the second commit would meet a review already under way. Without
   without `--rollout`) can go up with `--without-hold`: it serves nobody. The
   listing or the images can too (`play.js images --send --without-hold`), and
   then go for review. Either way anything else waiting in the Play Console
-  goes for review with it, so check Publishing overview first. The listing
-  and images refuse it for an app Play hasn't published. A review already under way still makes it fail
-  (`--changes-in-review error`), never cancelled.
+  goes for review with it, so check Publishing overview first. The release,
+  the listing and the images all refuse it for an app Play hasn't published,
+  and the plan says when a release goes up without the hold. A review
+  already under way still makes it fail (`--changes-in-review error`), never
+  cancelled.
 
 ## Tests
 

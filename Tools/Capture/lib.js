@@ -22,10 +22,10 @@ const PAGE_DECODED = /page (\d+) decoded/g;
 
 const isStrings = (v) => Array.isArray(v) && v.every((s) => typeof s === 'string');
 
-// Checks a capture.json (already parsed) and fills in its defaults. Throws
-// with every problem at once.
 const isScreen = (screen) => /^\d+x\d+$/.test(screen?.size ?? '') && Number.isInteger(screen.density);
 
+// Checks a capture.json (already parsed) and fills in its defaults. Throws
+// with every problem at once.
 function readSettings(json, where = 'capture.json') {
   const problems = [];
   const s = json && typeof json === 'object' ? json : {};
@@ -110,10 +110,6 @@ function selection(settings, filters = []) {
   };
 }
 
-// Every capture of a run, in order (each language's set in turn): the shot,
-// its language (null for a game that shoots one), its launch arguments and
-// its file relative to the output folder (`<language>/<file>.png`, or
-// `<file>.png`).
 // The screen an Android run sets: android.screen, or with a name (--screen)
 // one of android.screens; null keeps the device's own.
 function screenFor(android, name) {
@@ -126,6 +122,10 @@ function screenFor(android, name) {
   return screen;
 }
 
+// Every capture of a run, in order (each language's set in turn): the shot,
+// its language (null for a game that shoots one), its launch arguments and
+// its file relative to the output folder (`<language>/<file>.png`, or
+// `<file>.png`).
 function plan(settings, platform, filters = [], vars = {}) {
   const block = settings[platform];
   if (!block) throw new Error(`capture.json has no ${platform} settings`);
