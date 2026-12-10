@@ -50,6 +50,9 @@ struct SkaAudioDecoder {
     int64_t priming;
     int64_t valid;
     int ended;
+    /// The reader reported a stream error: it takes no more calls, so the
+    /// track stays ended, seeks included (a looping track seeks back).
+    int failed;
 };
 
 /// `needle` in `bytes`, from `from`; -1 if it isn't there.
@@ -263,6 +266,16 @@ static int ska_fill(SkaAudioDecoder *decoder) {
             decoder->ended = 1;
             return 0;
         }
+        // A decode or stream error ends the track for good: the reader
+        // takes no more calls once it has set the flag.
+        if (flags & MF_SOURCE_READERF_ERROR) {
+            if (sample) { IMFSample_Release(sample); }
+            fprintf(stderr, "E audio: ReadSample reported a stream error; the track ends\n");
+            fflush(stderr);
+            decoder->failed = 1;
+            decoder->ended = 1;
+            return 0;
+        }
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
             if (sample) { IMFSample_Release(sample); }
             decoder->ended = 1;
@@ -335,7 +348,7 @@ int64_t ska_audio_read(SkaAudioDecoder *decoder, int16_t *out, int64_t frames, i
 }
 
 bool ska_audio_seek_frame(SkaAudioDecoder *decoder, int64_t frame) {
-    if (!decoder) { return false; }
+    if (!decoder || decoder->failed) { return false; }
     if (frame < 0) { frame = 0; }
     if (decoder->valid > 0 && frame > decoder->valid) { frame = decoder->valid; }
     // Decoded frames count the priming; positions don't.
