@@ -35,13 +35,13 @@ public final class FocusNavigator {
     /// screen yet (a control still growing in); it moves there once it is,
     /// unless the player moved it first.
     private var isStandIn = false
-    private var timer: Timer?
+    private var timer: RepeatingTimer?
 
     public init(view: SKView) {
         self.view = view
         Self.isDriving = true
         // Controls come and go with scenes, popups and pages; focus follows.
-        timer = Timer.scheduledTimer(withTimeInterval: Self.configuration.refreshInterval, repeats: true) { [weak self] _ in
+        timer = RepeatingTimer(every: Self.configuration.refreshInterval) { [weak self] in
             MainActor.assumeIsolated { _ = self?.refresh() }
         }
     }

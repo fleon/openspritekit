@@ -1,4 +1,5 @@
 import Foundation
+import PlatformServices
 
 /// How long the player has played, on every device: each device keeps its
 /// own total under a key of its own (`<keyPrefix><device id>`), written at
@@ -18,7 +19,7 @@ public final class AppUsageTracker {
     private let now: () -> Date
     private let secondsKey: String
     private var activeSince: Date?
-    private var checkpointTimer: Timer?
+    private var checkpointTimer: RepeatingTimer?
 
     /// `deviceKey` holds this device's id in `deviceDefaults`, which never
     /// sync (each device needs one of its own).
@@ -63,7 +64,7 @@ public final class AppUsageTracker {
         activeSince = now()
         checkpointTimer?.invalidate()
         guard let checkpointInterval else { return }
-        checkpointTimer = Timer.scheduledTimer(withTimeInterval: checkpointInterval, repeats: true) { [weak self] _ in
+        checkpointTimer = RepeatingTimer(every: checkpointInterval) { [weak self] in
             MainActor.assumeIsolated { self?.checkpoint() }
         }
     }

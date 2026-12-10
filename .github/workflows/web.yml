@@ -1,7 +1,7 @@
 # The runtime in a browser: the shim, the renderer and the web shell built
 # as WebAssembly with the Swift SDK for WebAssembly, the page around it
 # (`Web/Host`), and the demo opened in headless Chromium, its frame read back
-# as a PNG and its soundtrack decoded, kept as an artifact.
+# as a PNG, its soundtrack decoded and a request answered, kept as an artifact.
 #
 # A proof for now: it isn't one of the checks `Checks passed` waits on.
 name: Web
@@ -113,12 +113,14 @@ jobs:
         working-directory: openspritekit
         run: |
           status=0
-          node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" out -- -Music tone || status=$?
+          node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" out -- -Music tone -Fetch '{origin}/echo' || status=$?
           cat out/console.log
           [ "$status" = 0 ]
           [ -s out/frame.png ]
           # The soundtrack, decoded by the browser's Web Audio.
           grep -q "audio: audio/Music/tone.m4a decoded" out/console.log
+          # A POST through URLSession, answered by the page's server.
+          grep -q 'demo: fetched 200, .*"method":"POST","body":"{\\"demo\\":true}"' out/console.log
       - name: Size
         if: always()
         run: |
