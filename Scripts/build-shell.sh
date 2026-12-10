@@ -16,7 +16,7 @@
 #
 # A --debug build's libraries are stripped as they're staged; an optimised
 # build's keep their symbols, which `bundleRelease` puts in the bundle for
-# Play and strips out of the APKs (README.md, "Native debug symbols").
+# Play and strips out of the APKs (Templates/App's build.gradle.kts).
 #   Scripts/build-shell.sh --debug arm64-v8a  # just one ABI
 #
 # Build optimised only to measure frame times or to upload to Play; every

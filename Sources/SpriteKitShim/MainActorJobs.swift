@@ -28,7 +28,7 @@ import PlatformServices
 ///
 /// `DispatchQueue.main.async` is not covered: that goes to libdispatch's own
 /// queue, which the shell binds to the same thread and drains once a pass
-/// (see the README's notes on the shell).
+/// (see Docs/HowItWorks.md, "The shell").
 public enum MainActorJobs {
     /// The executor's reference, as the runtime passes executors: the object
     /// and its `SerialExecutor` witness table (with flag bits).

@@ -6,8 +6,8 @@ the screens they reach.
 
 ## Real devices
 
-Every step on a device runs inside `Scripts/device-lock.sh run` (README,
-"Devices"). Inside a run:
+Every step on a device runs inside `Scripts/device-lock.sh run`
+([Tooling, "Devices"](Tooling.md#devices)). Inside a run:
 
 - **Android.** Wrap every `adb` call in `timeout 60`: a dropped wireless
   connection otherwise hangs while holding the lock. Before any tap or Back,

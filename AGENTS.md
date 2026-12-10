@@ -26,8 +26,8 @@ would want.
 - Run memory-hungry Node scripts and tools under the memory guard,
   `node Tools/guard.js 12 -- <command> [args...]`: a runaway image script can
   take the whole machine down. A game runs this repository's `Tools/guard.js`
-  through a shim at its own `Tools/guard.js` (README, "Memory guard"), never a
-  copy. Keep scratch images small, in 8-bit buffers.
+  through a shim at its own `Tools/guard.js` (`Docs/Tooling.md`, "Memory
+  guard"), never a copy. Keep scratch images small, in 8-bit buffers.
 - Every task that edits a game works in its own git worktree, on a branch
   from the remote's default branch as just fetched (`git fetch origin`, then
   `git worktree add --no-track -b <branch> <path> origin/main`, published
@@ -159,7 +159,7 @@ would want.
 ## The toolkit
 
 - Before writing a helper or manager, check `Platform/` (README, "The
-  toolkit" and "Shared platform code"): audio, purchases (`StoreManager`;
+  toolkit", and `Docs/Platform.md`): audio, purchases (`StoreManager`;
   ask it `isUnlocked` rather than checking products), Game Center and Play
   Games (`GameCenterManager`; name the button by `.service`), synced saved
   data (`ICloudSyncManager`; list each synced key in its owner's
@@ -177,9 +177,9 @@ would want.
 - Check asset and sound names with the runtime's `Tools/Assets/assets.js
   check`, through the game's own `Tools/Assets/assets.js` (its README), after
   adding, renaming or removing art or sounds.
-- Store screenshots and recordings go through `Tools/Capture` (README,
-  "Screen captures"): a game keeps its `capture.json`, hooks and shims, never
-  a copy of the capture scripts.
+- Store screenshots and recordings go through `Tools/Capture`
+  (`Docs/Tooling.md`, "Screen captures"): a game keeps its `capture.json`,
+  hooks and shims, never a copy of the capture scripts.
 - Scenes play sounds and music with `PlatformAudio`'s `playSound`,
   `playMusic` and `stopMusic`, never a game's own wrappers of them.
 - The soundtrack follows only the game's own music switch: it mixes with
@@ -235,8 +235,9 @@ would want.
   a plain release APK (it would launch without its art): install a release on
   a device from the bundle, as Play would.
 - Pack a game's asset catalogs with `Android/Scripts/art.sh` (the runtime's
-  `Scripts/art.sh`, README "Packing a game's art"), its catalogs set in
-  `runtime.sh`; never call the packer by hand from a game's scripts.
+  `Scripts/art.sh`, `Docs/HowItWorks.md`, "Packing a game's art"), its
+  catalogs set in `runtime.sh`; never call the packer by hand from a game's
+  scripts.
 
 ## Devices, simulators and emulators
 
@@ -245,7 +246,7 @@ would want.
   performance. Simulators and emulators are for behaviour checks and what
   needs a matching resolution (parity captures, PR screenshots); shut them
   down when that's done.
-- Emulators come only from the pool (`Scripts/emulators.sh`, README
+- Emulators come only from the pool (`Scripts/emulators.sh`, `Docs/Tooling.md`,
   "Emulators"): release the slot as soon as its step ends. Count the booted
   simulators first (`xcrun simctl list devices booted`) and keep to four
   across all sessions while an emulator runs, ten otherwise. Boot your own
@@ -253,8 +254,8 @@ would want.
   you're done.
 - The machine's test devices (names, IDs, how to reach them) are listed in
   `~/.config/spritekit-android/devices.env`.
-- The devices are shared through `Scripts/device-lock.sh` (README, "Devices"):
-  run every device step inside
+- The devices are shared through `Scripts/device-lock.sh`
+  (`Docs/Tooling.md`, "Devices"): run every device step inside
   `device-lock.sh run <device> <session> [--wait] -- <command>`, which holds
   the device only while the command runs. Never go on after a failed
   `acquire`.
@@ -278,10 +279,10 @@ would want.
 ## Signing and stores
 
 - Signing keys live only in 1Password, read through `Scripts/signing.sh`
-  (README, "Signing"). Never commit a keystore or its password, and never keep
-  one in a loose file, a properties file or the Keychain. A release build
-  fetches its key only while it signs and deletes it afterwards; debug builds
-  use the shared debug keystore.
+  (`Docs/Tooling.md`, "Signing"). Never commit a keystore or its password,
+  and never keep one in a loose file, a properties file or the Keychain. A
+  release build fetches its key only while it signs and deletes it
+  afterwards; debug builds use the shared debug keystore.
 - Never submit anything for review or start a rollout on the App Store or
   Google Play (builds, versions, purchases, achievements, listings) unless
   the person you work for asks for exactly that: prepare it, and leave the
