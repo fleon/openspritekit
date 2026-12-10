@@ -9,6 +9,9 @@
 #                           build on demand when a checkout has none
 #   ./build.sh windows      Windows, for the desktop shell: from Git Bash in a
 #                           Visual Studio developer environment (MSVC)
+#   ./build.sh wasm         WebAssembly (wasm32-wasip1), for the web shell:
+#                           the Swift toolchain's clang against the Swift SDK
+#                           for WebAssembly's WASI sysroot (versions.sh)
 #
 # Nothing binary is committed: this fetches the pinned tarballs in
 # versions.sh, checks their hashes and builds static libraries into
@@ -123,6 +126,10 @@ static_lib() {
 build_one() { # label  <extra cmake args...>
     local label="$1"; shift
     local prefix="$OUT/$label"
+    # WebAssembly has no position-independent static code to speak of: PIC
+    # there means dynamic linking, which the web shell doesn't do.
+    local pic=ON
+    [ "$label" = wasm32-wasip1 ] && pic=OFF
     # MSVC's tools and SwiftPM's pkg-config want Windows paths.
     if [ "$label" = windows ]; then
         MSVC_BUILD=1
@@ -139,7 +146,7 @@ build_one() { # label  <extra cmake args...>
         -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=$pic \
         "${FT_FLAGS[@]}" "$@" > "$ftbuild/configure.log" 2>&1 \
         || { cat "$ftbuild/configure.log"; exit 1; }
     cmake --build "$ftbuild" --target install > "$ftbuild/build.log" 2>&1 \
@@ -153,7 +160,7 @@ build_one() { # label  <extra cmake args...>
         -DCMAKE_INSTALL_PREFIX="$prefix" \
         -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_SHARED_LIBS=OFF \
-        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=$pic \
         -DCMAKE_PREFIX_PATH="$prefix" \
         -DFREETYPE_LIBRARY="$prefix/lib/$(static_lib freetype)" \
         -DFREETYPE_INCLUDE_DIRS="$prefix/include/freetype2" \
@@ -174,6 +181,90 @@ build_android() { # abi  triple
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$abi" \
         -DANDROID_PLATFORM="android-$ANDROID_API"
+}
+
+# The Swift toolchain's clang, and the WASI sysroot of the Swift SDK for
+# WebAssembly that builds the web shell (`WASM_SWIFT_SDK`, versions.sh). One
+# thread: HarfBuzz without its locks, and nothing linked while configuring
+# (there is no runtime to run a test program in), and no mmap. FreeType's rasteriser
+# recovers with setjmp, which wasm spells with the exception-handling
+# proposal every current browser has; the web shell links `libsetjmp`.
+build_wasm() {
+    local usr sysroot
+    usr="$(swift -print-target-info | sed -n 's/.*"runtimeResourcePath": "\(.*\)\/lib\/swift".*/\1/p' | head -1)"
+    sysroot="$(swift sdk configure --show-configuration "$WASM_SWIFT_SDK" wasm32-unknown-wasip1 | sed -n 's/^sdkRootPath: //p')"
+    [ -x "$usr/bin/clang" ] || { echo "error: no clang beside swift at $usr/bin" >&2; exit 1; }
+    [ -d "$sysroot" ] || { echo "error: the Swift SDK $WASM_SWIFT_SDK isn't installed (swift sdk install, Web/README.md)" >&2; exit 1; }
+    local flags="--target=wasm32-unknown-wasip1 --sysroot=$sysroot -DHB_NO_MT -DHB_NO_MMAP -fno-exceptions -mllvm -wasm-enable-sjlj"
+    local prefix="$OUT/wasm32-wasip1"
+    build_one wasm32-wasip1 \
+        -DCMAKE_SYSTEM_NAME=Generic \
+        -DCMAKE_SYSTEM_PROCESSOR=wasm32 \
+        -DCMAKE_C_COMPILER="$usr/bin/clang" \
+        -DCMAKE_CXX_COMPILER="$usr/bin/clang++" \
+        -DCMAKE_AR="$usr/bin/llvm-ar" \
+        -DCMAKE_RANLIB="$usr/bin/llvm-ranlib" \
+        -DCMAKE_C_FLAGS="$flags" \
+        -DCMAKE_CXX_FLAGS="$flags" \
+        -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+        -DHB_HAVE_PTHREAD=OFF
+
+    # zlib, its library sources compiled straight into an archive.
+    fetch "$ZLIB_URL" "$ZLIB_SHA256" "zlib-$ZLIB_VERSION.tar.gz"
+    unpack "zlib-$ZLIB_VERSION.tar.gz" "zlib-$ZLIB_VERSION"
+    local zbuild="$SRC/build-zlib-wasm32-wasip1"
+    rm -rf "$zbuild"; mkdir -p "$zbuild"
+    local zsrc="$SRC/zlib-$ZLIB_VERSION" objects=() name
+    for name in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil; do
+        # shellcheck disable=SC2086
+        "$usr/bin/clang" $flags -O2 -DHAVE_UNISTD_H -c "$zsrc/$name.c" -o "$zbuild/$name.o"
+        objects+=("$zbuild/$name.o")
+    done
+    "$usr/bin/llvm-ar" rcs "$prefix/lib/libz.a" "${objects[@]}"
+    cp "$zsrc/zlib.h" "$zsrc/zconf.h" "$prefix/include/"
+    echo "  zlib $ZLIB_VERSION"
+
+    # The GLES 3 headers.
+    mkdir -p "$prefix/include/GLES3" "$prefix/include/KHR"
+    fetch "$GLES_REGISTRY/GLES3/gl3.h" "$GL3_H_SHA256" gl3.h
+    fetch "$GLES_REGISTRY/GLES3/gl3platform.h" "$GL3PLATFORM_H_SHA256" gl3platform.h
+    fetch "$EGL_REGISTRY/KHR/khrplatform.h" "$KHRPLATFORM_H_SHA256" khrplatform.h
+    cp "$SRC/gl3.h" "$SRC/gl3platform.h" "$prefix/include/GLES3/"
+    cp "$SRC/khrplatform.h" "$prefix/include/KHR/"
+    # Every GL call the page's WebGL 2 (`Web/Host/src/webgl.ts`): each
+    # function declared again as a wasm import from `webgl`, by its own
+    # name. Swift takes an import only with both attributes, so a pragma
+    # around gl3.h won't do. Khronos's prototypes are a line each.
+    {
+        echo "/* Generated by Vendor/build.sh from gl3.h: the GL calls as the page's imports. */"
+        echo "#include <GLES3/gl3.h>"
+        sed -nE 's/^GL_APICALL (.*)GL_APIENTRY (gl[A-Za-z0-9_]+) (.*)$/__attribute__((import_module("webgl"), import_name("\2"))) GL_APICALL \1GL_APIENTRY \2 \3/p' "$SRC/gl3.h"
+    } > "$prefix/include/GLES3/gl3_webgl.h"
+    echo "  GLES 3 headers, $(grep -c import_name "$prefix/include/GLES3/gl3_webgl.h") calls as imports"
+
+    # SDL3's headers, at the tag the Android build pins (Scripts/config.sh):
+    # the renderer names a few of SDL's types and calls, which the web shell
+    # answers itself (`Shell/Sources/CAndroidShell/web.c`). No SDL is built.
+    local sdl_tag
+    sdl_tag="$(sed -n 's/^SDL_TAG="\(.*\)"$/\1/p' "$HERE/../Scripts/config.sh")"
+    local sdl="$SRC/SDL-$sdl_tag"
+    if [ ! -d "$sdl/include/SDL3" ]; then
+        rm -rf "$sdl"
+        git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$sdl_tag" https://github.com/libsdl-org/SDL "$sdl"
+    fi
+    rm -rf "$prefix/include/SDL3"
+    cp -R "$sdl/include/SDL3" "$prefix/include/SDL3"
+    echo "  SDL3 headers ($sdl_tag)"
+
+    # The shell's own .pc, beside the text stack's: the headers above and zlib.
+    cat > "$prefix/lib/pkgconfig/spritekit-web.pc" <<PC
+prefix=\${pcfiledir}/../..
+Name: spritekit-web
+Description: zlib $ZLIB_VERSION, the GLES 3 headers and SDL3's, for the web shell
+Version: $ZLIB_VERSION
+Cflags: -I\${prefix}/include
+Libs: -L\${prefix}/lib -lz
+PC
 }
 
 # Matched to what SwiftPM links test bundles against, so the archives do not
@@ -198,7 +289,8 @@ case "$what" in
              build_android arm64-v8a aarch64-linux-android
              build_android x86_64    x86_64-linux-android ;;
     windows) build_one windows ;;
-    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|windows|all]" >&2; exit 2 ;;
+    wasm)    build_wasm ;;
+    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|windows|wasm|all]" >&2; exit 2 ;;
 esac
 
 echo

@@ -25,7 +25,7 @@ import PackageDescription
 
 // Where the shim stands in for Apple's frameworks. A native macOS build is
 // the host the tests run on; the Mac app is Catalyst, which is Apple's own.
-let shimPlatforms: [Platform] = [.android, .linux, .macOS, .windows]
+let shimPlatforms: [Platform] = [.android, .linux, .macOS, .windows, .wasi]
 let onShim = TargetDependencyCondition.when(platforms: shimPlatforms)
 let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: shimPlatforms))
 let v5 = SwiftSetting.swiftLanguageMode(.v5)

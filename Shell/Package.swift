@@ -2,9 +2,11 @@
 import PackageDescription
 
 // Android, and the renderer's half (`ShellRenderer`) for the desktop shell
-// (`Desktop/`) on Windows. Do not build this package on a Mac: it reaches
-// SDL3 and GLES headers that only exist in the Android sysroot and in the
-// cross-compiled SDL prefix (on Windows, vcpkg's SDL3 and ANGLE).
+// (`Desktop/`) on Windows and the web shell (`Web/`) in a browser. Do not
+// build this package on a Mac: it reaches SDL3 and GLES headers that only
+// exist in the Android sysroot and in the cross-compiled SDL prefix (on
+// Windows, vcpkg's SDL3 and ANGLE; for WebAssembly, `Vendor/build.sh wasm`'s
+// headers, with `web.c` standing in for SDL).
 //
 // It is a package of its own rather than a target in ../Package.swift so that
 // the shim there keeps building and testing on the host, which is how that
@@ -69,6 +71,9 @@ let package = Package(
         .library(name: "ShellRenderer", targets: ["GLESBackend", "ShellCore", "CAndroidShell"]),
         // SDL's audio and the soundtrack's decoder, for the desktop's shell.
         .library(name: "ShellAudio", targets: ["SDLAudio", "CAndroidAudio"]),
+        // A scene and a game around it, for a shell with no game of its own
+        // to draw: the desktop's and the web's demos.
+        .library(name: "ShellDemo", targets: ["ShellDemo"]),
     ],
     dependencies: [
         .package(path: ".."),
@@ -152,6 +157,18 @@ let package = Package(
                 .product(name: "PlatformServices", package: "openspritekit"),
             ],
             path: "Sources/GLESBackend",
+            swiftSettings: [v5, shimDefine, mainActor]
+        ),
+
+        .target(
+            name: "ShellDemo",
+            dependencies: [
+                "GLESBackend",
+                "ShellCore",
+                .product(name: "SpriteKitShim", package: "openspritekit"),
+                .product(name: "PlatformServices", package: "openspritekit"),
+            ],
+            path: "Sources/ShellDemo",
             swiftSettings: [v5, shimDefine, mainActor]
         ),
 

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>SpriteKit Web</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; }
+  /* The game fills the window, clear of a phone's notch and home bar. */
+  #game {
+    position: fixed;
+    inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<script type="module">
+  import { boot } from "./openspritekit.js";
+  const game = await boot({
+    container: document.getElementById("game"),
+    loading: { title: document.title },
+  });
+  // For tests and the console: the running game.
+  window.openspritekit = game;
+  game.ended.then(() => { document.body.dataset.state = "ended"; });
+</script>
+</body>
+</html>

@@ -19,7 +19,19 @@ place to change to move either of them.
 ./build.sh host        # the Mac — what `swift test` in ../Text needs
 ./build.sh android     # arm64-v8a and x86_64, API 23
 ./build.sh all         # both (the default)
+./build.sh windows     # Windows, for the desktop shell (MSVC, from Git Bash)
+./build.sh wasm        # WebAssembly, for the web shell (Web/)
 ```
+
+`wasm` builds with the Swift toolchain's own clang against the WASI sysroot
+of the Swift SDK for WebAssembly named in `versions.sh`, one thread
+(HarfBuzz without its locks), with setjmp through wasm's exception handling
+for FreeType's rasteriser. It also builds zlib and puts Khronos's GLES 3
+headers and SDL3's headers (at the tag `Scripts/config.sh` pins) beside the
+libraries, with their own `spritekit-web.pc`: the renderer's GL calls are
+the browser's WebGL 2, and the web shell answers the few SDL calls it makes
+(`Shell/Sources/CAndroidShell/web.c`). All of it pinned and hash-checked in
+`versions.sh`.
 
 Android needs `ANDROID_NDK_HOME`, or the NDK at
 `~/Library/Android/android-ndk-r30`. Each target lands in

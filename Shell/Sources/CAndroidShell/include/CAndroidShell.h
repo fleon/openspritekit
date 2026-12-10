@@ -4,7 +4,9 @@
 // The only C in the Android shell: the handful of things Swift cannot reach
 // through the clang importer on its own. The desktop shell (`Desktop/`)
 // builds it too, with the part it needs in `desktop.c`; on Windows SDL and
-// GLES come from vcpkg (ANGLE's GLES).
+// GLES come from vcpkg (ANGLE's GLES). The web shell (`Web/`) builds it for
+// WebAssembly with SDL's headers alone: `web.c` defines the SDL calls the
+// renderer makes, and GLES is the browser's WebGL 2.
 //
 // Including SDL and GLES here (rather than in a system-library module map)
 // keeps the include path a build-time flag — `-Xcc -I<sdl prefix>/include` —
@@ -12,7 +14,14 @@
 // per ABI.
 
 #include <SDL3/SDL.h>
+#ifdef __wasi__
+/* On the web every GL call is the page's WebGL 2 (`Web/Host/src/webgl.ts`):
+   a wasm import from the module `webgl`, under the function's own name
+   (`Vendor/build.sh wasm` writes the declarations). */
+#include <GLES3/gl3_webgl.h>
+#else
 #include <GLES3/gl3.h>
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
 #else
@@ -178,5 +187,49 @@ int ska_native_window_set_buffers(void *window, int width, int height);
 int ska_native_window_set_frame_rate(void *window, float rate);
 /// The current draw surface's size in pixels, as EGL has it now.
 bool ska_surface_size(int *width, int *height);
+
+#ifdef __wasi__
+/// What the web shell asks of its page (`Web/Host/src/imports.ts`): wasm
+/// imports from the module `spritekit`.
+#define SKA_WEB_IMPORT(name) __attribute__((import_module("spritekit"), import_name(#name)))
+
+/// The canvas's size in pixels.
+SKA_WEB_IMPORT(canvas_size) void ska_web_canvas_size(int *width, int *height);
+/// The page's devicePixelRatio.
+SKA_WEB_IMPORT(display_scale) float ska_web_display_scale(void);
+/// navigator.languages, comma-separated, into `out`; returns the length.
+SKA_WEB_IMPORT(languages) int ska_web_languages(char *out, int capacity);
+/// Keeps `/data`, what the game saved, in the browser's storage.
+SKA_WEB_IMPORT(persist) void ska_web_persist(void);
+/// Opens a link in a new tab: `length` bytes of UTF-8.
+SKA_WEB_IMPORT(open_url) void ska_web_open_url(const char *url, int length);
+/// Puts text on the clipboard.
+SKA_WEB_IMPORT(set_clipboard) void ska_web_set_clipboard(const char *text, int length);
+/// Keeps the screen on (a wake lock) or lets it sleep.
+SKA_WEB_IMPORT(keep_awake) void ska_web_keep_awake(int awake);
+/// Takes typing for a text field at a rect in points (`show` 1), or stops.
+SKA_WEB_IMPORT(text_input) void ska_web_text_input(int show, float x, float y, float width, float height);
+
+/// The page's Web Audio (`WebAudioBackend`): files by their path among the
+/// game's, `length` bytes of UTF-8. Decodes a sound ahead of its first play.
+SKA_WEB_IMPORT(audio_load) void ska_web_audio_load(const char *path, int length);
+/// Plays a sound; looping (`loop` 1) on a voice of its own, whose id it
+/// returns (0 when it gave none).
+SKA_WEB_IMPORT(audio_play) int ska_web_audio_play(const char *path, int length, float rate, float volume, int loop);
+/// Fades a voice out and lets it go.
+SKA_WEB_IMPORT(audio_stop) void ska_web_audio_stop(int voice, double fade);
+/// A decoded sound's length in seconds, or -1 before it's known.
+SKA_WEB_IMPORT(audio_duration) double ska_web_audio_duration(const char *path, int length);
+/// Crossfades to a track (NULL fades the soundtrack out), repeating frames
+/// `start` to `end` at the file's own rate after it first plays through.
+SKA_WEB_IMPORT(audio_music) void ska_web_audio_music(const char *path, int length, double start, double end, float volume, double fade);
+/// Silences the page's audio (1), or brings it back (0).
+SKA_WEB_IMPORT(audio_suspend) void ska_web_audio_suspend(int suspended);
+
+/// Runs the concurrency runtime's global jobs that are due (a `Task`'s, a
+/// `Task.sleep`'s wake-up), which `ska_set_main_executor` routes here on the
+/// web: its frame loop calls this between frames. Returns how many ran.
+int ska_web_run_jobs(void);
+#endif
 
 #endif /* CANDROIDSHELL_H */

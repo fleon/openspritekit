@@ -106,7 +106,7 @@ public final class ProgramBuilds: @unchecked Sendable {
                 return nil
             case .waiting:
                 if waitedSince == nil { waitedSince = .now() }
-                condition.wait()
+                condition.waitForSignal()
             case let .done(name):
                 states.removeValue(forKey: key)
                 if name != 0 { held.insert(key) }

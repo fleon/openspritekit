@@ -26,7 +26,7 @@ import PackageDescription
 // macOS build is the host the tests run on; iPhone, iPad, Apple TV and the
 // Mac app (Catalyst) build the passthrough. Windows builds the shim too, for
 // the desktop shell (`Desktop/`).
-let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: [.android, .linux, .macOS, .windows]))
+let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: [.android, .linux, .macOS, .windows, .wasi]))
 let v5 = SwiftSetting.swiftLanguageMode(.v5)
 // SpriteKit's nodes and UIKit's views are main-actor isolated, as on Apple
 // (they descend from `UIResponder`), so the tests that build scenes run on
@@ -40,8 +40,19 @@ let package = Package(
         .library(name: "GLESRenderer", targets: ["GLESRenderer"]),
         .library(name: "PlatformShim", targets: ["PlatformShim"]),
         .library(name: "PlatformServices", targets: ["PlatformServices"]),
+        .library(name: "WASIDispatch", targets: ["WASIDispatch"]),
     ],
     targets: [
+        // libdispatch's surface on WebAssembly, where the Swift SDK has none
+        // and a browser gives one thread: cooperative queues the web shell
+        // runs between frames, and the `NotificationCenter` posting and
+        // block observers Foundation leaves out without them. Empty on
+        // every other platform; re-exported where Foundation is.
+        .target(
+            name: "WASIDispatch",
+            path: "Sources/WASIDispatch",
+            swiftSettings: [v5]
+        ),
         // What a game's services stand on, on every platform: the
         // protocols its audio, achievements, purchases and saved data sit
         // on, the merge synced saved data uses, and the render-scale
@@ -49,6 +60,7 @@ let package = Package(
         // (through Platform/) share it as Android's do.
         .target(
             name: "PlatformServices",
+            dependencies: [.target(name: "WASIDispatch", condition: .when(platforms: [.wasi]))],
             path: "Sources/PlatformServices",
             swiftSettings: [v5]
         ),

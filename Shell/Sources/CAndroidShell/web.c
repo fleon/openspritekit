@@ -1,0 +1,300 @@
+// The web's half of the shell's C (WebAssembly in a browser, `Web/`): what
+// the renderer needs of `shim.c`'s Android half, the few SDL calls it makes
+// answered over WASI and the page, and the Swift concurrency runtime's jobs
+// run between frames.
+//
+// There is no SDL here: SDL3 has no WASI port, and a browser page needs
+// little of it. The renderer keeps naming SDL's types and calling these
+// functions (loading a file, listing a folder, the clock), so they are
+// defined here with SDL's own signatures and nothing in Swift changes.
+#ifdef __wasi__
+#include "include/CAndroidShell.h"
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+const char *ska_log_tag = "SpriteKit";
+
+/* Standard error is the browser's console (the host's WASI). */
+void ska_log(int priority, const char *tag, const char *message) {
+    const char *level = priority >= ANDROID_LOG_ERROR ? "E" : priority >= ANDROID_LOG_WARN ? "W" : "I";
+    fprintf(stderr, "%s %s: %s\n", level, tag, message);
+    fflush(stderr);
+}
+
+/* No properties on the web: a run is configured by the page's URL
+   (`ShellArguments`, from `?args=`). */
+int ska_property(const char *name, char *out, int capacity) {
+    (void)name;
+    if (capacity > 0) { out[0] = '\0'; }
+    return 0;
+}
+
+int64_t ska_monotonic_ns(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+
+/* One context, on the one thread: nothing to share it with. */
+void *ska_gl_share_create(void) { return NULL; }
+int ska_gl_share_make_current(void *share) { (void)share; return 0; }
+void ska_gl_share_release(void *share) { (void)share; }
+void ska_gl_share_destroy(void *share) { (void)share; }
+
+/* No libdispatch: `DispatchQueue` is WASIDispatch's, run by the shell. */
+bool ska_owns_main_queue(void) { return false; }
+void ska_drain_main_queue(void) {}
+
+// MARK: - The concurrency runtime's executors
+
+/* As `shim.c` explains: the runtime's SerialExecutorRef, and the main
+   executor's hook, which wasm links statically by name. */
+typedef struct {
+    const void *identity;
+    uintptr_t implementation;
+} SkaExecutorRef;
+
+typedef SkaExecutorRef (__attribute__((swiftcall)) *SkaGetMainOriginal)(void);
+typedef SkaExecutorRef (__attribute__((swiftcall)) *SkaGetMainHook)(SkaGetMainOriginal);
+extern SkaGetMainHook swift_task_getMainExecutor_hook;
+
+static SkaExecutorRef ska_main_executor;
+
+static SkaExecutorRef __attribute__((swiftcall))
+ska_get_main_executor(SkaGetMainOriginal original) {
+    (void)original;
+    return ska_main_executor;
+}
+
+/* The global executor's jobs (a `Task`'s, and `Task.sleep`'s wake-ups),
+   which WASI's cooperative executor would run only from an `async` main
+   that never returns. Kept here and run by `ska_web_run_jobs` between
+   frames, as the frame loop runs the main actor's. */
+typedef struct SkaJob SkaJob;
+typedef void (__attribute__((swiftcall)) *SkaEnqueueOriginal)(SkaJob *);
+typedef void (__attribute__((swiftcall)) *SkaEnqueueHook)(SkaJob *, SkaEnqueueOriginal);
+typedef void (__attribute__((swiftcall)) *SkaDelayOriginal)(unsigned long long, SkaJob *);
+typedef void (__attribute__((swiftcall)) *SkaDelayHook)(unsigned long long, SkaJob *, SkaDelayOriginal);
+typedef void (__attribute__((swiftcall)) *SkaDeadlineOriginal)(long long, long long, long long, long long, int, SkaJob *);
+typedef void (__attribute__((swiftcall)) *SkaDeadlineHook)(long long, long long, long long, long long, int, SkaJob *, SkaDeadlineOriginal);
+extern SkaEnqueueHook swift_task_enqueueGlobal_hook;
+extern SkaDelayHook swift_task_enqueueGlobalWithDelay_hook;
+extern SkaDeadlineHook swift_task_enqueueGlobalWithDeadline_hook;
+extern void __attribute__((swiftcall)) swift_job_run(SkaJob *job, SkaExecutorRef executor);
+
+typedef struct {
+    SkaJob *job;
+    int64_t due; /* ska_monotonic_ns; 0 for now */
+} SkaPending;
+
+static SkaPending *ska_jobs;
+static size_t ska_job_count, ska_job_capacity;
+
+static void ska_push_job(SkaJob *job, int64_t due) {
+    if (ska_job_count == ska_job_capacity) {
+        size_t capacity = ska_job_capacity ? ska_job_capacity * 2 : 64;
+        SkaPending *grown = realloc(ska_jobs, capacity * sizeof *grown);
+        if (!grown) { abort(); }
+        ska_jobs = grown;
+        ska_job_capacity = capacity;
+    }
+    ska_jobs[ska_job_count++] = (SkaPending){ job, due };
+}
+
+static void __attribute__((swiftcall)) ska_enqueue_global(SkaJob *job, SkaEnqueueOriginal original) {
+    (void)original;
+    ska_push_job(job, 0);
+}
+
+static void __attribute__((swiftcall))
+ska_enqueue_global_with_delay(unsigned long long delay, SkaJob *job, SkaDelayOriginal original) {
+    (void)original;
+    ska_push_job(job, ska_monotonic_ns() + (int64_t)delay);
+}
+
+/* Both of Swift's clocks are CLOCK_MONOTONIC on WASI. */
+static void __attribute__((swiftcall))
+ska_enqueue_global_with_deadline(long long sec, long long nsec, long long tsec, long long tnsec, int clock,
+                                 SkaJob *job, SkaDeadlineOriginal original) {
+    (void)tsec; (void)tnsec; (void)clock; (void)original;
+    ska_push_job(job, (int64_t)sec * 1000000000 + nsec);
+}
+
+int ska_set_main_executor(const void *identity, uintptr_t implementation) {
+    ska_main_executor.identity = identity;
+    ska_main_executor.implementation = implementation;
+    swift_task_getMainExecutor_hook = ska_get_main_executor;
+    swift_task_enqueueGlobal_hook = ska_enqueue_global;
+    swift_task_enqueueGlobalWithDelay_hook = ska_enqueue_global_with_delay;
+    swift_task_enqueueGlobalWithDeadline_hook = ska_enqueue_global_with_deadline;
+    return 1;
+}
+
+int ska_web_run_jobs(void) {
+    if (ska_job_count == 0) { return 0; }
+    int64_t now = ska_monotonic_ns();
+    /* Take what's due out first: a job may enqueue more as it runs. */
+    size_t due = 0;
+    SkaJob *ready[256];
+    for (size_t index = 0; index < ska_job_count && due < 256;) {
+        if (ska_jobs[index].due <= now) {
+            ready[due++] = ska_jobs[index].job;
+            memmove(&ska_jobs[index], &ska_jobs[index + 1], (ska_job_count - index - 1) * sizeof *ska_jobs);
+            ska_job_count--;
+        } else {
+            index++;
+        }
+    }
+    SkaExecutorRef generic = { NULL, 0 };
+    for (size_t index = 0; index < due; index++) { swift_job_run(ready[index], generic); }
+    return (int)due;
+}
+
+// MARK: - SDL, as far as the renderer reaches
+
+static char ska_sdl_error[256];
+
+const char *SDL_GetError(void) { return ska_sdl_error; }
+
+void SDL_free(void *memory) { free(memory); }
+
+Uint64 SDL_GetTicksNS(void) {
+    static int64_t start;
+    if (!start) { start = ska_monotonic_ns(); }
+    return (Uint64)(ska_monotonic_ns() - start);
+}
+
+/* The page's devicePixelRatio. */
+float SDL_GetWindowDisplayScale(SDL_Window *window) {
+    (void)window;
+    float scale = ska_web_display_scale();
+    return scale > 0 ? scale : 1;
+}
+
+bool SDL_GL_SwapWindow(SDL_Window *window) {
+    (void)window;
+    return true;
+}
+
+void *SDL_LoadFile(const char *file, size_t *datasize) {
+    if (datasize) { *datasize = 0; }
+    FILE *stream = fopen(file, "rb");
+    if (!stream) {
+        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open %s", file);
+        return NULL;
+    }
+    size_t capacity = 64 * 1024, size = 0;
+    unsigned char *bytes = malloc(capacity + 1);
+    while (bytes) {
+        size_t read = fread(bytes + size, 1, capacity - size, stream);
+        size += read;
+        if (read == 0) { break; }
+        if (size == capacity) {
+            capacity *= 2;
+            unsigned char *grown = realloc(bytes, capacity + 1);
+            if (!grown) { free(bytes); bytes = NULL; break; }
+            bytes = grown;
+        }
+    }
+    fclose(stream);
+    if (!bytes) { return NULL; }
+    bytes[size] = 0;
+    if (datasize) { *datasize = size; }
+    return bytes;
+}
+
+bool SDL_EnumerateDirectory(const char *path, SDL_EnumerateDirectoryCallback callback, void *userdata) {
+    DIR *directory = opendir(path[0] ? path : ".");
+    if (!directory) {
+        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open directory %s", path);
+        return false;
+    }
+    struct dirent *entry;
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { continue; }
+        if (callback(userdata, path, entry->d_name) != SDL_ENUM_CONTINUE) { break; }
+    }
+    closedir(directory);
+    return true;
+}
+
+/* The folder's own entries, in one allocation SDL_free releases, as SDL's
+   is. The renderer passes no pattern and keeps only direct entries. */
+char **SDL_GlobDirectory(const char *path, const char *pattern, SDL_GlobFlags flags, int *count) {
+    (void)pattern; (void)flags;
+    if (count) { *count = 0; }
+    DIR *directory = opendir(path[0] ? path : ".");
+    if (!directory) { return NULL; }
+    size_t entries = 0, text = 0;
+    struct dirent *entry;
+    while ((entry = readdir(directory)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { continue; }
+        entries++;
+        text += strlen(entry->d_name) + 1;
+    }
+    rewinddir(directory);
+    char **list = malloc((entries + 1) * sizeof *list + text);
+    if (!list) { closedir(directory); return NULL; }
+    char *at = (char *)(list + entries + 1);
+    size_t index = 0;
+    while ((entry = readdir(directory)) != NULL && index < entries) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) { continue; }
+        size_t length = strlen(entry->d_name) + 1;
+        memcpy(at, entry->d_name, length);
+        list[index++] = at;
+        at += length;
+    }
+    list[index] = NULL;
+    closedir(directory);
+    if (count) { *count = (int)index; }
+    return list;
+}
+
+/* The page keeps what the game saves (`Web/Host`, `storage.ts`). */
+char *SDL_GetPrefPath(const char *org, const char *app) {
+    (void)org; (void)app;
+    mkdir("/data", 0755);
+    return strdup("/data/");
+}
+
+/* navigator.languages, as SDL's locales: one allocation, as SDL's is. */
+SDL_Locale **SDL_GetPreferredLocales(int *count) {
+    if (count) { *count = 0; }
+    char languages[512];
+    int length = ska_web_languages(languages, (int)sizeof languages);
+    if (length <= 0) { return NULL; }
+    if (length >= (int)sizeof languages) { length = (int)sizeof languages - 1; }
+    languages[length] = '\0';
+    size_t entries = 1;
+    for (int index = 0; index < length; index++) { if (languages[index] == ',') { entries++; } }
+    SDL_Locale **list = malloc((entries + 1) * sizeof *list + entries * sizeof(SDL_Locale) + (size_t)length + 1);
+    if (!list) { return NULL; }
+    SDL_Locale *locales = (SDL_Locale *)(list + entries + 1);
+    char *text = (char *)(locales + entries);
+    memcpy(text, languages, (size_t)length + 1);
+    size_t found = 0;
+    for (char *tag = strtok(text, ","); tag && found < entries; tag = strtok(NULL, ",")) {
+        /* SDL splits a tag into its language and country: `pt-BR`. */
+        char *country = strchr(tag, '-');
+        if (country) { *country++ = '\0'; }
+        locales[found] = (SDL_Locale){ tag, country };
+        list[found] = &locales[found];
+        found++;
+    }
+    list[found] = NULL;
+    if (count) { *count = (int)found; }
+    return list;
+}
+
+/* The page's gamepads come in as events (`Web/Host`); nothing to open. */
+SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID instance_id) {
+    (void)instance_id;
+    return NULL;
+}
+
+void SDL_CloseGamepad(SDL_Gamepad *gamepad) { (void)gamepad; }
+#endif /* __wasi__ */

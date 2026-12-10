@@ -1,0 +1,140 @@
+# The runtime in a browser: the shim, the renderer and the web shell built
+# as WebAssembly with the Swift SDK for WebAssembly, the page around it
+# (`Web/Host`), and the demo opened in headless Chromium, its frame read back
+# as a PNG and its soundtrack decoded, kept as an artifact.
+#
+# A proof for now: it isn't one of the checks `Checks passed` waits on.
+name: Web
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/web.yml'
+      - 'Package.swift'
+      - 'Sources/**'
+      - 'Shell/**'
+      - 'Text/**'
+      - 'Web/**'
+      - 'Vendor/build.sh'
+      - 'Vendor/versions.sh'
+  # On main too, so its caches are there for every branch.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/web.yml'
+      - 'Package.swift'
+      - 'Sources/**'
+      - 'Shell/**'
+      - 'Text/**'
+      - 'Web/**'
+      - 'Vendor/build.sh'
+      - 'Vendor/versions.sh'
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SWIFT_VERSION: 6.4.2
+  # The Swift SDK for WebAssembly matched to it (Vendor/versions.sh names it).
+  WASM_SDK_URL: https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz
+  WASM_SDK_SHA256: 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+
+jobs:
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # The checkout's folder must be named openspritekit (the package's identity).
+      - uses: actions/checkout@v4
+        with:
+          path: openspritekit
+      # The runner's image has both; apt only for one that doesn't (an image
+      # whose apt reached no Ubuntu archive failed every install here). Nothing
+      # in a wasm build links with gold or libcurl.
+      - name: cmake and ninja
+        run: |
+          missing=()
+          command -v cmake > /dev/null || missing+=(cmake)
+          command -v ninja > /dev/null || missing+=(ninja-build)
+          if [ ${#missing[@]} -gt 0 ]; then
+            sudo apt-get update -q && sudo apt-get install -yq "${missing[@]}"
+          fi
+          cmake --version | head -1
+          ninja --version
+      - name: Swift and its SDK for WebAssembly
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -O "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz"
+          tar -zxf "swiftly-$(uname -m).tar.gz"
+          ./swiftly init --assume-yes --quiet-shell-followup --skip-install
+          . "$HOME/.local/share/swiftly/env.sh"
+          # swiftly fails on system packages it would like (gold, libcurl's
+          # headers) unless it can write them down: a wasm build needs
+          # neither, so a runner whose apt can't install them goes on.
+          swiftly install --use --assume-yes --post-install-file "$RUNNER_TEMP/swift-post-install.sh" "$SWIFT_VERSION"
+          if [ -s "$RUNNER_TEMP/swift-post-install.sh" ]; then
+            sudo bash "$RUNNER_TEMP/swift-post-install.sh" || echo "::warning::Swift's system packages didn't install; the wasm build doesn't need them"
+          fi
+          echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
+          swift sdk install "$WASM_SDK_URL" --checksum "$WASM_SDK_SHA256"
+          swift sdk list
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: openspritekit/Web/Host/package-lock.json
+      - name: The page's packages and Chromium
+        working-directory: openspritekit/Web/Host
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright-core install --with-deps chromium
+      - uses: actions/cache@v4
+        with:
+          path: |
+            openspritekit/Vendor/src/*.tar.*
+            openspritekit/Vendor/src/gl3*.h
+            openspritekit/Vendor/src/khrplatform.h
+            openspritekit/Vendor/out/wasm32-wasip1
+          key: vendor-wasm-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('openspritekit/Vendor/versions.sh', 'openspritekit/Vendor/build.sh', 'openspritekit/Scripts/config.sh') }}
+      - name: FreeType, HarfBuzz, zlib and the headers for WebAssembly
+        working-directory: openspritekit
+        run: '[ -f Vendor/out/wasm32-wasip1/lib/pkgconfig/spritekit-web.pc ] || Vendor/build.sh wasm'
+
+      - name: Build the demo
+        working-directory: openspritekit
+        run: Web/Scripts/build.sh --release --out "$RUNNER_TEMP/web"
+      - name: Run the demo in Chromium
+        working-directory: openspritekit
+        run: |
+          status=0
+          node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" out -- -Music tone || status=$?
+          cat out/console.log
+          [ "$status" = 0 ]
+          [ -s out/frame.png ]
+          # The soundtrack, decoded by the browser's Web Audio.
+          grep -q "audio: audio/Music/tone.m4a decoded" out/console.log
+      - name: Size
+        if: always()
+        run: |
+          {
+            echo "### The demo's download"
+            echo
+            echo "| file | bytes | gzip |"
+            echo "|---|---:|---:|"
+            for file in game.wasm files.pack openspritekit.js; do
+              path="$RUNNER_TEMP/web/$file"
+              [ -f "$path" ] && echo "| $file | $(wc -c < "$path") | $(gzip -9 -c "$path" | wc -c) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: web
+          path: openspritekit/out/
+          if-no-files-found: ignore

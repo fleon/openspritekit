@@ -218,14 +218,18 @@ public final class MTLCommandBuffer: @unchecked Sendable {
         executor.enqueue(self)
     }
 
-    /// Called by the executor once its passes are drawn.
+    /// Called by the executor once its passes are drawn. Only the first call
+    /// counts: a buffer the web failed in `waitUntilCompleted` may still be
+    /// drawn later.
     public func complete(error: Error? = nil) {
-        let handlers: [(MTLCommandBuffer) -> Void] = lock.withLock {
+        let handlers: [(MTLCommandBuffer) -> Void]? = lock.withLock {
+            guard _status != .completed, _status != .error else { return nil }
             _error = error
             _status = error == nil ? .completed : .error
             defer { self.handlers = [] }
             return self.handlers
         }
+        guard let handlers else { return }
         for handler in handlers { handler(self) }
         lock.withLock {
             isFinished = true
@@ -237,9 +241,19 @@ public final class MTLCommandBuffer: @unchecked Sendable {
 
     public func waitUntilCompleted() {
         lock.lock()
+        #if os(WASI)
+        // The web's one thread draws a committed buffer only in a frame, and
+        // no frame comes while this waits: the buffer fails rather than
+        // waiting for ever (Web/README.md, "What's missing").
+        if !isFinished, _status == .committed {
+            lock.unlock()
+            complete(error: MTLCommandBufferError("waitUntilCompleted() can't wait on the web: a committed buffer draws in the next frame; use addCompletedHandler"))
+            return
+        }
+        #endif
         while !isFinished {
             if _status == .notEnqueued || _status == .enqueued { break }
-            lock.wait()
+            lock.waitForSignal()
         }
         lock.unlock()
     }

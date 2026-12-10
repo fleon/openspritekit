@@ -14,6 +14,10 @@
 // Re-exporting means the game's files get them from `import CoreGraphics`
 // just as they do on Apple, without an edit.
 @_exported import Foundation
+#if os(WASI)
+// And libdispatch's surface, which Foundation brings elsewhere.
+@_exported import PlatformServices
+#endif
 
 // swift-corelibs-foundation already vends CGFloat, CGPoint, CGSize and CGRect
 // (including insetBy/offsetBy/midX and friends). These are the pieces it

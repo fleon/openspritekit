@@ -103,17 +103,21 @@ nonisolated public enum GameEnvironment {
     /// arguments themselves (`SavedDefaults`), nor the languages, which are
     /// the device's or an argument's each launch. Cheap enough to call
     /// every few seconds; written only when something changed.
-    public static func save() {
-        guard let url = savedDefaultsURL else { return }
+    /// Returns whether it wrote anything.
+    @discardableResult
+    public static func save() -> Bool {
+        guard let url = savedDefaultsURL else { return false }
         var values = SavedDefaults.stored()
         values.removeValue(forKey: "AppleLanguages")
         guard let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0),
-              data != lastSaved else { return }
+              data != lastSaved else { return false }
         do {
-            try data.write(to: url, options: .atomic)
+            try data.write(to: url, options: .atomicIfAvailable)
             lastSaved = data
+            return true
         } catch {
             Log.error("saved data would not write: \(error)")
+            return false
         }
     }
 

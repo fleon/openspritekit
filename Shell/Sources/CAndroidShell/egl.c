@@ -1,5 +1,6 @@
 // The shared GL context and the surface's size, through EGL: Android's own,
-// or ANGLE's on the desktop.
+// or ANGLE's on the desktop. A browser's WebGL has no EGL (`web.c`).
+#ifndef __wasi__
 #include "include/CAndroidShell.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -89,3 +90,4 @@ bool ska_surface_size(int *width, int *height) {
     *height = h;
     return w > 0 && h > 0;
 }
+#endif /* !__wasi__ */
