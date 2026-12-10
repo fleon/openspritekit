@@ -37,7 +37,7 @@ import java.util.Map;
  * cancelled included), acknowledging it and handing back what is owned. A
  * consumable is consumed once the game has granted it ({@code consume},
  * answered by {@code consumed {code, token}}), and each purchase reports its
- * {@code quantity}: the runtime README's "Consumables: what the app's Java
+ * {@code quantity}: the runtime's Docs/HowItWorks.md, "Consumables: what the app's Java
  * answers". Nothing is acknowledged or consumed but on Swift's request, which
  * waits for a server's confirmation where the game has one; each purchase
  * carries its {@code orderId}, {@code originalJson} and {@code signature}

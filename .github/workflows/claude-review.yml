@@ -118,7 +118,7 @@ jobs:
                the scene's size; shared code copied into a game, or a game's
                names, content or reasons in the runtime; secrets or signing
                material.
-            4. Tests or docs (README.md, AGENTS.md) the change leaves wrong.
+            4. Tests or docs (README.md, Docs/, AGENTS.md) the change leaves wrong.
 
             Comment only on what you're confident is a real problem, each as
             an inline comment on the line it's about, saying what's wrong and

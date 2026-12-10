@@ -283,7 +283,7 @@ val checkArt = tasks.register("checkArt") {
     doFirst {
         if (!index.exists()) throw GradleException(
             "No Android/Assets/index.json: pack the art first, from the game's root\n" +
-                "(openspritekit/README.md, \"Packing art from an asset catalog\"):\n" +
+                "(openspritekit/Docs/HowItWorks.md, \"Packing art from an asset catalog\"):\n" +
                 "    node openspritekit/Tools/guard.js 12 -- node openspritekit/Tools/Art/xcassets-art.js Android/Assets Assets/Assets.xcassets"
         )
     }

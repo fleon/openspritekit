@@ -28,8 +28,8 @@ public enum AndroidPlatformServices {
         public var achievements: ((AchievementsBackend) -> Void)?
         /// Receives Play Games' leaderboards: the Game Center manager's
         /// `leaderboardService` (`.toolkit`), and `GKLeaderboard.backend`
-        /// where the game calls GameKit's leaderboards itself (README,
-        /// "Leaderboards").
+        /// where the game calls GameKit's leaderboards itself
+        /// (`Docs/HowItWorks.md`, "Leaderboards").
         public var leaderboards: ((LeaderboardsBackend) -> Void)?
         /// Told the Play Games player now signed in, or nil
         /// (`GKLocalPlayer.local.update`).

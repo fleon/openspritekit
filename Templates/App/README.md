@@ -124,7 +124,7 @@ itself.
    | `PACKAGE_PATH` | The same as a path: move `app/src/main/java/PACKAGE_PATH/` to `app/src/main/java/com/example/game/` |
    | `APP_NAME` | The game's name (the launcher label, the Gradle project) |
    | `XCODE_PROJECT` | The Xcode project's name, whose `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` become the version name and code |
-   | `GAME_SIGNING_ITEM` | The upload key's 1Password item (`<Game> Android Upload Key`), stored with `Scripts/signing.sh store` (README, "Signing") |
+   | `GAME_SIGNING_ITEM` | The upload key's 1Password item (`<Game> Android Upload Key`), stored with `Scripts/signing.sh store` (`Docs/Tooling.md`, "Signing") |
 
    The Gradle properties are under `game.` (`-Pgame.abis=arm64-v8a`,
    `-Pgame.beta=true|false`, `-Pgame.playGamesAppId=…`,
@@ -145,8 +145,8 @@ itself.
    game keeps its files; a game that stages a resource anywhere else passes
    `Shell.start(resourceFolder:)` a rule that names the folder for each
    name and extension. The art is packed by
-   `Tools/Art/xcassets-art.js` (the runtime README's "Packing art from an
-   asset catalog").
+   `Tools/Art/xcassets-art.js` (the runtime's `Docs/HowItWorks.md`, "Packing art
+   from an asset catalog").
 3. **Icon.** Replace the placeholder (`res/drawable/ic_launcher_*.xml`,
    `res/mipmap/`, `res/mipmap-anydpi-v26/`) with the game's: PNGs in
    `res/mipmap-*dpi` and an adaptive icon in `mipmap-anydpi-v26`.
@@ -223,4 +223,4 @@ copied. To move it over:
 Each service's calls and events are in its class's comment, and on the Swift
 side in `Sources/PlatformShim` (`PlayBilling`, `PlayGamesAchievements`,
 `PlayGamesLeaderboards`, `PlaySavedGamesCloud`, `PlayInAppReview`) and the
-runtime README's "The platform layer".
+runtime's `Docs/HowItWorks.md`, "The platform layer".
