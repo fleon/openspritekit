@@ -1,9 +1,10 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
-// Android-only. Do not build this package on a Mac: it declares targets named
-// CoreGraphics and UIKit, which exist to take those module names where the
-// system has none. On macOS they cycle with the real modules.
+// Android and the web (`Web/`, which adds `Dispatch`). Do not build this
+// package on a Mac: it declares targets named CoreGraphics and UIKit, which
+// exist to take those module names where the system has none. On macOS they
+// cycle with the real modules.
 //
 // What this package is for: a game's sources keep `import SpriteKit`,
 // `import UIKit`, `import CoreGraphics` and the rest, unedited. On Android no

@@ -29,3 +29,8 @@ Library/local.properties
 
 # Bytecode Python leaves beside Tools/Pricing when a game runs it.
 __pycache__/
+
+# The web shell's builds and the page's packages (Web/Scripts/build.sh).
+Web/out/
+Web/Host/node_modules/
+Web/Host/dist/

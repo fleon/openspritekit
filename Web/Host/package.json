@@ -1,0 +1,19 @@
+{
+  "name": "@openspritekit/web-host",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The page around a SpriteKit game built for the web: loads the wasm bundle behind a loading screen, gives it WebGL 2, WASI and the page's input.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && node build.mjs",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@bjorn3/browser_wasi_shim": "0.4.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.2",
+    "typescript": "5.9.3"
+  }
+}
