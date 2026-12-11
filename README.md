@@ -62,11 +62,11 @@ part of the deal.
 Next to the runtime sits a toolkit (`Platform/`): the boilerplate every one
 of my games ended up writing for itself (audio, in-app purchases, Game
 Center, synced saves, focus and gamepads, display settings, sprite and text
-helpers), as small Swift packages. They build against Apple's own frameworks
-on iPhone, iPad, Apple TV and the Mac, and against the runtime everywhere
-else, so a game gets its purchases, achievements and saves on both stores
-from one set of calls. They're useful in a game that never leaves Apple's
-platforms, too.
+helpers), as small libraries you link one at a time. They build against
+Apple's own frameworks on iPhone, iPad, Apple TV and the Mac, and against
+the runtime everywhere else, so a game gets its purchases, achievements and
+saves on both stores from one set of calls. They're useful in a game that
+never leaves Apple's platforms, too.
 
 It's open source under the MIT license, and contributions are very welcome.
 
@@ -90,9 +90,9 @@ solved them. That's what I did:
   successor), which is what keeps it fast on Android.
 
 That's also why the repository is modular and written for AI agents to
-read. Each toolkit module is its own Swift package, [`AGENTS.md`](AGENTS.md)
-spells out the conventions, and the docs explain how each piece works and
-why it's that way. Take the pieces you need (the text stack, the Play
+read. Each toolkit module is its own library product, linked on its own,
+[`AGENTS.md`](AGENTS.md) spells out the conventions, and the docs explain
+how each piece works and why it's that way. Take the pieces you need (the text stack, the Play
 Billing bridge, the looping soundtrack) and let your agent build the rest
 your way.
 
