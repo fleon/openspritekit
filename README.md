@@ -41,26 +41,70 @@
 
 Shipped a game with OpenSpriteKit? Open a pull request to add it here.
 
-OpenSpriteKit is a Swift runtime that lets a SpriteKit game's own sources
-compile and run on Android, Windows and the web, unedited. Your code keeps
-`import SpriteKit`, `import UIKit`, `import CoreGraphics` and the rest; this
-runtime answers those imports with its own implementation of the SpriteKit,
-UIKit, CoreGraphics and CoreText surface a game uses, draws with OpenGL ES 3
-through SDL3 (WebGL 2 in a browser, `Web/`), and puts Google Play's billing,
-games services and saved games behind the same Apple-shaped APIs your
-managers already call.
+I make SpriteKit games, and I wanted them on Android without rewriting them
+in another engine. OpenSpriteKit is how I got there: a Swift runtime that
+answers `import SpriteKit`, `import UIKit` and `import CoreGraphics` with its
+own implementation, so a game's sources compile for Android (and now Windows
+and the web) as they are. It draws with OpenGL ES 3 through SDL3 (WebGL 2 in
+a browser, `Web/`), and puts Google Play's billing, games services and saved
+games behind the same Apple-shaped APIs your managers already call.
 
-Alongside it is a toolkit (`Platform/`): the boilerplate nearly every
-SpriteKit game ends up writing for itself (audio, in-app purchases, Game
-Center, synced saved data, focus and gamepads, display settings, sprite and
-text helpers), as small Swift packages that build against Apple's own
-frameworks on iPhone, iPad, Apple TV and the Mac and against the runtime on
-Android. A game that uses it gets its purchases, achievements and saves on
-both stores from one set of calls, and it's useful on its own in a game that
-only ships on Apple platforms.
+To be clear about what that means: this isn't all of SpriteKit or UIKit
+redone. It's a thin layer over the parts my games use. Where Apple leans on
+a huge framework, I reached for the platform's own equivalent instead: AAC
+and MP3 music decode through the NDK's MediaCodec on Android and WebAudio in
+a browser, and video on the web is still a work in progress. The goal was
+to get my games running everywhere, not parity with Apple. If your game
+leans on something mine don't, you'll probably hit a gap
+([what isn't here](Docs/HowItWorks.md#what-isnt-here)), and filling it is
+part of the deal.
 
-It grew out of building and porting real, shipping SpriteKit games. It's
-open source under the MIT license, and contributions are very welcome.
+Next to the runtime sits a toolkit (`Platform/`): the boilerplate every one
+of my games ended up writing for itself (audio, in-app purchases, Game
+Center, synced saves, focus and gamepads, display settings, sprite and text
+helpers), as small Swift packages. They build against Apple's own frameworks
+on iPhone, iPad, Apple TV and the Mac, and against the runtime everywhere
+else, so a game gets its purchases, achievements and saves on both stores
+from one set of calls. They're useful in a game that never leaves Apple's
+platforms, too.
+
+It's open source under the MIT license, and contributions are very welcome.
+
+## Should you use this, or build your own?
+
+Build your own, honestly, and take what helps from here. With an AI agent,
+writing code is cheap now; what's still expensive is the hard parts, the
+ones that take years of someone's expertise or a mountain of tokens to get
+right. Don't write those. Borrow them from open-source projects that already
+solved them. That's what I did:
+
+- **Rendering:** [SDL3](https://www.libsdl.org) for the window, input, audio
+  and the GL context.
+- **Text:** [FreeType](https://freetype.org) to draw glyphs and
+  [HarfBuzz](https://harfbuzz.github.io) to shape them, tuned until labels
+  sit where Core Text puts them.
+- **Skeletal animation:** the [Spine](https://github.com/EsotericSoftware/spine-runtimes)
+  runtime, ported to Swift.
+- **Shapes:** `SKShapeNode` borrows its tessellation from
+  [Axmol](https://github.com/axmolengine/axmol)'s `DrawNode` (cocos2d-x's
+  successor), which is what keeps it fast on Android.
+
+That's also why the repository is modular and written for AI agents to
+read. Each toolkit module is its own Swift package, [`AGENTS.md`](AGENTS.md)
+spells out the conventions, and the docs explain how each piece works and
+why it's that way. Take the pieces you need (the text stack, the Play
+Billing bridge, the looping soundtrack) and let your agent build the rest
+your way.
+
+## Why not wrap an existing engine?
+
+I looked at it. A SpriteKit game is mostly subclasses of `SKNode`, `SKScene`
+and `SKSpriteNode`, often dozens of them, and Swift can't override a C++
+virtual method, so wrapping a C++ engine like Axmol or cocos2d-x would have
+meant a hand-written C++ bridge for every one. The slice of SpriteKit a game
+actually uses turned out to be much smaller than SpriteKit: a few node types,
+a handful of actions, shaders, crop and effect nodes, warps and emitters.
+Writing that in Swift kept every subclass compiling as it was.
 
 ## What the runtime covers
 
@@ -164,17 +208,6 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
 | [`Web/README.md`](Web/README.md) | The runtime in a browser, on WebGL 2 |
 | [`AGENTS.md`](AGENTS.md) | Conventions for games built on the runtime |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Working on this repository |
-
-## Why a SpriteKit runtime rather than an engine
-
-A SpriteKit game is mostly code written against SpriteKit: its nodes are
-subclasses of `SKNode`, `SKScene` and `SKSpriteNode`, often dozens of them.
-Wrapping a C++ engine (Axmol, Cocos2d-x) would mean a hand-written C++
-subclass bridging back into Swift for every one, since Swift cannot override
-a C++ virtual method. A Swift-native SpriteKit keeps them compiling as they
-are, and the surface a game uses is narrower than SpriteKit's: a few node
-types, a handful of action primitives, shaders, crop and effect nodes, warps
-and emitters.
 
 ## Getting help and contributing
 
