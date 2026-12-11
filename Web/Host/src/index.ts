@@ -10,6 +10,7 @@
 // the pack of the game's files; `boot` reads it from `manifest`.
 
 import { ConsoleStdout, Directory, File, OpenFile, PreopenDirectory, WASI, WASIProcExit } from "@bjorn3/browser_wasi_shim";
+import { deviceEnvironment } from "./device.js";
 import { fetchAll } from "./fetch.js";
 import { flatten, read, tree, unpack } from "./files.js";
 import { GameAudio } from "./audio.js";
@@ -111,7 +112,8 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     root.contents.set("tmp", new Directory(new Map()));
     const preopen = new PreopenDirectory("/", root.contents);
     const args = options.args ?? new URLSearchParams(location.search).get("args")?.split(",").filter(Boolean) ?? [];
-    const wasi = new WASI([manifest.name, ...args], [], [
+    // The browser and its system, for the game's diagnostics (`AndroidDevice`).
+    const wasi = new WASI([manifest.name, ...args], deviceEnvironment(), [
         new OpenFile(new File([])),
         ConsoleStdout.lineBuffered((line) => console.log(line)),
         ConsoleStdout.lineBuffered((line) => (line.startsWith("E ") ? console.error(line) : line.startsWith("W ") ? console.warn(line) : console.log(line))),
