@@ -11,8 +11,18 @@ import Testing
             "SKA_EMULATOR": "0",
         ])
         #expect(device.model == "Google Pixel 9")
+        #expect(device.osName == "Android")
         #expect(device.osVersion == "17")
         #expect(!device.isEmulator)
+    }
+
+    @Test func aBrowserNamesItsSystem() {
+        let device = AndroidDevice(environment: [
+            "SKA_DEVICE_MODEL": "Safari 26.1",
+            "SKA_OS_NAME": "iOS",
+            "SKA_OS_VERSION": "26.1",
+        ])
+        #expect(device.model == "Safari 26.1" && device.osName == "iOS" && device.osVersion == "26.1")
     }
 
     @Test func nothingExportedIsAPhoneWithNoName() {

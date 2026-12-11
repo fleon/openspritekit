@@ -147,9 +147,12 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
 - **The device.** The module starts with the browser and its system in its
   environment, as Android's `MainActivity` puts the phone's there, so a
   game's diagnostics read them as `AndroidDevice.current`: `model` is the
-  browser and its major version (`Chrome 143`, `Safari 26.1`), `osVersion`
-  the system, with its version where the browser gives a true one
-  (`Android 16`, `iOS 26.1`, else `macOS`, `Windows`, `Linux`).
+  browser and its major version (`Chrome 143`, `Safari 26.1`), `osName` the
+  system (`macOS`, `Windows`, `Android`, `iOS`, `ChromeOS`, `Linux`) and
+  `osVersion` its bare version where it can be known, else empty. User
+  agents freeze it (Chrome on Android always says 10), so it comes from
+  Chromium's client hints (`navigator.userAgentData`), which the page waits
+  for up to half a second, and on iOS from Safari's own version.
 - **Hidden pages** stop drawing and silence their sound, as an app in the
   background does.
 

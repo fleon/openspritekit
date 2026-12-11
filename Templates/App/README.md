@@ -82,7 +82,7 @@ load, and the shim reads them from the environment:
 | --- | --- | --- |
 | `SKA_VERSION_NAME`, `SKA_VERSION_CODE` | The APK's `versionName` and `versionCode` | `Bundle.main.infoDictionary` |
 | `SKA_DEVICE_MODEL` | Maker and model, "Google Pixel 9" | `AndroidDevice.current.model` |
-| `SKA_OS_VERSION` | `Build.VERSION.RELEASE`, "17" | `AndroidDevice.current.osVersion` |
+| `SKA_OS_VERSION` | `Build.VERSION.RELEASE`, "17" | `AndroidDevice.current.osVersion` (`osName` is "Android" unless `SKA_OS_NAME` says otherwise, as the web host's does) |
 | `SKA_EMULATOR` | `1` on an emulator, else `0` | `AndroidDevice.current.isEmulator`, `LaunchDefaults.onEmulator` |
 | `SKA_BETA` | `1` in a beta build (`-Pgame.beta`, through `build.json` in the assets), else `0` | `BetaBuild.current`, `LaunchDefaults.outsideBeta` |
 | `SWIFT_DETERMINISTIC_HASHING` | `1` with `-FixedFrameStep` (debug builds) | Swift's `Dictionary` and `Set` |

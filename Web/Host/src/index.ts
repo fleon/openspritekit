@@ -113,7 +113,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     const preopen = new PreopenDirectory("/", root.contents);
     const args = options.args ?? new URLSearchParams(location.search).get("args")?.split(",").filter(Boolean) ?? [];
     // The browser and its system, for the game's diagnostics (`AndroidDevice`).
-    const wasi = new WASI([manifest.name, ...args], deviceEnvironment(), [
+    const wasi = new WASI([manifest.name, ...args], await deviceEnvironment(), [
         new OpenFile(new File([])),
         ConsoleStdout.lineBuffered((line) => console.log(line)),
         ConsoleStdout.lineBuffered((line) => (line.startsWith("E ") ? console.error(line) : line.startsWith("W ") ? console.warn(line) : console.log(line))),
