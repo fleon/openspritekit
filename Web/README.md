@@ -144,6 +144,15 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
   in IndexedDB under the game's key: every few seconds when its user
   defaults changed, and all of it (files the game writes there itself too)
   as the page hides or the game quits.
+- **The device.** The module starts with the browser and its system in its
+  environment, as Android's `MainActivity` puts the phone's there, so a
+  game's diagnostics read them as `AndroidDevice.current`: `model` is the
+  browser and its major version (`Chrome 143`, `Safari 26.1`), `osName` the
+  system (`macOS`, `Windows`, `Android`, `iOS`, `ChromeOS`, `Linux`) and
+  `osVersion` its bare version where it can be known, else empty. User
+  agents freeze it (Chrome on Android always says 10), so it comes from
+  Chromium's client hints (`navigator.userAgentData`), which the page waits
+  for up to half a second, and on iOS from Safari's own version.
 - **Hidden pages** stop drawing and silence their sound, as an app in the
   background does.
 
