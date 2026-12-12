@@ -35,7 +35,11 @@ name="${tag#swift-}_wasm-threads"
 
 unset CPLUS_INCLUDE_PATH C_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCLUDE_PATH CPATH
 
-swift_bin="$(dirname "$(command -v swiftc)")"
+# The toolchain's own bin, not a manager's proxies (swiftly's): the build
+# finds the compiler's libraries beside it.
+swift_bin="$(swift -print-target-info | python3 -c 'import json, sys; print(json.load(sys.stdin)["paths"]["runtimeResourcePath"])')"
+swift_bin="$(cd "$swift_bin/../../bin" && pwd)"
+[ -x "$swift_bin/swift-frontend" ] || { echo "no swift-frontend in $swift_bin" >&2; exit 1; }
 swift --version | grep -q "Swift version ${version} " || {
     echo "the toolchain on the PATH isn't Swift ${version}" >&2
     exit 1

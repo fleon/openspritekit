@@ -58,12 +58,7 @@ jobs:
           path: ${{ runner.temp }}/sdk/build/llvm-tools
           key: wasm-threads-llvm-tools-${{ runner.arch }}-${{ env.SWIFT_VERSION }}
       - name: Build the SDK
-        run: |
-          # swiftly's toolchain links clang to the real one, whose directory
-          # the build-script wants.
-          real="$(dirname "$(readlink -f "$(command -v swiftc)")")"
-          export PATH="$real:$PATH"
-          openspritekit/Web/Scripts/threads-sdk.sh "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/out"
+        run: openspritekit/Web/Scripts/threads-sdk.sh "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@v4
         with:
           name: wasm-threads-sdk
