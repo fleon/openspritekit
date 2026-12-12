@@ -53,12 +53,20 @@ jobs:
           swiftly install --use --assume-yes --post-install-file "$RUNNER_TEMP/swift-post-install.sh" "$SWIFT_VERSION"
           if [ -s "$RUNNER_TEMP/swift-post-install.sh" ]; then sudo bash "$RUNNER_TEMP/swift-post-install.sh"; fi
           echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
-      - uses: actions/cache@v4
+      # wasm-ld and the LLVM tools take half an hour: kept even when the
+      # rest of the build fails.
+      - uses: actions/cache/restore@v4
+        id: llvm-tools
         with:
           path: ${{ runner.temp }}/sdk/build/llvm-tools
           key: wasm-threads-llvm-tools-${{ runner.arch }}-${{ env.SWIFT_VERSION }}
       - name: Build the SDK
         run: openspritekit/Web/Scripts/threads-sdk.sh "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/out"
+      - uses: actions/cache/save@v4
+        if: always() && steps.llvm-tools.outputs.cache-hit != 'true' && hashFiles(format('{0}/sdk/build/llvm-tools/bin/wasm-ld', runner.temp)) != ''
+        with:
+          path: ${{ runner.temp }}/sdk/build/llvm-tools
+          key: wasm-threads-llvm-tools-${{ runner.arch }}-${{ env.SWIFT_VERSION }}
       - uses: actions/upload-artifact@v4
         with:
           name: wasm-threads-sdk
