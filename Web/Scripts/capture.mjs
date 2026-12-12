@@ -10,7 +10,9 @@
 // `/echo`: the request's method and body, as JSON (`-Fetch {origin}/echo`).
 //
 // The page is 1280 × 800 CSS pixels at a device pixel ratio of
-// CAPTURE_SCALE (1 by default; 2 for a high-density display).
+// CAPTURE_SCALE (1 by default; 2 for a high-density display). It's served
+// cross-origin isolated (COOP and COEP), so a build with threads runs them;
+// CAPTURE_ISOLATED=0 serves it without, as a host that can't would.
 //
 // Serves the folder on a free port of its own. Uses Playwright's Chromium
 // in its new headless mode (`npx playwright-core install chromium`), with
@@ -32,13 +34,18 @@ if (!folder || !out || (separator !== undefined && separator !== "--")) {
 }
 mkdirSync(out, { recursive: true });
 
+// The headers that let the page share memory between its workers.
+const isolation = process.env.CAPTURE_ISOLATED === "0" ? {} : {
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+};
 const types = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".map": "application/json" };
 const server = createServer((request, response) => {
     if (request.url === "/echo") {
         const chunks = [];
         request.on("data", (chunk) => chunks.push(chunk));
         request.on("end", () => {
-            response.writeHead(200, { "content-type": "application/json" });
+            response.writeHead(200, { "content-type": "application/json", ...isolation });
             response.end(JSON.stringify({ method: request.method, body: Buffer.concat(chunks).toString() }));
         });
         return;
@@ -47,7 +54,7 @@ const server = createServer((request, response) => {
     const file = join(folder, path.endsWith("/") ? `${path}index.html` : path);
     try {
         if (!statSync(file).isFile()) throw new Error("not a file");
-        response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" });
+        response.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream", ...isolation });
         response.end(readFileSync(file));
     } catch {
         response.writeHead(404);
@@ -78,10 +85,12 @@ try {
     await page.waitForSelector(".osk-loading", { state: "detached", timeout: 180_000 });
     await page.mouse.click(1280 * 0.75, 800 * 0.3);
     await page.waitForFunction(() => document.body.dataset.state === "ended" || document.querySelector(".osk-error"), null, { timeout: 180_000 });
+    const threads = await page.evaluate(() => window.openspritekit?.threads);
+    console.log(`the game ran ${threads ? "with" : "without"} threads`);
     const failed = await page.$(".osk-error");
     if (failed) throw new Error(`the page says: ${await failed.innerText()}`);
-    const frame = await page.evaluate(() => {
-        const bytes = window.openspritekit?.readFile("/tmp/frame.png");
+    const frame = await page.evaluate(async () => {
+        const bytes = await window.openspritekit?.readFile("/tmp/frame.png");
         return bytes ? btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join("")) : null;
     });
     if (!frame) throw new Error("the game saved no frame to /tmp/frame.png");

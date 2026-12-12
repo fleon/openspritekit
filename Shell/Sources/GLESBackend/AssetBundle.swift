@@ -139,7 +139,7 @@ public enum AssetBundle {
         guard let index = AssetIndex.shared, index.pages.indices.contains(number) else { return nil }
         let page = index.pages[number]
         guard let data = load(path(page.file)) else {
-            Log.error("page \(page.file) is not in the APK")
+            Log.error("page \(page.file) is not in the APK (\(String(cString: SDL_GetError())))")
             return nil
         }
         do {

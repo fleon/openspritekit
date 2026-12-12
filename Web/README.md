@@ -30,19 +30,28 @@ swift sdk install https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-
   --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
 ```
 
+and, to build with threads, the runtime's own SDK with them
+(`WASM_THREADS_SWIFT_SDK`, [Threads](#threads)):
+
+```
+swift sdk install https://github.com/fleon/openspritekit/releases/download/6.4.2-wasm-threads/6.4.2-RELEASE_wasm-threads.artifactbundle.zip \
+  --checksum 32478ff2cdad73550c22019a781ef1439b9e5b33786cdfb5e1870023c8d08b34
+```
+
 Then:
 
 ```
 Web/Scripts/build.sh                       # the demo, debug, into Web/out
-Web/Scripts/build.sh --release             # what a player would download
+Web/Scripts/build.sh --release --threads   # what a player would download
 node Web/Scripts/capture.mjs Web/out /tmp/capture -- -Music tone
 ```
 
 The first build runs `Vendor/build.sh wasm` (FreeType, HarfBuzz and zlib
-for WebAssembly, and the GLES 3 and SDL3 headers) and `npm ci` in `Host/`.
-Serve the folder over HTTP to play it: `python3 -m http.server -d Web/out`,
-any static host, or a game's own site. A file URL won't do: the page fetches
-its files.
+for WebAssembly, and the GLES 3 and SDL3 headers; `wasm-threads` too for
+`--threads`) and `npm ci` in `Host/`. Serve the folder over HTTP to play
+it: `python3 -m http.server -d Web/out`, any static host, or a game's own
+site, with COOP and COEP headers for threads ([Threads](#threads)). A file
+URL won't do: the page fetches its files.
 
 ## A game on the web
 
@@ -86,13 +95,20 @@ The folder it writes:
 |---|---|
 | `index.html` | The page. A game keeps its own once it has one: the build writes this one only where there's none. |
 | `openspritekit.js` | The loader and host, `boot()`. |
+| `openspritekit-worker.js` | The game's workers: its own, and with threads its files' and its threads'. |
 | `game.wasm` | The module. |
+| `game-threads.wasm` | The module built with threads (`--threads`). |
 | `files.pack` | The game's files. |
 | `game.json` | What `boot()` fetches first: the module's and the pack's paths, and their sizes for the progress bar. |
 
 Serve `game.wasm` and `files.pack` compressed (Brotli or gzip) and with long
 cache lifetimes: the module is most of what a player downloads (see
 [Size](#size)).
+
+`--threads` builds the module a second time with the Swift SDK for
+WebAssembly with threads (`WASM_THREADS_SWIFT_SDK` in `Vendor/versions.sh`).
+The page downloads one of the two: the threaded one where it's
+cross-origin isolated, the other everywhere else ([Threads](#threads)).
 
 ## The page
 
@@ -101,8 +117,9 @@ over it. The loading screen shows the download's progress (from the sizes in
 `game.json`, since a compressed response's length isn't the file's), then
 *Preparing…* while the browser compiles the module, then *Starting…* until
 the game has drawn, and fades out. If anything fails it says so in place,
-with the reason and a way to try again; a browser without WebGL 2 or
-WebAssembly is told so.
+with the reason and a way to try again; a browser without WebGL 2 in a
+worker (OffscreenCanvas: Safari 17, Chrome 69, Firefox 105) or WebAssembly
+is told so.
 
 ```html
 <div id="game"></div>
@@ -158,10 +175,19 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
 
 ## How it runs
 
-A browser gives a page one thread and wants it back between frames. The
-module is a WASI reactor: the page calls its `main`, where the game calls
-`Web.start` and returns, and then calls `ska_web_frame` from
-`requestAnimationFrame`.
+The game runs in a worker, never on the page's thread. The page
+(`Host/src/index.ts`) hands the worker (`Host/src/game.ts`) the compiled
+module, the pack and the canvas, as an OffscreenCanvas the worker draws
+WebGL 2 on, then asks it for a frame from each of its own animation frames
+(a frame at a time: it asks again once the last is drawn), and sends it
+the input as it comes. What only a page has stays there: the loading
+screen, input, Web Audio (the page keeps the pack's sounds for it), the
+text field, links, the clipboard and the wake lock, which the game asks
+for in messages. The module is a WASI reactor: the worker calls its
+`main`, where the game calls `Web.start` and returns, and then calls
+`ska_web_frame` for each frame.
+
+### Without threads
 
 The Swift SDK for WebAssembly (`wasm32-unknown-wasip1`) has no libdispatch,
 so Foundation there has no `DispatchQueue`, no `OperationQueue`, and with
@@ -176,8 +202,61 @@ frame loop's, as on Android.
 
 So work a game sends to a background queue, a scene it loads off the main
 thread, runs on the one thread before the next frame: a long load is a long
-frame. What the runtime itself does on threads elsewhere (decoding art
-pages, building shape masks, linking programs) runs the same way.
+frame, and the game's loading screen stops while it runs. What the runtime
+itself does on threads elsewhere (decoding art pages, building shape masks,
+linking programs) runs the same way.
+
+### Threads
+
+Built with threads (`wasm32-unknown-wasip1-threads`), the module runs as it
+does on Android: the main queue and the main actor are the frame loop's,
+and every other queue's work, Swift concurrency's global jobs, the shape
+masks and art pages the renderer decodes ahead run on threads of their
+own, while the frames go on. Every wait blocks, as on Apple; GL calls stay
+on the game's thread, which alone has the context.
+
+The module imports shared memory, which the game's worker makes. Each
+thread is a worker with its own instance of the module on that memory
+(`Host/src/threads.ts`): wasi-libc's `pthread_create` asks for one through
+the `wasi.thread-spawn` import and needs its id at once, while a worker
+takes a moment to start, so the game's worker starts a pool of them before
+the game runs, each waiting on shared memory for a thread to run. A thread
+that ends leaves its worker free for the next. WASI's open files are the
+process's, so one more worker holds the game's file system, and every
+thread's file calls go to it, each waiting for the answer on shared memory
+while the file worker writes what's read straight into the module's memory
+(`Host/src/wasi.ts`). A thread's calls to the page (a sound, a request, the
+saved data) go through the game's worker.
+
+`WASIDispatch` gives libdispatch's queues real threads there
+(`Sources/WASIDispatch/Threads.swift`): the global queues run on a few
+workers, a queue of the game's own runs its work in order on them (a
+concurrent one too, which keeps a barrier's promise), and work for later
+waits on a timer thread. Swift concurrency is the multithreaded runtime
+whose global executor is the shell's (`web.c`), which runs its jobs on two
+threads of its own.
+
+A page shares memory between its workers only when it's cross-origin
+isolated: served with
+
+```
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Embedder-Policy: require-corp
+```
+
+(or `credentialless`, which Safari doesn't take), so that everything the
+page loads from elsewhere is CORS or says it may be embedded. Where the
+page isn't, it runs the module without threads. itch.io isolates a game's
+page when its "SharedArrayBuffer support" option is on. `boot({ threads:
+false })` runs the module without threads anywhere, and `game.threads`
+says which one runs.
+
+The SDK with threads is the runtime's own: swift.org builds that variant
+with every release but ships only the one without, so
+`Web/Scripts/threads-sdk.sh` builds it from swift.org's sources at the
+toolchain's tag, with Swift concurrency multithreaded, and CI
+(`.github/workflows/wasm-threads-sdk.yml`) publishes it as a release of this
+repository ([Building](#building) installs it).
 
 Each GL call the module makes is an import from `webgl` (`gl3.h`'s
 functions declared again as imports, `Vendor/build.sh wasm`), which the page
@@ -202,13 +281,13 @@ names; the CI job's summary has the demo's sizes for each change.
 
 ## What's missing
 
-- **Threads.** One thread, as above. The Swift SDK's threads target needs a
-  page served cross-origin isolated (COOP and COEP headers), which many
-  hosts can't do.
-- **Waiting for a GPU command buffer.** `SKRenderer`'s buffer draws in the
-  next frame, which can't come while the one thread waits:
-  `waitUntilCompleted()` fails the buffer with an error instead. Read the
-  result from `addCompletedHandler`.
+- **Threads where the page isn't isolated.** Without COOP and COEP headers
+  the module runs without threads ([Threads](#threads)).
+- **Waiting for a GPU command buffer on the game's thread.** `SKRenderer`'s
+  buffer draws in the next frame, which can't come while that thread waits:
+  `waitUntilCompleted()` there fails the buffer with an error instead. Read
+  the result from `addCompletedHandler` (another thread, with threads, can
+  wait).
 - **Stores and game services.** No purchases, achievements, leaderboards or
   cloud saves: their managers find no service, as on a device without one.
 - **The clipboard's contents.** A page reads the clipboard only from a

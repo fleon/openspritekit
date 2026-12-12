@@ -1,13 +1,15 @@
 // The page's input as the game takes it: pointers as touches, keys by their
 // USB HID usage (UIKit's, and SDL's scancodes), typing for a text field,
-// gamepads in GameController's terms, and Escape as Back.
+// gamepads in GameController's terms, and Escape as Back. Read on the page
+// and sent to the game's worker (`game.ts`), which hands each to the module.
 
-export interface InputExports {
-    ska_web_pointer(phase: number, id: number, x: number, y: number): void;
-    ska_web_key(usage: number, modifiers: number): void;
-    ska_web_back(): number;
-    ska_web_text(bytes: number, length: number): void;
-    ska_web_gamepad(kind: number, pad: number, button: number, x: number, y: number): void;
+/** Where the page's input goes: the game's worker. */
+export interface InputSink {
+    pointer(phase: number, id: number, x: number, y: number): void;
+    key(usage: number, modifiers: number): void;
+    back(): void;
+    text(text: string): void;
+    gamepad(kind: number, pad: number, button: number, x: number, y: number): void;
 }
 
 // KeyboardEvent.code to the key's HID usage (page 7).
@@ -55,14 +57,11 @@ interface PadState {
 export class Input {
     private readonly textField: HTMLInputElement;
     private readonly pads = new Map<number, PadState>();
-    private readonly encoder = new TextEncoder();
     private takingText = false;
 
     constructor(
         private readonly canvas: HTMLCanvasElement,
-        private readonly module: () => InputExports | null,
-        private readonly allocBytes: (data: Uint8Array) => number,
-        private readonly free: (pointer: number) => void,
+        private readonly sink: InputSink,
     ) {
         canvas.style.touchAction = "none";
         canvas.tabIndex = 0;
@@ -73,7 +72,7 @@ export class Input {
             const rect = canvas.getBoundingClientRect();
             const x = (event.clientX - rect.left) / Math.max(rect.width, 1);
             const y = (event.clientY - rect.top) / Math.max(rect.height, 1);
-            this.module()?.ska_web_pointer(phase, event.pointerId, x, y);
+            this.sink.pointer(phase, event.pointerId, x, y);
         };
         canvas.addEventListener("pointerdown", (event) => {
             if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -99,16 +98,14 @@ export class Input {
         // Keys while the game has the focus: the canvas, or the field that
         // takes its typing.
         const keydown = (event: KeyboardEvent) => {
-            const module = this.module();
-            if (!module) return;
             if (event.code === "Escape") {
-                if (!event.repeat) module.ska_web_back();
+                if (!event.repeat) this.sink.back();
                 event.preventDefault();
                 return;
             }
             const usage = usages[event.code];
             if (usage === undefined) return;
-            if (!event.repeat) module.ska_web_key(usage, modifiers(event));
+            if (!event.repeat) this.sink.key(usage, modifiers(event));
             // Keep the page from scrolling or tabbing away; typing still
             // reaches the field, as its input events.
             if (!this.takingText && !event.metaKey && !event.ctrlKey) event.preventDefault();
@@ -131,7 +128,7 @@ export class Input {
         this.textField.addEventListener("keydown", keydown);
         this.textField.addEventListener("input", (event) => {
             const data = (event as InputEvent).data;
-            if (data) this.sendText(data);
+            if (data) this.sink.text(data);
             this.textField.value = "";
         });
         this.textField.addEventListener("blur", () => {
@@ -155,19 +152,10 @@ export class Input {
         }
     }
 
-    private sendText(text: string): void {
-        const module = this.module();
-        if (!module) return;
-        const bytes = this.encoder.encode(text);
-        const pointer = this.allocBytes(bytes);
-        module.ska_web_text(pointer, bytes.length);
-        this.free(pointer);
-    }
-
     /** Reads the gamepads, once a frame, and sends what changed. */
     pollGamepads(): void {
-        const module = this.module();
-        if (!module || !navigator.getGamepads) return;
+        if (!navigator.getGamepads) return;
+        const sink = this.sink;
         const seen = new Set<number>();
         for (const pad of navigator.getGamepads()) {
             if (!pad || !pad.connected) continue;
@@ -176,14 +164,14 @@ export class Input {
             if (!state) {
                 state = { buttons: [], dpad: [0, 0], stick: [0, 0] };
                 this.pads.set(pad.index, state);
-                module.ska_web_gamepad(0, pad.index, 0, 0, 0);
+                sink.gamepad(0, pad.index, 0, 0, 0);
             }
             const pressed = (index: number) => pad.buttons[index]?.pressed ?? false;
             for (const [index, button] of padButtons) {
                 const down = pressed(index);
                 if (down !== (state.buttons[index] ?? false)) {
                     state.buttons[index] = down;
-                    module.ska_web_gamepad(4, pad.index, button, down ? 1 : 0, 0);
+                    sink.gamepad(4, pad.index, button, down ? 1 : 0, 0);
                 }
             }
             const dpad: [number, number] = [
@@ -192,19 +180,19 @@ export class Input {
             ];
             if (dpad[0] !== state.dpad[0] || dpad[1] !== state.dpad[1]) {
                 state.dpad = dpad;
-                module.ska_web_gamepad(2, pad.index, 0, dpad[0], dpad[1]);
+                sink.gamepad(2, pad.index, 0, dpad[0], dpad[1]);
             }
             // The left stick, y up as GameController has it.
             const stick: [number, number] = [pad.axes[0] ?? 0, -(pad.axes[1] ?? 0)];
             if (Math.abs(stick[0] - state.stick[0]) > 0.01 || Math.abs(stick[1] - state.stick[1]) > 0.01) {
                 state.stick = stick;
-                module.ska_web_gamepad(3, pad.index, 0, stick[0], stick[1]);
+                sink.gamepad(3, pad.index, 0, stick[0], stick[1]);
             }
         }
         for (const index of [...this.pads.keys()]) {
             if (seen.has(index)) continue;
             this.pads.delete(index);
-            module.ska_web_gamepad(1, index, 0, 0, 0);
+            sink.gamepad(1, index, 0, 0, 0);
         }
     }
 }

@@ -1,6 +1,8 @@
-// The module's linear memory, seen from the page: typed views that follow it
+// The module's linear memory, seen from the host: typed views that follow it
 // as it grows, its C strings, and its allocator (`ska_web_malloc` and
-// `ska_web_free`, which the web shell exports for this).
+// `ska_web_free`, which the web shell exports for this). A threaded build's
+// memory is shared between the game's workers (`threads.ts`): text is copied
+// out before it's decoded, as a decoder takes no shared bytes.
 
 export interface ModuleExports {
     memory: WebAssembly.Memory;
@@ -28,6 +30,7 @@ export class Memory {
     private words = new Uint32Array(0);
     private readonly decoder = new TextDecoder();
     private readonly encoder = new TextEncoder();
+    private shared = false;
 
     /** Called once the module is instantiated; imports reach memory only after. */
     attach(exports: ModuleExports): void {
@@ -38,6 +41,7 @@ export class Memory {
         const buffer = this.module.memory.buffer;
         if (buffer === this.buffer) return;
         this.buffer = buffer;
+        this.shared = typeof SharedArrayBuffer !== "undefined" && buffer instanceof SharedArrayBuffer;
         this.bytes = new Uint8Array(buffer);
         this.ints = new Int32Array(buffer);
         this.floats = new Float32Array(buffer);
@@ -92,7 +96,12 @@ export class Memory {
         } else {
             end = pointer + length;
         }
-        return this.decoder.decode(bytes.subarray(pointer, end));
+        return this.decoder.decode(this.shared ? bytes.slice(pointer, end) : bytes.subarray(pointer, end));
+    }
+
+    /** `length` bytes at `pointer`, copied out of the module's memory. */
+    bytesAt(pointer: number, length: number): Uint8Array<ArrayBuffer> {
+        return this.u8().slice(pointer, pointer + length);
     }
 
     /** `text` as a NUL-terminated string in memory the caller frees. */
@@ -130,4 +139,52 @@ export class Memory {
         bytes[out + encoded.length] = 0;
         return encoded.length;
     }
+}
+
+/**
+ * The memory a threaded module imports (`env.memory`), its pages as the
+ * module declares them, read from its import section: the host makes that
+ * memory, shared, for every thread's instance. Null for a module that
+ * imports none (a build without threads defines its own).
+ */
+export function importedMemory(wasm: Uint8Array): { initial: number; maximum: number; shared: boolean } | null {
+    let at = 8;
+    const byte = () => wasm[at++];
+    const leb = () => {
+        let result = 0, shift = 0, value: number;
+        do {
+            value = byte();
+            result += (value & 0x7f) * 2 ** shift;
+            shift += 7;
+        } while (value & 0x80);
+        return result;
+    };
+    const skipName = () => { const length = leb(); at += length; };
+    while (at < wasm.length) {
+        const id = byte();
+        const size = leb();
+        const end = at + size;
+        if (id === 2) {
+            const count = leb();
+            for (let index = 0; index < count; index++) {
+                skipName();
+                skipName();
+                const kind = byte();
+                if (kind === 0) leb();
+                else if (kind === 1) { byte(); const flags = leb(); leb(); if (flags & 1) leb(); }
+                else if (kind === 3) { byte(); byte(); }
+                else if (kind === 4) { byte(); leb(); }
+                else if (kind === 2) {
+                    const flags = leb();
+                    const initial = leb();
+                    const maximum = flags & 1 ? leb() : 65536;
+                    return { initial, maximum, shared: (flags & 2) !== 0 };
+                }
+                else throw new Error(`the module's import section has an import of kind ${kind}`);
+            }
+            return null;
+        }
+        at = end;
+    }
+    return null;
 }

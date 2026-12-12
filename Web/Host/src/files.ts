@@ -5,7 +5,8 @@
 // the game saves (`storage.ts` keeps it between visits) and `/tmp` is
 // scratch: a capture lands there.
 
-import { Directory, File, type Inode } from "@bjorn3/browser_wasi_shim";
+import { ConsoleStdout, Directory, File, OpenFile, PreopenDirectory, type Fd, type Inode } from "@bjorn3/browser_wasi_shim";
+import { lineLevel } from "./protocol.js";
 
 const magic = "OSKP";
 
@@ -62,4 +63,46 @@ export function read(root: Directory, path: string): Uint8Array | null {
         inode = inode.contents.get(part);
     }
     return inode instanceof File ? inode.data : null;
+}
+
+/**
+ * The game's whole file system: the pack at the root, what it saved in
+ * `/data` (which the page keeps between visits, `SavedData`) and scratch in
+ * `/tmp`. One per game: in the game's worker for a build without threads,
+ * and in a worker of its own for one with them, whose threads share its
+ * open files as WASI's threads do (`wasi.ts`).
+ */
+export class GameFiles {
+    private constructor(
+        readonly root: Directory,
+        private readonly data: Directory,
+    ) {}
+
+    static open(pack: Uint8Array, saved: Map<string, Uint8Array>): GameFiles {
+        const root = tree(unpack(pack));
+        const data = tree(saved);
+        root.contents.set("data", data);
+        root.contents.set("tmp", new Directory(new Map()));
+        return new GameFiles(root, data);
+    }
+
+    /** The descriptors a WASI instance starts with: standard input, output
+     *  and error, then the root, preopened. */
+    descriptors(log: (level: "log" | "warn" | "error", line: string) => void): Fd[] {
+        return [
+            new OpenFile(new File([])),
+            ConsoleStdout.lineBuffered((line) => log("log", line)),
+            ConsoleStdout.lineBuffered((line) => log(lineLevel(line), line)),
+            new PreopenDirectory("/", this.root.contents),
+        ];
+    }
+
+    /** Everything in `/data`, copied, for the page to keep. */
+    saved(): Map<string, Uint8Array> {
+        return new Map([...flatten(this.data)].map(([path, data]) => [path, data.slice()]));
+    }
+
+    read(path: string): Uint8Array | null {
+        return read(this.root, path);
+    }
 }

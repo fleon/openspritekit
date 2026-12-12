@@ -242,10 +242,16 @@ public final class MTLCommandBuffer: @unchecked Sendable {
     public func waitUntilCompleted() {
         lock.lock()
         #if os(WASI)
-        // The web's one thread draws a committed buffer only in a frame, and
-        // no frame comes while this waits: the buffer fails rather than
-        // waiting for ever (Web/README.md, "What's missing").
-        if !isFinished, _status == .committed {
+        // The web's frame thread (its one thread, without threads) draws a
+        // committed buffer only in a frame, and no frame comes while it
+        // waits: the buffer fails rather than waiting for ever
+        // (Web/README.md, "What's missing"). Another thread waits for it.
+        #if _runtime(_multithreaded)
+        let waitsForever = Thread.isMainThread
+        #else
+        let waitsForever = true
+        #endif
+        if waitsForever, !isFinished, _status == .committed {
             lock.unlock()
             complete(error: MTLCommandBufferError("waitUntilCompleted() can't wait on the web: a committed buffer draws in the next frame; use addCompletedHandler"))
             return

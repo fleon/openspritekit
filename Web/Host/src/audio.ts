@@ -1,5 +1,7 @@
-// The game's sound through Web Audio (`WebAudioBackend` in the module asks):
-// its own `.wav` sounds and `.m4a` soundtrack, decoded by the browser.
+// The game's sound through Web Audio (`WebAudioBackend` in the module asks,
+// through the game's worker): its own `.wav` sounds and `.m4a` soundtrack,
+// decoded by the browser. The page keeps the pack's audio for it, as a
+// worker has no Web Audio.
 //
 // A browser lets a page make sound only after the player's first touch or
 // key: the context starts suspended and resumes on that gesture, and what
@@ -20,12 +22,12 @@ export class GameAudio {
     private readonly buffers = new Map<string, AudioBuffer>();
     private readonly decoding = new Map<string, Promise<AudioBuffer | null>>();
     private readonly voices = new Map<number, { source: AudioBufferSourceNode; gain: GainNode }>();
-    private nextVoice = 1;
     private track: Track | null = null;
     private unlocked = false;
     private suspendedByGame = false;
 
-    constructor(private readonly readFile: ReadFile) {
+    /** `decoded` hears each file's duration once it's decoded: the game asks for it. */
+    constructor(private readonly readFile: ReadFile, private readonly decoded: (path: string, duration: number) => void = () => {}) {
         this.context = new AudioContext({ latencyHint: "interactive" });
         this.output = this.context.createGain();
         this.output.connect(this.context.destination);
@@ -48,6 +50,7 @@ export class GameAudio {
             ? this.context.decodeAudioData(bytes.slice().buffer).then((buffer) => {
                 console.log(`audio: ${path} decoded, ${buffer.duration.toFixed(2)} s`);
                 this.buffers.set(path, buffer);
+                this.decoded(path, buffer.duration);
                 return buffer;
             }, (error: unknown) => {
                 console.error(`audio: ${path} would not decode`, error);
@@ -59,12 +62,12 @@ export class GameAudio {
         return decoded;
     }
 
-    /** Plays a sound now (if it's decoded); a looping one on a voice, whose id it returns. */
-    play(path: string, rate: number, volume: number, loop: boolean): number {
+    /** Plays a sound now (if it's decoded); a looping one on `voice`, the id the game stops it by. */
+    play(path: string, rate: number, volume: number, loop: boolean, voice: number): void {
         const buffer = this.buffers.get(path);
         if (!buffer) {
             void this.load(path);
-            return 0;
+            return;
         }
         const source = this.context.createBufferSource();
         source.buffer = buffer;
@@ -74,13 +77,11 @@ export class GameAudio {
         gain.gain.value = volume;
         source.connect(gain).connect(this.output);
         source.start();
-        if (!loop) {
+        if (!loop || !voice) {
             source.onended = () => gain.disconnect();
-            return 0;
+            return;
         }
-        const id = this.nextVoice++;
-        this.voices.set(id, { source, gain });
-        return id;
+        this.voices.set(voice, { source, gain });
     }
 
     stop(voice: number, fade: number): void {
@@ -88,10 +89,6 @@ export class GameAudio {
         if (!playing) return;
         this.voices.delete(voice);
         this.fadeOut(playing.gain, playing.source, fade);
-    }
-
-    duration(path: string): number {
-        return this.buffers.get(path)?.duration ?? -1;
     }
 
     /**

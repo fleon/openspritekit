@@ -43,6 +43,9 @@ env:
   # The Swift SDK for WebAssembly matched to it (Vendor/versions.sh names it).
   WASM_SDK_URL: https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-6.4.2-RELEASE/swift-6.4.2-RELEASE_wasm.artifactbundle.tar.gz
   WASM_SDK_SHA256: 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
+  # And the runtime's own with threads (Web/Scripts/threads-sdk.sh).
+  WASM_THREADS_SDK_URL: https://github.com/fleon/openspritekit/releases/download/6.4.2-wasm-threads/6.4.2-RELEASE_wasm-threads.artifactbundle.zip
+  WASM_THREADS_SDK_SHA256: 32478ff2cdad73550c22019a781ef1439b9e5b33786cdfb5e1870023c8d08b34
 
 jobs:
   web:
@@ -83,6 +86,7 @@ jobs:
           fi
           echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
           swift sdk install "$WASM_SDK_URL" --checksum "$WASM_SDK_SHA256"
+          swift sdk install "$WASM_THREADS_SDK_URL" --checksum "$WASM_THREADS_SDK_SHA256"
           swift sdk list
       - uses: actions/setup-node@v4
         with:
@@ -101,26 +105,36 @@ jobs:
             openspritekit/Vendor/src/gl3*.h
             openspritekit/Vendor/src/khrplatform.h
             openspritekit/Vendor/out/wasm32-wasip1
-          key: vendor-wasm-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('openspritekit/Vendor/versions.sh', 'openspritekit/Vendor/build.sh', 'openspritekit/Scripts/config.sh') }}
+            openspritekit/Vendor/out/wasm32-wasip1-threads
+          key: vendor-wasm-threads-${{ runner.os }}-${{ env.SWIFT_VERSION }}-${{ hashFiles('openspritekit/Vendor/versions.sh', 'openspritekit/Vendor/build.sh', 'openspritekit/Scripts/config.sh') }}
       - name: FreeType, HarfBuzz, zlib and the headers for WebAssembly
         working-directory: openspritekit
-        run: '[ -f Vendor/out/wasm32-wasip1/lib/pkgconfig/spritekit-web.pc ] || Vendor/build.sh wasm'
+        run: |
+          [ -f Vendor/out/wasm32-wasip1/lib/pkgconfig/spritekit-web.pc ] || Vendor/build.sh wasm
+          [ -f Vendor/out/wasm32-wasip1-threads/lib/pkgconfig/spritekit-web.pc ] || Vendor/build.sh wasm-threads
 
       - name: Build the demo
         working-directory: openspritekit
-        run: Web/Scripts/build.sh --release --out "$RUNNER_TEMP/web"
+        run: Web/Scripts/build.sh --release --threads --out "$RUNNER_TEMP/web"
+      # Twice: served cross-origin isolated it runs the module with threads,
+      # and without the headers the one without.
       - name: Run the demo in Chromium
         working-directory: openspritekit
         run: |
-          status=0
-          node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" out -- -Music tone -Fetch '{origin}/echo' || status=$?
-          cat out/console.log
-          [ "$status" = 0 ]
-          [ -s out/frame.png ]
-          # The soundtrack, decoded by the browser's Web Audio.
-          grep -q "audio: audio/Music/tone.m4a decoded" out/console.log
-          # A POST through URLSession, answered by the page's server.
-          grep -q 'demo: fetched 200, .*"method":"POST","body":"{\\"demo\\":true}"' out/console.log
+          mkdir -p out
+          for isolated in 1 0; do
+            out="out/isolated-$isolated"
+            status=0
+            CAPTURE_ISOLATED=$isolated node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" "$out" -- -Music tone -Fetch '{origin}/echo' > "$out.txt" 2>&1 || status=$?
+            cat "$out.txt" "$out/console.log"
+            [ "$status" = 0 ]
+            [ -s "$out/frame.png" ]
+            if [ "$isolated" = 1 ]; then grep -q "ran with threads" "$out.txt"; else grep -q "ran without threads" "$out.txt"; fi
+            # The soundtrack, decoded by the browser's Web Audio.
+            grep -q "audio: audio/Music/tone.m4a decoded" "$out/console.log"
+            # A POST through URLSession, answered by the page's server.
+            grep -q 'demo: fetched 200, .*"method":"POST","body":"{\\"demo\\":true}"' "$out/console.log"
+          done
       - name: Size
         if: always()
         run: |
@@ -129,7 +143,7 @@ jobs:
             echo
             echo "| file | bytes | gzip |"
             echo "|---|---:|---:|"
-            for file in game.wasm files.pack openspritekit.js; do
+            for file in game.wasm game-threads.wasm files.pack openspritekit.js openspritekit-worker.js; do
               path="$RUNNER_TEMP/web/$file"
               [ -f "$path" ] && echo "| $file | $(wc -c < "$path") | $(gzip -9 -c "$path" | wc -c) |"
             done

@@ -3,25 +3,35 @@
 import Foundation
 import WASILibc
 
-// WebAssembly in a browser has one thread, and the Swift SDK for WASI ships
-// no libdispatch: Foundation there has no `DispatchQueue`, no
-// `OperationQueue`, and with them no `NotificationCenter.post` or block
-// observers. A SpriteKit game reaches for all of them, as the runtime does.
+// The Swift SDK for WASI ships no libdispatch: Foundation there has no
+// `DispatchQueue`, no `OperationQueue`, and with them no
+// `NotificationCenter.post` or block observers. A SpriteKit game reaches for
+// all of them, as the runtime does. This module puts them back, two ways.
 //
-// This module puts them back with cooperative semantics: every queue's work
-// goes on one list, in order, which the shell runs between frames
-// (`Cooperative.drain`), as a main run loop would. `sync` runs inline, and a
-// wait that would block (a semaphore, a group) runs the list until what it
-// waits for has happened. Work a game sends to a background queue runs on
-// the one thread, between frames, so it is done before the next frame draws.
+// Built without threads (`wasm32-unknown-wasip1`), WebAssembly in a browser
+// has one thread, and every queue's work goes on one list, in order, which
+// the shell runs between frames (`Cooperative.drain`), as a main run loop
+// would. `sync` runs inline, and a wait that would block (a semaphore, a
+// group) runs the list until what it waits for has happened. Work a game
+// sends to a background queue runs on the one thread, between frames, so it
+// is done before the next frame draws.
+//
+// Built with threads (`wasm32-unknown-wasip1-threads`, `Threads.swift`), the
+// main queue is still that list, run by the frame loop, and every other
+// queue runs on threads of its own, as libdispatch's do: waits block.
 //
 // It is re-exported where Foundation is (`SpriteKitShim`,
 // `PlatformServices`), so `import Foundation` and `import SpriteKit` reach it
 // as they reach libdispatch elsewhere. Every other platform builds an empty
 // module.
 
-/// The list every queue's work goes on, run by the shell between frames.
+/// The list the main queue's work goes on (every queue's, without threads),
+/// run by the shell between frames.
 public enum Cooperative {
+    /// Guards the lists: other threads add to them, with threads. Without,
+    /// Foundation's locks do nothing.
+    private static let lock = NSLock()
+
     fileprivate struct Timed {
         let deadline: UInt64
         let order: UInt64
@@ -33,13 +43,31 @@ public enum Cooperative {
     fileprivate nonisolated(unsafe) static var order: UInt64 = 0
     fileprivate nonisolated(unsafe) static var depth = 0
 
-    fileprivate static func enqueue(_ work: @escaping () -> Void) {
+    static func enqueue(_ work: @escaping () -> Void) {
+        lock.lock()
         ready.append(work)
+        lock.unlock()
     }
 
-    fileprivate static func enqueue(at deadline: UInt64, _ work: @escaping () -> Void) {
+    static func enqueue(at deadline: UInt64, _ work: @escaping () -> Void) {
+        lock.lock()
         order &+= 1
         timed.append(Timed(deadline: deadline, order: order, work: work))
+        lock.unlock()
+    }
+
+    /// Whether nothing is waiting to run now.
+    static var isIdle: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return ready.isEmpty
+    }
+
+    /// When the next timed work is due, if any is waiting.
+    private static var nextDeadline: UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return timed.map(\.deadline).min()
     }
 
     /// Runs what is due: the work sent so far and what it sends on in turn,
@@ -56,6 +84,7 @@ public enum Cooperative {
         defer { depth -= 1 }
         let now = DispatchTime.now().uptimeNanoseconds
         var due: [() -> Void] = []
+        lock.lock()
         if !timed.isEmpty {
             let fired = timed.filter { $0.deadline <= now }.sorted { ($0.deadline, $0.order) < ($1.deadline, $1.order) }
             if !fired.isEmpty {
@@ -65,6 +94,7 @@ public enum Cooperative {
         }
         let batch = due + ready
         ready.removeAll(keepingCapacity: true)
+        lock.unlock()
         for work in batch { work() }
         return batch.count
     }
@@ -75,7 +105,7 @@ public enum Cooperative {
     @discardableResult
     public static func runSome() -> Bool {
         if runOnce() > 0 { return true }
-        guard let next = timed.map(\.deadline).min() else { return false }
+        guard let next = nextDeadline else { return false }
         let now = DispatchTime.now().uptimeNanoseconds
         if next > now {
             var spec = timespec(tv_sec: Int64((next - now) / 1_000_000_000), tv_nsec: Int((next - now) % 1_000_000_000))
@@ -92,7 +122,7 @@ public enum Cooperative {
         while !done() {
             if runOnce() == 0 {
                 // Only timed work is left: let its time come, briefly.
-                guard let next = timed.map(\.deadline).min(), idle < 1000 else { return done() }
+                guard let next = nextDeadline, idle < 1000 else { return done() }
                 let now = DispatchTime.now().uptimeNanoseconds
                 if next > now {
                     var spec = timespec(tv_sec: Int64((next - now) / 1_000_000_000), tv_nsec: Int((next - now) % 1_000_000_000))
@@ -220,6 +250,7 @@ public struct DispatchWorkItemFlags: OptionSet, Sendable {
     public static let enforceQoS = DispatchWorkItemFlags(rawValue: 32)
 }
 
+#if !_runtime(_multithreaded)
 public final class DispatchWorkItem: @unchecked Sendable {
     private var block: (() -> Void)?
     private var notified: [(DispatchQueue, () -> Void)] = []
@@ -436,9 +467,10 @@ open class OperationQueue: @unchecked Sendable {
     }
 
     open func waitUntilAllOperationsAreFinished() {
-        _ = Cooperative.run { Cooperative.ready.isEmpty }
+        _ = Cooperative.run { Cooperative.isIdle }
     }
 }
+#endif
 
 extension NotificationCenter {
     public func post(_ notification: Notification) {
@@ -462,13 +494,27 @@ extension NotificationCenter {
         _removeObserver(observer.token)
     }
 
-    /// A queue given is the one thread's, so the block runs as the post is
-    /// made, as Foundation runs it when posted on the observer's queue.
+    /// Without threads a queue given is the one thread's, so the block runs
+    /// as the post is made, as Foundation runs it when posted on the
+    /// observer's queue. With them, a block for the main queue posted on
+    /// another thread goes to the main queue; any other runs as it's posted.
     public func addObserver(
         forName name: Notification.Name?, object obj: Any?, queue: OperationQueue?,
         using block: @Sendable @escaping (Notification) -> Void
     ) -> NSObjectProtocol {
-        CooperativeObserverToken(token: _addObserver(name?.rawValue, object: obj, using: block))
+        #if _runtime(_multithreaded)
+        if queue === OperationQueue.main {
+            return CooperativeObserverToken(token: _addObserver(name?.rawValue, object: obj) { note in
+                if Thread.isMainThread {
+                    block(note)
+                } else {
+                    nonisolated(unsafe) let note = note
+                    Cooperative.enqueue { block(note) }
+                }
+            })
+        }
+        #endif
+        return CooperativeObserverToken(token: _addObserver(name?.rawValue, object: obj, using: block))
     }
 }
 
