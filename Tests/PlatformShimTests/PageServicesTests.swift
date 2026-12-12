@@ -71,6 +71,24 @@ struct PageBillingTests {
         #expect(billing.ownedProducts.isEmpty)
     }
 
+    @Test("What's just bought counts even where the page can't say what else is owned")
+    func bought() {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame, "other"])
+        var changes = 0
+        billing.start { changes += 1 }
+        page.send("store", "owned", ["ok": true, "owned": ["other"]])
+        page.send("store", "owned", ["ok": false, "bought": [fullGame]])
+        #expect(billing.ownedProducts == [fullGame, "other"])
+        #expect(changes == 2)
+        // Nothing new: no change.
+        page.send("store", "owned", ["ok": false, "bought": [fullGame]])
+        #expect(changes == 2)
+        // A list that hasn't caught up yet still counts the purchase.
+        page.send("store", "owned", ["ok": true, "owned": ["other"], "bought": [fullGame]])
+        #expect(billing.ownedProducts == [fullGame, "other"])
+    }
+
     @Test("A purchase ends as the page says, owned first")
     func purchase() async {
         let page = FakePage()

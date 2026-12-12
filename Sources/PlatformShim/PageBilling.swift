@@ -10,8 +10,10 @@ import Foundation
 ///
 ///   - `store.start {products}` and `store.prices`: `prices {prices}`, each
 ///     product's price as the store shows it, for those it sells; and
-///     `owned {ok, owned, dates}`, the products the player owns (and when
-///     each was bought, in milliseconds since 1970, where the store says).
+///     `owned {ok, owned, dates, bought}`, the products the player owns (and
+///     when each was bought, in milliseconds since 1970, where the store
+///     says), and any just bought, which count even where the list is
+///     unknown (`ok: false`).
 ///   - `store.purchase {productId, request}`: `owned` once the purchase is
 ///     the player's, then `purchased {request, result}`, `result` being
 ///     `purchased`, `pending`, `cancelled` or `failed`.
@@ -104,8 +106,16 @@ public final class PageBilling: BillingBackend {
             knowsFreeProducts = true
             changed?()
         case "owned":
-            guard body.bool("ok") == true else { return }
-            let said = Set(body["owned"] as? [String] ?? []).intersection(productIDs)
+            // Just bought, whatever the store's list says yet.
+            let bought = Set(body["bought"] as? [String] ?? []).intersection(productIDs)
+            guard body.bool("ok") == true else {
+                // The list is unknown: only the purchase is news.
+                guard !bought.isSubset(of: owned) else { return }
+                owned.formUnion(bought)
+                changed?()
+                return
+            }
+            let said = Set(body["owned"] as? [String] ?? []).intersection(productIDs).union(bought)
             let times = body["dates"] as? [String: Any] ?? [:]
             for (id, value) in times {
                 guard let milliseconds = (value as? NSNumber)?.doubleValue else { continue }

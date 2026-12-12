@@ -280,11 +280,14 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
             case "saved": {
                 const savedAt = Date.now();
                 void saved.save(message.files, savedAt);
-                // The cloud only hears of saves that changed something.
+                // The cloud hears of saves that changed something, and of
+                // every save as the page hides, which keeps one still waiting
+                // its turn before the page goes.
+                const hiding = document.visibilityState === "hidden";
                 const digest = services?.cloud ? savedDigest(message.files) : "";
-                if (services?.cloud && digest !== cloudDigest) {
+                if (services?.cloud && (digest !== cloudDigest || hiding)) {
                     cloudDigest = digest;
-                    services.cloud.save(encodeSaved({ files: message.files, savedAt }), document.visibilityState === "hidden");
+                    services.cloud.save(encodeSaved({ files: message.files, savedAt }), hiding);
                 }
                 break;
             }

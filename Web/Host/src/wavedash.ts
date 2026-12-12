@@ -183,24 +183,19 @@ class WavedashServices implements PageServices {
     }
 
     /** Says what the player owns; `bought`, just paid for, counts even if
-     *  the entitlements haven't caught up. */
+     *  the entitlements haven't caught up or can't be had (`ok: false`
+     *  then, so what else is owned stays as the game knew it). */
     private async refreshOwned(bought: string[] = []): Promise<void> {
-        let owned: string[];
         try {
             const response = await this.sdk.getEntitlements();
             if (!response?.success || !Array.isArray(response.data)) throw new Error(response?.message ?? "no entitlements");
             const contents = new Set(response.data);
-            owned = Object.entries(this.products).filter(([, product]) => contents.has(product.content)).map(([id]) => id);
+            const owned = Object.entries(this.products).filter(([, product]) => contents.has(product.content)).map(([id]) => id);
+            this.emit("store", "owned", { ok: true, owned, bought, dates: this.dates });
         } catch (error) {
             console.warn(`Wavedash: what's owned is unknown: ${error instanceof Error ? error.message : String(error)}`);
-            if (!bought.length) {
-                this.emit("store", "owned", { ok: false });
-                return;
-            }
-            owned = [];
+            this.emit("store", "owned", { ok: false, bought, dates: this.dates });
         }
-        owned = [...new Set([...owned, ...bought])];
-        this.emit("store", "owned", { ok: true, owned, dates: this.dates });
     }
 
     private async purchase(productID: string, request: number): Promise<void> {

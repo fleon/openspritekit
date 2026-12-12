@@ -213,7 +213,7 @@ the page's events. The calls and their answers, by service:
 
 | call | answers |
 |---|---|
-| `store.start {products}`, `store.prices` | `prices {prices}`: each product's price as the game shows it; `owned {ok, owned, dates}`: the products owned and when each was bought (milliseconds since 1970) where the store says, `ok: false` when it can't say (offline, signed out), which changes nothing |
+| `store.start {products}`, `store.prices` | `prices {prices}`: each product's price as the game shows it; `owned {ok, owned, dates, bought}`: the products owned and when each was bought (milliseconds since 1970) where the store says, `ok: false` when it can't say (offline, signed out), which changes nothing but what's just `bought` |
 | `store.purchase {productId, request}` | `owned` once it's the player's, then `purchased {request, result}`: `purchased`, `pending`, `cancelled` or `failed` |
 | `store.restore {request}` | `owned`, then `restored {request}` |
 | `achievements.start` | `signedIn {signedIn, player: {id, name}}`, and again whenever the player changes |
@@ -230,8 +230,9 @@ or failed (`shown()`), and may open the game's links its own way
 
 A store that keeps players' saves in its cloud (`cloud`) gets what the game
 saved as one file (`encodeSaved` in `Host/src/storage.ts`: every file in
-`/data` and when it was kept) each time the page keeps it, and hands it back
-as the page starts: the newer of its copy and the browser's is the one the
+`/data` and when it was kept) each time the page keeps it with something
+changed, and every time as the page hides, and hands it back as the page
+starts: the newer of its copy and the browser's is the one the
 game starts with. The browser keeps a page's storage by its origin, so this
 is what carries a player's progress from one origin to another (a store that
 serves each build from its own) and from one device to another, the latest
