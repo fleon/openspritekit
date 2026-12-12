@@ -34,12 +34,12 @@ extension NSLock {
 }
 
 extension NSCondition {
-    /// `wait()`, called with the condition locked, as it is. On WASI no
-    /// other thread can signal it: the web's one thread runs the work queued
-    /// meanwhile (`Cooperative`) instead, which is what would have, and
-    /// returns for the caller to check again.
+    /// `wait()`, called with the condition locked, as it is. On WASI without
+    /// threads no other thread can signal it: the web's one thread runs the
+    /// work queued meanwhile (`Cooperative`) instead, which is what would
+    /// have, and returns for the caller to check again.
     public func waitForSignal() {
-        #if os(WASI)
+        #if os(WASI) && !_runtime(_multithreaded)
         unlock()
         defer { lock() }
         if !Cooperative.runSome() {

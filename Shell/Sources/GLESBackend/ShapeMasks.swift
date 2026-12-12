@@ -275,7 +275,7 @@ nonisolated private final class MaskWorker: @unchecked Sendable {
     private var jobs: [() -> Void] = []
 
     init() {
-        #if !os(WASI)
+        #if !os(WASI) || _runtime(_multithreaded)
         let thread = Thread { [unowned self] in self.run() }
         thread.name = "ShapeMasks"
         thread.start()
@@ -283,8 +283,8 @@ nonisolated private final class MaskWorker: @unchecked Sendable {
     }
 
     func add(_ job: @escaping () -> Void) {
-        #if os(WASI)
-        // The web has one thread: the job runs between frames.
+        #if os(WASI) && !_runtime(_multithreaded)
+        // The web without threads has one: the job runs between frames.
         DispatchQueue.global(qos: .background).async(execute: job)
         #else
         lock.lock()

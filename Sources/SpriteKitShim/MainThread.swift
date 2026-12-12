@@ -6,6 +6,8 @@ import Android
 import Glibc
 #elseif os(Windows)
 import WinSDK
+#elseif canImport(WASILibc)
+import WASILibc
 #endif
 
 /// Which thread the game is allowed to call itself the main one on.
@@ -49,7 +51,7 @@ public enum MainThread {
     /// `_CFIsMainThread` below, which is why it is not private.
     #if os(Windows)
     nonisolated(unsafe) static var claimed: DWORD?
-    #elseif os(WASI)
+    #elseif os(WASI) && !_runtime(_multithreaded)
     nonisolated(unsafe) static var claimed: Bool?
     #else
     nonisolated(unsafe) static var claimed: pthread_t?
@@ -64,7 +66,7 @@ public enum MainThread {
     public static func claim() -> Bool {
         #if os(Windows)
         claimed = GetCurrentThreadId()
-        #elseif os(WASI)
+        #elseif os(WASI) && !_runtime(_multithreaded)
         // A browser gives WebAssembly one thread, and it is the main one.
         claimed = true
         #else
@@ -78,7 +80,7 @@ public enum MainThread {
     public static var currentThreadKey: UInt {
         #if os(Windows)
         UInt(GetCurrentThreadId())
-        #elseif os(WASI)
+        #elseif os(WASI) && !_runtime(_multithreaded)
         1
         #else
         UInt(bitPattern: pthread_self())

@@ -10,6 +10,7 @@
 #ifdef __wasi__
 #include "include/CAndroidShell.h"
 #include <dirent.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,7 +40,7 @@ int64_t ska_monotonic_ns(void) {
     return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 
-/* One context, on the one thread: nothing to share it with. */
+/* One context, on the frame thread: a browser shares none with another. */
 void *ska_gl_share_create(void) { return NULL; }
 int ska_gl_share_make_current(void *share) { (void)share; return 0; }
 void ska_gl_share_release(void *share) { (void)share; }
@@ -72,8 +73,12 @@ ska_get_main_executor(SkaGetMainOriginal original) {
 
 /* The global executor's jobs (a `Task`'s, and `Task.sleep`'s wake-ups),
    which WASI's cooperative executor would run only from an `async` main
-   that never returns. Kept here and run by `ska_web_run_jobs` between
-   frames, as the frame loop runs the main actor's. */
+   that never returns. Kept here and, without threads, run by
+   `ska_web_run_jobs` between frames, as the frame loop runs the main
+   actor's. With threads (`_REENTRANT`, `-pthread`) the runtime is the
+   multithreaded one with these hooks as its global executor
+   (`Web/Scripts/threads-sdk.sh`), and the jobs run on threads of their own,
+   as libdispatch's global queues run them elsewhere. */
 typedef struct SkaJob SkaJob;
 typedef void (__attribute__((swiftcall)) *SkaEnqueueOriginal)(SkaJob *);
 typedef void (__attribute__((swiftcall)) *SkaEnqueueHook)(SkaJob *, SkaEnqueueOriginal);
@@ -94,7 +99,38 @@ typedef struct {
 static SkaPending *ska_jobs;
 static size_t ska_job_count, ska_job_capacity;
 
+#ifdef _REENTRANT
+#include <pthread.h>
+static pthread_mutex_t ska_jobs_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ska_jobs_changed = PTHREAD_COND_INITIALIZER;
+static int ska_job_threads;
+/* Enough for a game's tasks; the host's pool has a worker for each
+   (`Web/Host/src/threads.ts`). */
+#define SKA_JOB_THREADS 2
+static void *ska_job_thread(void *unused);
+#endif
+
+static void ska_push_job_locked(SkaJob *job, int64_t due);
+
 static void ska_push_job(SkaJob *job, int64_t due) {
+#ifdef _REENTRANT
+    pthread_mutex_lock(&ska_jobs_lock);
+    ska_push_job_locked(job, due);
+    if (ska_job_threads < SKA_JOB_THREADS) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, ska_job_thread, NULL) == 0) {
+            pthread_detach(thread);
+            ska_job_threads++;
+        }
+    }
+    pthread_cond_broadcast(&ska_jobs_changed);
+    pthread_mutex_unlock(&ska_jobs_lock);
+#else
+    ska_push_job_locked(job, due);
+#endif
+}
+
+static void ska_push_job_locked(SkaJob *job, int64_t due) {
     if (ska_job_count == ska_job_capacity) {
         size_t capacity = ska_job_capacity ? ska_job_capacity * 2 : 64;
         SkaPending *grown = realloc(ska_jobs, capacity * sizeof *grown);
@@ -134,6 +170,46 @@ int ska_set_main_executor(const void *identity, uintptr_t implementation) {
     return 1;
 }
 
+#ifdef _REENTRANT
+/* Takes the first job that's due, waiting until one is. */
+static void *ska_job_thread(void *unused) {
+    (void)unused;
+    SkaExecutorRef generic = { NULL, 0 };
+    pthread_mutex_lock(&ska_jobs_lock);
+    for (;;) {
+        int64_t now = ska_monotonic_ns(), earliest = INT64_MAX;
+        SkaJob *job = NULL;
+        for (size_t index = 0; index < ska_job_count; index++) {
+            if (ska_jobs[index].due <= now) {
+                job = ska_jobs[index].job;
+                memmove(&ska_jobs[index], &ska_jobs[index + 1], (ska_job_count - index - 1) * sizeof *ska_jobs);
+                ska_job_count--;
+                break;
+            }
+            if (ska_jobs[index].due < earliest) { earliest = ska_jobs[index].due; }
+        }
+        if (job) {
+            pthread_mutex_unlock(&ska_jobs_lock);
+            swift_job_run(job, generic);
+            pthread_mutex_lock(&ska_jobs_lock);
+        } else if (earliest == INT64_MAX) {
+            pthread_cond_wait(&ska_jobs_changed, &ska_jobs_lock);
+        } else {
+            /* The condition's clock is the wall clock: the wait, from now. */
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            int64_t at = (int64_t)until.tv_sec * 1000000000 + until.tv_nsec + (earliest - now);
+            until.tv_sec = at / 1000000000;
+            until.tv_nsec = at % 1000000000;
+            pthread_cond_timedwait(&ska_jobs_changed, &ska_jobs_lock, &until);
+        }
+    }
+    return NULL;
+}
+
+/* The jobs run on their own threads. */
+int ska_web_run_jobs(void) { return 0; }
+#else
 int ska_web_run_jobs(void) {
     if (ska_job_count == 0) { return 0; }
     int64_t now = ska_monotonic_ns();
@@ -153,6 +229,7 @@ int ska_web_run_jobs(void) {
     for (size_t index = 0; index < due; index++) { swift_job_run(ready[index], generic); }
     return (int)due;
 }
+#endif
 
 // MARK: - SDL, as far as the renderer reaches
 
