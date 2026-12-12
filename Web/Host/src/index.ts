@@ -21,9 +21,12 @@ import { Input } from "./input.js";
 import { LoadingScreen, type LoadingOptions } from "./loading.js";
 import { importedMemory } from "./memory.js";
 import type { GameMessage, PageMessage, StartMessage } from "./protocol.js";
-import { SavedData } from "./storage.js";
+import type { PageServices } from "./services.js";
+import { decodeSaved, encodeSaved, SavedData } from "./storage.js";
 
 export type { LoadingOptions, LoadingText } from "./loading.js";
+export type { PageServices, ServiceEmit } from "./services.js";
+export { wavedash, type WavedashOptions } from "./wavedash.js";
 
 /** What the build writes as `game.json`. */
 export interface Manifest {
@@ -47,6 +50,9 @@ export interface BootOptions {
     /** Whether to run the module with threads where the page can (default true). */
     threads?: boolean;
     loading?: LoadingOptions;
+    /** What the page around the game offers it: a store's purchases and
+     *  achievements (`wavedash()`), its loading screen and its links. */
+    services?: PageServices;
 }
 
 /** A running game. */
@@ -67,11 +73,16 @@ export async function boot(options: BootOptions): Promise<Game> {
     } catch (error) {
         console.error(error);
         if (!(error instanceof Unsupported)) loading.fail(undefined, error instanceof Error ? error.message : String(error));
+        // A store's loading screen lets the player see why.
+        options.services?.shown?.();
         throw error;
     }
 }
 
 class Unsupported extends Error {}
+
+/** How long the start waits for a store's cloud to hand back the saved data. */
+const cloudWait = 10_000;
 
 /** Whether a worker can draw WebGL 2 on a canvas the page hands it. */
 function canDrawInWorker(canvas: HTMLCanvasElement): boolean {
@@ -93,6 +104,8 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
         throw new Unsupported("WebGL 2 in a worker (OffscreenCanvas) or WebAssembly isn't available");
     }
 
+    const services = options.services;
+    services?.progress?.(0);
     const manifestURL = new URL(options.manifest ?? "game.json", location.href);
     const manifestResponse = await fetch(manifestURL);
     if (!manifestResponse.ok) throw new Error(`${manifestURL}: ${manifestResponse.status}`);
@@ -102,15 +115,36 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     const threads = options.threads !== false && !!manifest.threads && globalThis.crossOriginIsolated === true;
     const module = threads ? manifest.threads! : manifest.wasm;
     const saved = new SavedData(manifest.key);
+    // What the game saved: this browser's copy, or the store's cloud's where
+    // it's newer (another device's, or another build's, whose page the
+    // browser keeps apart).
+    const loadSaved = async () => {
+        const local = await saved.load();
+        const cloud = services?.cloud;
+        if (!cloud) return local.files;
+        const kept = await Promise.race([
+            cloud.load().catch(() => null),
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), cloudWait)),
+        ]);
+        const remote = kept ? decodeSaved(kept) : null;
+        if (!remote || remote.savedAt <= local.savedAt) return local.files;
+        void saved.save(remote.files, remote.savedAt);
+        return remote.files;
+    };
     const [[wasm, pack], savedFiles] = await Promise.all([
         fetchAll([
             { url: new URL(module.path, manifestURL).href, size: module.size },
             { url: new URL(manifest.files.path, manifestURL).href, size: manifest.files.size },
-        ], (loaded, total) => loading.downloading(loaded, total)),
-        saved.load(),
+        ], (loaded, total) => {
+            loading.downloading(loaded, total);
+            // The download is most of the wait; compiling and starting the rest.
+            if (total > 0) services?.progress?.(0.9 * loaded / total);
+        }),
+        loadSaved(),
     ]);
 
     loading.preparing();
+    services?.progress?.(0.9);
     const memory = importedMemory(wasm);
     if (threads && !memory?.shared) throw new Error(`${module.path} imports no shared memory: it isn't a build with threads`);
     const [compiled, env] = await Promise.all([WebAssembly.compile(wasm), deviceEnvironment()]);
@@ -123,6 +157,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
 
     const worker = new Worker(new URL("./openspritekit-worker.js", import.meta.url), { type: "module", name: "game" });
     const post = (message: PageMessage, transfer: Transferable[] = []) => worker.postMessage(message, transfer);
+    services?.connect((service, event, body = {}) => post({ type: "services", events: [{ ...body, service, event }] }));
     const input = new Input(canvas, {
         pointer: (phase, id, x, y) => post({ type: "pointer", phase, id, x, y }),
         key: (usage, modifiers) => post({ type: "key", usage, modifiers }),
@@ -183,7 +218,11 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
             case "framed":
                 drawing = false;
                 drawn += 1;
-                if (drawn === 2) loading.done();
+                if (drawn === 2) {
+                    loading.done();
+                    services?.progress?.(1);
+                    services?.shown?.();
+                }
                 if (!message.running) finish();
                 break;
             case "ended":
@@ -192,6 +231,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
             case "failed":
                 failedToStart(new Error(message.message));
                 if (!ended) loading.fail(undefined, message.message);
+                services?.shown?.();
                 finish();
                 break;
             case "log":
@@ -210,8 +250,15 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
                 input.textInput(message.show, message.x, message.y, message.width, message.height);
                 break;
             case "openURL":
-                window.open(message.url, "_blank", "noopener");
+                if (services?.openURL) services.openURL(message.url);
+                else window.open(message.url, "_blank", "noopener");
                 break;
+            case "services": {
+                let args: Record<string, unknown> = {};
+                try { args = JSON.parse(message.arguments) as Record<string, unknown>; } catch { /* none */ }
+                services?.call(message.name, args);
+                break;
+            }
             case "clipboard":
                 void navigator.clipboard?.writeText(message.text).catch(() => {});
                 break;
@@ -227,9 +274,12 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
                 files.get(message.id)?.(message.bytes);
                 files.delete(message.id);
                 break;
-            case "saved":
-                void saved.save(message.files);
+            case "saved": {
+                const savedAt = Date.now();
+                void saved.save(message.files, savedAt);
+                services?.cloud?.save(encodeSaved({ files: message.files, savedAt }), document.visibilityState === "hidden");
                 break;
+            }
         }
     };
     worker.onerror = (event) => {
@@ -237,6 +287,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
         const message = event.message || "the game's worker failed";
         failedToStart(new Error(message));
         if (!ended) loading.fail(undefined, message);
+        services?.shown?.();
         finish();
     };
 
@@ -253,9 +304,11 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
         height: size.height,
         scale: devicePixelRatio || 1,
         args: options.args ?? new URLSearchParams(location.search).get("args")?.split(",").filter(Boolean) ?? [],
-        env,
+        // The services the page offers, which the shell hands the game's managers.
+        env: services?.names.length ? [...env, `SKA_WEB_SERVICES=${services.names.join(",")}`] : env,
     };
     loading.starting();
+    services?.progress?.(0.95);
     post(startMessage, [offscreen, pack.buffer as ArrayBuffer]);
     const runsThreads = await running;
 

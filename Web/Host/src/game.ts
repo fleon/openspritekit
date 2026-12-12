@@ -31,6 +31,8 @@ interface Exports extends ModuleExports, NetworkExports {
     ska_web_back(): number;
     ska_web_text(bytes: number, length: number): void;
     ska_web_gamepad(kind: number, pad: number, button: number, x: number, y: number): void;
+    /** Missing from a module built before the page's services. */
+    ska_web_services?(bytes: number, length: number): void;
 }
 
 type Log = (level: "log" | "warn" | "error", line: string) => void;
@@ -148,6 +150,7 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
         set_clipboard: (text) => post({ type: "clipboard", text }),
         keep_awake: (awake) => post({ type: "keepAwake", awake: !!awake }),
         text_input: (show, x, y, width, height) => post({ type: "textInput", show: !!show, x, y, width, height }),
+        services_call: (name, json) => post({ type: "services", name, arguments: json }),
         audio_load: (path) => post({ type: "audio", command: { op: "load", path } }),
         audio_play: (path, rate, volume, loop, voice) => post({ type: "audio", command: { op: "play", path, rate, volume, loop: !!loop, voice } }),
         audio_stop: (voice, fade) => post({ type: "audio", command: { op: "stop", voice, fade } }),
@@ -288,6 +291,14 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
                 case "gamepad":
                     module.ska_web_gamepad(message.kind, message.pad, message.button, message.x, message.y);
                     break;
+                case "services": {
+                    if (!module.ska_web_services) break;
+                    const bytes = new TextEncoder().encode(JSON.stringify(message.events));
+                    const pointer = memory.allocBytes(bytes);
+                    module.ska_web_services(pointer, bytes.length);
+                    memory.free(pointer);
+                    break;
+                }
                 case "audioDecoded":
                     durations.set(message.path, message.duration);
                     break;

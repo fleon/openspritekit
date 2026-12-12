@@ -34,8 +34,12 @@ sends scores and opens the dashboard and leaderboards, over
 `AchievementsBackend` and `LeaderboardsBackend`: GameKit on Apple
 (`GameKitAchievements`, `GameKitLeaderboards`), Play Games on Android
 (`usePlayGames(channel:mapping:)`, with `PlayGamesMapping(resource:)` reading
-the mapping the APK carries), `LocalAchievements` and `LocalLeaderboards`
-otherwise. A game configures it with:
+the mapping the APK carries), the web page's store where it keeps
+achievements (`PageAchievements`, `Web/README.md`, "Stores and game
+services"), `LocalAchievements` and `LocalLeaderboards` otherwise. On the
+web the service is `.page`, which has no dashboard for the game to open
+(`GameService.hasDashboard`): a game leaves its Game Center button out there.
+A game configures it with:
 
 - `progress`: each achievement's percentage by its ID, from the game's saved
   data and the moments recorded so far (`percent(_:of:)` and
@@ -90,8 +94,10 @@ game's own.
 
 `StoreManager` keeps what's owned, prices and purchase dates over a
 `BillingBackend`: `StoreKitBilling` (StoreKit 2) on Apple,
-`PlayBilling(channel:products:)` on Android, `SimulatedBilling` for a debug
-build's simulated purchases, `NoBilling` with no store. A game lists its
+`PlayBilling(channel:products:)` on Android, `PageBilling` on the web where
+the page's store sells the game's products (`Web/README.md`, "Stores and game
+services"), `SimulatedBilling` for a debug build's simulated purchases,
+`NoBilling` with no store. A game lists its
 products (`StoreProduct`: `.nonConsumable` or `.consumable`), with
 `deliver` for consumables, and an optional preview price. What's owned
 (bought, or free where the player shops) is cached, so locks are right

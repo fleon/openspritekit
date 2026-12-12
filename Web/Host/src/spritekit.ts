@@ -19,6 +19,7 @@ const shapes: Record<string, Kind[]> = {
     set_clipboard: ["text"],
     keep_awake: ["number"],
     text_input: ["number", "number", "number", "number", "number"],
+    services_call: ["text", "text"],
     audio_load: ["text"],
     audio_play: ["text", "number", "number", "number"],
     audio_stop: ["number", "number"],
@@ -38,6 +39,8 @@ export interface GameCalls {
     set_clipboard(text: string): void;
     keep_awake(awake: number): void;
     text_input(show: number, x: number, y: number, width: number, height: number): void;
+    /** A call to one of the page's services, its arguments as JSON (`services.ts`). */
+    services_call(name: string, json: string): void;
     audio_load(path: string): void;
     /** A looping sound plays on `voice`, the id `audio_play` returned. */
     audio_play(path: string, rate: number, volume: number, loop: number, voice: number): void;

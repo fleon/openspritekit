@@ -209,6 +209,10 @@ SKA_WEB_IMPORT(set_clipboard) void ska_web_set_clipboard(const char *text, int l
 SKA_WEB_IMPORT(keep_awake) void ska_web_keep_awake(int awake);
 /// Takes typing for a text field at a rect in points (`show` 1), or stops.
 SKA_WEB_IMPORT(text_input) void ska_web_text_input(int show, float x, float y, float width, float height);
+/// Calls one of the page's services (`PlatformChannel.page`): `service.method`
+/// and its arguments as JSON, both UTF-8. The page answers with events,
+/// through the module's `ska_web_services`.
+SKA_WEB_IMPORT(services_call) void ska_web_services_call(const char *name, int nameLength, const char *arguments, int argumentsLength);
 
 /// The page's Web Audio (`WebAudioBackend`): files by their path among the
 /// game's, `length` bytes of UTF-8. Decodes a sound ahead of its first play.

@@ -65,6 +65,48 @@ struct AndroidWiringTests {
         #expect(!java.names().contains("games.start"))
     }
 
+    @Test("On the web, the page's store stands in for Play's, for the services it offers")
+    func page() {
+        let java = FakeJava()
+        var pageCalls: [String] = []
+        let page = PlatformChannel(services: ["store", "achievements"]) { name, _ in
+            pageCalls.append(name)
+            return nil
+        }
+        var achievements: AchievementsBackend?
+        var leaderboards: LeaderboardsBackend?
+        var cloud: CloudKeyValueStore?
+        var billing: BillingBackend?
+        var identities: [String?] = []
+        var config = configuration(java, NotificationCenter())
+        config.page = page
+        config.achievements = { achievements = $0 }
+        config.leaderboards = { leaderboards = $0 }
+        config.cloud = { cloud = $0 }
+        config.player = { identities.append($0?.name) }
+        config.billing = .init(products: ["product.one"]) { billing = $0 }
+
+        let installed = AndroidPlatformServices.install(config)
+
+        #expect(billing is PageBilling)
+        #expect(achievements is PageAchievements)
+        #expect(achievements === installed.pageAchievements)
+        #expect(leaderboards == nil)
+        #expect(cloud == nil)
+        #expect(installed.achievements == nil)
+        // Nothing of Play's or the device's is asked.
+        #expect(java.names().isEmpty)
+        #expect(pageCalls.isEmpty)
+        page.deliver([["service": "achievements", "event": "signedIn", "signedIn": true, "player": ["id": "u1", "name": "Ann"]]])
+        #expect(identities == ["Ann"])
+
+        // A page that offers only its store leaves the achievements on the device.
+        achievements = nil
+        config.page = PlatformChannel(services: ["store"]) { _, _ in nil }
+        AndroidPlatformServices.install(config)
+        #expect(achievements == nil)
+    }
+
     @Test("Without a mapping, Play Games is left alone; simulated purchases need no channel")
     func noPlayGames() {
         var billing: BillingBackend?
