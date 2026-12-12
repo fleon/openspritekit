@@ -71,13 +71,16 @@ public enum Web {
         }
         GameEnvironment.install(defaults: launchDefaults, storage: storage)
 
+        // Before the game launches (`GLESBackend.prepare`), which hands its
+        // managers the page's services.
+        installPageServices()
+
         AssetBundle.fontFiles = fonts
         GLESBackend.resourceFolder = resourceFolder
         GLESBackend.game = game
         GLESBackend.configureGame = configure
         GLESBackend.prepare()
         installSystemServices()
-        installPageServices()
         // Web Audio, unless the run asks for none.
         if !ShellArguments.has("-NoAudio") { useAudio(WebAudioBackend()) }
 

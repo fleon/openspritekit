@@ -72,6 +72,21 @@ export function decodeSaved(bytes: Uint8Array): Saved | null {
     }
 }
 
+/** A digest of `files` (FNV-1a over each path and its bytes), to tell a
+ *  save that changed nothing from one that did. */
+export function savedDigest(files: Map<string, Uint8Array>): string {
+    let hash = 0x811c9dc5;
+    const mix = (byte: number) => { hash = Math.imul(hash ^ byte, 0x01000193); };
+    const encoder = new TextEncoder();
+    for (const [path, data] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        for (const byte of encoder.encode(path)) mix(byte);
+        mix(0);
+        for (let index = 0; index < data.length; index++) mix(data[index]);
+        mix(0);
+    }
+    return `${files.size}:${(hash >>> 0).toString(16)}`;
+}
+
 export class SavedData {
     private database: Promise<IDBDatabase> | null = null;
     private writing: Promise<void> = Promise.resolve();

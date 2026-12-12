@@ -22,7 +22,7 @@ import { LoadingScreen, type LoadingOptions } from "./loading.js";
 import { importedMemory } from "./memory.js";
 import type { GameMessage, PageMessage, StartMessage } from "./protocol.js";
 import type { PageServices } from "./services.js";
-import { decodeSaved, encodeSaved, SavedData } from "./storage.js";
+import { decodeSaved, encodeSaved, savedDigest, SavedData } from "./storage.js";
 
 export type { LoadingOptions, LoadingText } from "./loading.js";
 export type { PageServices, ServiceEmit } from "./services.js";
@@ -115,6 +115,8 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     const threads = options.threads !== false && !!manifest.threads && globalThis.crossOriginIsolated === true;
     const module = threads ? manifest.threads! : manifest.wasm;
     const saved = new SavedData(manifest.key);
+    /** What the store's cloud was last handed (or handed back). */
+    let cloudDigest = "";
     // What the game saved: this browser's copy, or the store's cloud's where
     // it's newer (another device's, or another build's, whose page the
     // browser keeps apart).
@@ -129,6 +131,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
         const remote = kept ? decodeSaved(kept) : null;
         if (!remote || remote.savedAt <= local.savedAt) return local.files;
         void saved.save(remote.files, remote.savedAt);
+        cloudDigest = savedDigest(remote.files);
         return remote.files;
     };
     const [[wasm, pack], savedFiles] = await Promise.all([
@@ -277,7 +280,12 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
             case "saved": {
                 const savedAt = Date.now();
                 void saved.save(message.files, savedAt);
-                services?.cloud?.save(encodeSaved({ files: message.files, savedAt }), document.visibilityState === "hidden");
+                // The cloud only hears of saves that changed something.
+                const digest = services?.cloud ? savedDigest(message.files) : "";
+                if (services?.cloud && digest !== cloudDigest) {
+                    cloudDigest = digest;
+                    services.cloud.save(encodeSaved({ files: message.files, savedAt }), document.visibilityState === "hidden");
+                }
                 break;
             }
         }
