@@ -53,14 +53,18 @@ import json, os, subprocess, sys
 work, tag, scheme = sys.argv[1:]
 config = json.load(open(os.path.join(work, "swift/utils/update_checkout/update-checkout-config.json")))
 refs = config["branch-schemes"][scheme]["repos"]
-needed = [
-    "llvm-project", "wasi-libc", "wasmkit", "swift-sdk-generator",
-    "swift-corelibs-foundation", "swift-foundation", "swift-foundation-icu",
-    "swift-collections", "libxml2", "swift-testing", "swift-corelibs-xctest",
-    "swift-experimental-string-processing", "swift-syntax",
-    "swift-argument-parser", "swift-system", "swift-crypto", "swift-asn1",
-    "swift-async-algorithms", "swift-log", "swift-subprocess",
-]
+# Every repository the scheme names (WasmKit, which the build-script builds
+# first, reaches for several by path), but the ones only the toolchain's own
+# tools, its docs and its installers build.
+unneeded = {
+    "swift", "cmake", "ninja", "icu", "curl", "boringssl", "mimalloc", "brotli",
+    "llbuild", "swiftpm", "swift-build", "swift-driver", "sourcekit-lsp", "indexstore-db",
+    "swift-docc", "swift-docc-render-artifact", "swift-docc-symbolkit", "swift-markdown",
+    "swift-format", "swift-integration-tests", "swift-stress-tester",
+    "swift-xcode-playground-support", "swift-installer-scripts", "swift-lmdb",
+    "swift-toolchain-sqlite", "swift-llvm-bindings",
+}
+needed = [repo for repo in refs if repo not in unneeded and repo in config["repos"]]
 for repo in needed:
     if os.path.isdir(os.path.join(work, repo, ".git")):
         continue
