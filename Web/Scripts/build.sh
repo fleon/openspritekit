@@ -84,17 +84,10 @@ build_module() { # wasip1 | wasip1-threads, the file name
     )
     local cflags=(-mexception-handling "-I$vendor/include")
     if [ "$variant" = wasip1-threads ]; then
-        # Memory the host makes and shares between the threads' instances
-        # (`Web/Host/src/threads.ts`), up to 2 GB (a browser reserves a shared
-        # memory's most up front, and a phone has room for this much), and
-        # the entry each thread starts at.
-        link+=(
-            "-Xcc" "-pthread"
-            "-Xlinker" "--import-memory" "-Xlinker" "--export-memory" "-Xlinker" "--shared-memory"
-            "-Xlinker" "--max-memory=2147483648"
-            "-Xlinker" "--export=wasi_thread_start"
-        )
-        cflags+=(-pthread)
+        # The SDK's toolset builds for shared memory the host makes
+        # (`Web/Host/src/threads.ts`), up to 1 GB; this allows 2 GB, which
+        # a browser reserves up front and a phone has room for.
+        link+=("-Xlinker" "--max-memory=2147483648")
     fi
     # A release keeps no debug info or names: 7 MB less for the player to fetch.
     if [ "$configuration" = release ]; then link+=("-Xlinker" "--strip-all"); fi

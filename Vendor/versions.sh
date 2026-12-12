@@ -22,6 +22,8 @@ WASM_SWIFT_SDK=swift-6.4.2-RELEASE_wasm
 # (Web/Scripts/threads-sdk.sh) and publishes as a release of its repository:
 # the web shell's threaded build (`Web/Scripts/build.sh --threads`).
 WASM_THREADS_SWIFT_SDK=6.4.2-RELEASE_wasm-threads
+WASM_THREADS_SDK_URL="https://github.com/fleon/openspritekit/releases/download/6.4.2-wasm-threads/6.4.2-RELEASE_wasm-threads.artifactbundle.zip"
+WASM_THREADS_SDK_SHA256=32478ff2cdad73550c22019a781ef1439b9e5b33786cdfb5e1870023c8d08b34
 
 # What only the web shell's wasm build needs; every other platform has its
 # own (Android's NDK and system zlib, vcpkg's on Windows).

@@ -30,19 +30,28 @@ swift sdk install https://download.swift.org/swift-6.4.2-release/wasm-sdk/swift-
   --checksum 83baca83553f8c443cda7b84800912e6e709c3acd2e7ebf277794ca5836c0da5
 ```
 
+and, to build with threads, the runtime's own SDK with them
+(`WASM_THREADS_SWIFT_SDK`, [Threads](#threads)):
+
+```
+swift sdk install https://github.com/fleon/openspritekit/releases/download/6.4.2-wasm-threads/6.4.2-RELEASE_wasm-threads.artifactbundle.zip \
+  --checksum 32478ff2cdad73550c22019a781ef1439b9e5b33786cdfb5e1870023c8d08b34
+```
+
 Then:
 
 ```
 Web/Scripts/build.sh                       # the demo, debug, into Web/out
-Web/Scripts/build.sh --release             # what a player would download
+Web/Scripts/build.sh --release --threads   # what a player would download
 node Web/Scripts/capture.mjs Web/out /tmp/capture -- -Music tone
 ```
 
 The first build runs `Vendor/build.sh wasm` (FreeType, HarfBuzz and zlib
-for WebAssembly, and the GLES 3 and SDL3 headers) and `npm ci` in `Host/`.
-Serve the folder over HTTP to play it: `python3 -m http.server -d Web/out`,
-any static host, or a game's own site. A file URL won't do: the page fetches
-its files.
+for WebAssembly, and the GLES 3 and SDL3 headers; `wasm-threads` too for
+`--threads`) and `npm ci` in `Host/`. Serve the folder over HTTP to play
+it: `python3 -m http.server -d Web/out`, any static host, or a game's own
+site, with COOP and COEP headers for threads ([Threads](#threads)). A file
+URL won't do: the page fetches its files.
 
 ## A game on the web
 
@@ -247,12 +256,7 @@ with every release but ships only the one without, so
 `Web/Scripts/threads-sdk.sh` builds it from swift.org's sources at the
 toolchain's tag, with Swift concurrency multithreaded, and CI
 (`.github/workflows/wasm-threads-sdk.yml`) publishes it as a release of this
-repository. Install it once, as its release notes say:
-
-```
-swift sdk install https://github.com/fleon/openspritekit/releases/download/6.4.2-wasm-threads/6.4.2-RELEASE_wasm-threads.artifactbundle.zip \
-  --checksum <the release's>
-```
+repository ([Building](#building) installs it).
 
 Each GL call the module makes is an import from `webgl` (`gl3.h`'s
 functions declared again as imports, `Vendor/build.sh wasm`), which the page

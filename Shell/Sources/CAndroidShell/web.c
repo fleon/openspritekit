@@ -10,6 +10,7 @@
 #ifdef __wasi__
 #include "include/CAndroidShell.h"
 #include <dirent.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -233,7 +234,8 @@ int ska_web_run_jobs(void) {
 
 // MARK: - SDL, as far as the renderer reaches
 
-static char ska_sdl_error[256];
+/* Each thread's own, as SDL's is. */
+static _Thread_local char ska_sdl_error[256];
 
 const char *SDL_GetError(void) { return ska_sdl_error; }
 
@@ -261,7 +263,7 @@ void *SDL_LoadFile(const char *file, size_t *datasize) {
     if (datasize) { *datasize = 0; }
     FILE *stream = fopen(file, "rb");
     if (!stream) {
-        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open %s", file);
+        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open %s: %s", file, strerror(errno));
         return NULL;
     }
     size_t capacity = 64 * 1024, size = 0;
@@ -277,8 +279,17 @@ void *SDL_LoadFile(const char *file, size_t *datasize) {
             bytes = grown;
         }
     }
+    int failed = ferror(stream) ? errno : 0;
     fclose(stream);
-    if (!bytes) { return NULL; }
+    if (!bytes) {
+        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Out of memory reading %s", file);
+        return NULL;
+    }
+    if (failed && size == 0) {
+        free(bytes);
+        snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't read %s: %s", file, strerror(failed));
+        return NULL;
+    }
     bytes[size] = 0;
     if (datasize) { *datasize = size; }
     return bytes;
