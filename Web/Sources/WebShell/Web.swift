@@ -71,6 +71,10 @@ public enum Web {
         }
         GameEnvironment.install(defaults: launchDefaults, storage: storage)
 
+        // Before the game launches (`GLESBackend.prepare`), which hands its
+        // managers the page's services.
+        installPageServices()
+
         AssetBundle.fontFiles = fonts
         GLESBackend.resourceFolder = resourceFolder
         GLESBackend.game = game
@@ -225,6 +229,24 @@ public enum Web {
         }
     }
 
+    /// The page's services, where it offers any (`SKA_WEB_SERVICES`, the
+    /// names it answers, comma-separated): a store's purchases and
+    /// achievements, which the game's managers reach through
+    /// `PlatformChannel.page`. Its calls go out as they're made; its
+    /// answers come back as events (`ska_web_services`).
+    private static func installPageServices() {
+        guard let listed = getenv("SKA_WEB_SERVICES") else { return }
+        let services = Set(String(cString: listed).split(separator: ",").map(String.init).filter { !$0.isEmpty })
+        guard !services.isEmpty else { return }
+        PlatformChannel.page = PlatformChannel(services: services) { name, arguments in
+            withUTF8(name) { name, nameLength in
+                withUTF8(String(decoding: arguments, as: UTF8.self)) { ska_web_services_call(name, nameLength, $0, $1) }
+            }
+            return nil
+        }
+        Log.info("page services: \(services.sorted().joined(separator: ", "))")
+    }
+
     private static var now: TimeInterval { TimeInterval(SDL_GetTicksNS()) / 1_000_000_000 }
 
     /// A page has no safe area of its own (the host page lays the canvas out
@@ -360,6 +382,17 @@ public func skaWebMalloc(_ size: Int32) -> UnsafeMutableRawPointer? {
 @_cdecl("ska_web_free")
 public func skaWebFree(_ pointer: UnsafeMutableRawPointer?) {
     free(pointer)
+}
+
+/// The page's services answered: `length` bytes of a JSON array of events,
+/// each `{"service": …, "event": …, …}`, that the page wrote at `bytes`
+/// (and frees). They reach the game's managers on its thread.
+@_expose(wasm, "ska_web_services")
+@_cdecl("ska_web_services")
+public func skaWebServices(_ bytes: UnsafePointer<UInt8>?, _ length: Int32) {
+    guard let bytes, length > 0 else { return }
+    let batch = Data(bytes: bytes, count: Int(length))
+    MainActor.assumeIsolated { PlatformChannel.page?.deliver(batch) }
 }
 
 /// The page is going away: what the game saved is written now.

@@ -122,6 +122,8 @@ public enum GameCenterMark {
 /// The mark of the service behind a game's Game Center button where it's
 /// built (`GameService.current`): Game Center's on Apple platforms, Play
 /// Games' on Android. Both stand on a 24-unit grid, centred on the button.
+/// The web's page has no button to mark (`GameService.hasDashboard`): an
+/// empty sprite stands in.
 public enum GameServiceMark {
     #if canImport(UIKit) || !canImport(Darwin)
     /// The service's mark as a sprite `size` points across its grid. With
@@ -133,7 +135,14 @@ public enum GameServiceMark {
         switch GameService.current {
         case .gameCenter: GameCenterMark.node(size: size)
         case .playGames: PlayGamesMark.node(size: size, manager: manager, isButton: isButton)
+        case .page: pageMark(size: size)
         }
+    }
+
+    private static func pageMark(size: CGFloat) -> SKSpriteNode {
+        let sprite = SKSpriteNode(color: .clear, size: CGSize(width: size, height: size))
+        sprite.name = pageMarkName
+        return sprite
     }
     #endif
 
@@ -142,6 +151,9 @@ public enum GameServiceMark {
         switch GameService.current {
         case .gameCenter: GameCenterMark.nodeName
         case .playGames: PlayGamesMark.nodeName
+        case .page: pageMarkName
         }
     }
+
+    private static let pageMarkName = "pageServiceMark"
 }

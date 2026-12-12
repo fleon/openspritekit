@@ -35,7 +35,9 @@ export type PageMessage =
     | { type: "text"; text: string }
     | { type: "gamepad"; kind: number; pad: number; button: number; x: number; y: number }
     | { type: "audioDecoded"; path: string; duration: number }
-    | { type: "readFile"; id: number; path: string };
+    | { type: "readFile"; id: number; path: string }
+    /** Events from the page's services (`services.ts`), for the game's `PlatformChannel.page`. */
+    | { type: "services"; events: object[] };
 
 /** What the game asks of the page's sound (`audio.ts`). */
 export type AudioCommand =
@@ -58,6 +60,8 @@ export type GameMessage =
     | { type: "clipboard"; text: string }
     | { type: "keepAwake"; awake: boolean }
     | { type: "file"; id: number; bytes: Uint8Array | null }
+    /** A call to one of the page's services: `service.method`, its arguments as JSON. */
+    | { type: "services"; name: string; arguments: string }
     /** Everything in `/data`, for the page to keep: the game saved. */
     | { type: "saved"; files: Map<string, Uint8Array> };
 

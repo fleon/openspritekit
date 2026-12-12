@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+@testable import PlatformShim
+
+// The web page's store behind the billing and achievements backends, driven
+// by the events a page would send (`Web/Host/src/services.ts`): the page
+// only answers; what's owned and what's reported is decided here.
+
+/// Stands in for the page: records each call, answers nothing at once.
+final class FakePage {
+    private(set) var calls: [(name: String, arguments: [String: Any])] = []
+    private(set) lazy var channel = PlatformChannel(services: ["store", "achievements"]) { [unowned self] name, data in
+        let arguments = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        self.calls.append((name, arguments))
+        return nil
+    }
+
+    var names: [String] { calls.map(\.name) }
+
+    func last(_ name: String) -> [String: Any]? { calls.last { $0.name == name }?.arguments }
+
+    func send(_ service: String, _ event: String, _ body: [String: Any] = [:]) {
+        var message = body
+        message["service"] = service
+        message["event"] = event
+        channel.deliver(try! JSONSerialization.data(withJSONObject: [message]))
+    }
+
+    /// Lets queued tasks run until `name` has been called `times` times.
+    func waitFor(_ name: String, times: Int = 1) async {
+        for _ in 0..<1000 where names.filter({ $0 == name }).count < times {
+            await Task.yield()
+        }
+    }
+}
+
+private let fullGame = "com.example.game.fullgame"
+private let firstLevel = "com.example.game.achievement.first"
+
+@Suite("Page billing")
+@MainActor
+struct PageBillingTests {
+    @Test("Starting asks the page for the products; prices and what's owned come back")
+    func start() {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame])
+        var changes = 0
+        billing.start { changes += 1 }
+        #expect(page.names == ["store.start"])
+        #expect(page.last("store.start")?["products"] as? [String] == [fullGame])
+        #expect(!billing.knowsOwnedProducts)
+        page.send("store", "prices", ["prices": [fullGame: "$9.99", "other": "$1"]])
+        #expect(billing.price(of: fullGame) == "$9.99")
+        #expect(billing.displayPrice == "$9.99")
+        page.send("store", "owned", ["ok": true, "owned": [fullGame, "unknown"], "dates": [fullGame: 1_790_000_000_000.0]])
+        #expect(billing.knowsOwnedProducts)
+        #expect(billing.ownedProducts == [fullGame])
+        #expect(billing.purchaseDates[fullGame] == Date(timeIntervalSince1970: 1_790_000_000))
+        #expect(changes == 2)
+    }
+
+    @Test("A page that can't say what's owned changes nothing")
+    func unknown() {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame])
+        billing.start {}
+        page.send("store", "owned", ["ok": true, "owned": [fullGame]])
+        page.send("store", "owned", ["ok": false])
+        #expect(billing.ownedProducts == [fullGame])
+        page.send("store", "owned", ["ok": true, "owned": [String]()])
+        #expect(billing.ownedProducts.isEmpty)
+    }
+
+    @Test("What's just bought counts even where the page can't say what else is owned")
+    func bought() {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame, "other"])
+        var changes = 0
+        billing.start { changes += 1 }
+        page.send("store", "owned", ["ok": true, "owned": ["other"]])
+        page.send("store", "owned", ["ok": false, "bought": [fullGame]])
+        #expect(billing.ownedProducts == [fullGame, "other"])
+        #expect(changes == 2)
+        // Nothing new: no change.
+        page.send("store", "owned", ["ok": false, "bought": [fullGame]])
+        #expect(changes == 2)
+        // A list that hasn't caught up yet still counts the purchase.
+        page.send("store", "owned", ["ok": true, "owned": ["other"], "bought": [fullGame]])
+        #expect(billing.ownedProducts == [fullGame, "other"])
+    }
+
+    @Test("A purchase ends as the page says, owned first")
+    func purchase() async {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame])
+        billing.start {}
+        async let result = billing.purchase(fullGame)
+        await page.waitFor("store.purchase")
+        let request = page.last("store.purchase")?["request"] as? Int
+        #expect(page.last("store.purchase")?["productId"] as? String == fullGame)
+        page.send("store", "owned", ["ok": true, "owned": [fullGame]])
+        page.send("store", "purchased", ["request": request ?? 0, "result": "purchased"])
+        #expect(await result == .purchased)
+        #expect(billing.ownedProducts == [fullGame])
+        // Owned, it isn't bought again.
+        #expect(await billing.purchase(fullGame) == .purchased)
+        #expect(page.names.filter { $0 == "store.purchase" }.count == 1)
+    }
+
+    @Test("A dismissed paywall is cancelled, and a product the page doesn't sell fails")
+    func cancelled() async {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame], consumables: ["coins"])
+        billing.start {}
+        async let result = billing.purchase(fullGame)
+        await page.waitFor("store.purchase")
+        page.send("store", "purchased", ["request": page.last("store.purchase")?["request"] as? Int ?? 0, "result": "cancelled"])
+        #expect(await result == .cancelled)
+        #expect(await billing.purchase("coins") == .failed)
+        #expect(await billing.purchase("unknown") == .failed)
+    }
+
+    @Test("A restore answers once the page has said what's owned")
+    func restore() async {
+        let page = FakePage()
+        let billing = PageBilling(channel: page.channel, products: [fullGame])
+        billing.start {}
+        async let restored = billing.restore()
+        await page.waitFor("store.restore")
+        page.send("store", "owned", ["ok": true, "owned": [fullGame]])
+        page.send("store", "restored", ["request": page.last("store.restore")?["request"] as? Int ?? 0])
+        #expect(await restored)
+    }
+}
+
+@Suite("Page achievements")
+@MainActor
+struct PageAchievementsTests {
+    @Test("Starting answers once the page says who's signed in")
+    func start() {
+        let page = FakePage()
+        let achievements = PageAchievements(channel: page.channel)
+        var answers = 0
+        var identities: [GamePlayer?] = []
+        achievements.identityChanged = { identities.append($0) }
+        achievements.start { answers += 1 }
+        #expect(page.names == ["achievements.start"])
+        #expect(answers == 0)
+        page.send("achievements", "signedIn", ["signedIn": true, "player": ["id": "u1", "name": "Ann"]])
+        #expect(answers == 1)
+        #expect(achievements.isSignedIn)
+        #expect(achievements.player == GamePlayer(id: "u1", name: "Ann"))
+        #expect(identities == [GamePlayer(id: "u1", name: "Ann")])
+        #expect(!achievements.hasDashboard)
+        #expect(achievements.opensDashboard)
+    }
+
+    @Test("Signed out, the first answer still lets the launch go on")
+    func signedOut() async {
+        let page = FakePage()
+        let achievements = PageAchievements(channel: page.channel)
+        var answers = 0
+        achievements.start { answers += 1 }
+        page.send("achievements", "signedIn", ["signedIn": false])
+        #expect(answers == 1)
+        #expect(!achievements.isSignedIn)
+        #expect(await achievements.load().isEmpty)
+        #expect(await !achievements.report([firstLevel: 100], showingBanners: true))
+        #expect(!page.names.contains("achievements.load"))
+    }
+
+    @Test("Loads and reports go to the page and come back by request")
+    func loadAndReport() async {
+        let page = FakePage()
+        let achievements = PageAchievements(channel: page.channel)
+        achievements.start {}
+        page.send("achievements", "signedIn", ["signedIn": true, "player": ["id": "u1", "name": "Ann"]])
+
+        async let loaded = achievements.load()
+        await page.waitFor("achievements.load")
+        page.send("achievements", "loaded", ["request": page.last("achievements.load")?["request"] as? Int ?? 0, "achieved": [firstLevel: 100]])
+        #expect(await loaded == [firstLevel: 100])
+
+        async let reported = achievements.report([firstLevel: 100, "other": 40], showingBanners: true)
+        await page.waitFor("achievements.report")
+        let call = page.last("achievements.report")
+        #expect(call?["progress"] as? [String: Double] == [firstLevel: 100, "other": 40])
+        #expect(call?["banners"] as? Bool == true)
+        page.send("achievements", "reported", ["request": call?["request"] as? Int ?? 0, "ok": true])
+        #expect(await reported)
+        #expect(await achievements.reset() == false)
+    }
+}

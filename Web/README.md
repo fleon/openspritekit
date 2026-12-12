@@ -19,6 +19,8 @@ around it:
 | `Scripts/check-imports.mjs` | Checks the page answers every import a linked module has. |
 | `Sources/Dispatch` | `import Dispatch`, for a game whose files say it: the web has no libdispatch. |
 | `Host/src/network.ts` | The module's `URLSession` requests, made with `fetch`. |
+| `Host/src/services.ts` | The page's services: what a store's page around the game offers it (purchases, achievements). |
+| `Host/src/wavedash.ts` | Wavedash's, `wavedash()`. |
 
 ## Building
 
@@ -160,7 +162,8 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
 - **Saved data.** What the game saves goes to `/data`, which the page keeps
   in IndexedDB under the game's key: every few seconds when its user
   defaults changed, and all of it (files the game writes there itself too)
-  as the page hides or the game quits.
+  as the page hides or the game quits. A store's page may keep it in its
+  cloud too ([Stores and game services](#stores-and-game-services)).
 - **The device.** The module starts with the browser and its system in its
   environment, as Android's `MainActivity` puts the phone's there, so a
   game's diagnostics read them as `AndroidDevice.current`: `model` is the
@@ -172,6 +175,91 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
   for up to half a second, and on iOS from Safari's own version.
 - **Hidden pages** stop drawing and silence their sound, as an app in the
   background does.
+- **A store's page** around the game hands it its services
+  (`boot({ services })`, [Stores and game services](#stores-and-game-services)).
+
+## Stores and game services
+
+A store that sells browser games puts its own page around the game and
+offers it purchases and achievements through its SDK. The page hands them to
+`boot` as its services (`Host/src/services.ts`), and the game's managers find
+them as they find Google Play on Android: `AndroidPlatformServices.install`
+(`.toolkit`) gives `StoreManager` a `PageBilling` and `GameCenterManager` a
+`PageAchievements` for the services the page offers, and leaves the rest as
+they are with no store (`NoBilling`, `LocalAchievements`). Leaderboards
+and the device's own services aren't offered through a page.
+
+```html
+<script type="module">
+  import { boot, wavedash } from "./openspritekit.js";
+  await boot({
+    container: document.getElementById("game"),
+    services: wavedash({
+      products: { "com.example.game.fullgame": { content: "full-game", price: "$9.99" } },
+      achievements: { "com.example.game.achievement.first": "FIRST" },
+    }),
+  });
+</script>
+```
+
+The services run on the page, the game in its worker, so they talk in
+messages: the game's managers call `service.method` with JSON arguments
+through `PlatformChannel.page` (the module's `services_call` import), and
+every answer comes back as an event, `{"service", "event", …}`, delivered
+to the channel on the game's thread (`ska_web_services`). The page passes
+the services it offers in the module's environment (`SKA_WEB_SERVICES`);
+with none the channel isn't there, and a module that doesn't know it ignores
+the page's events. The calls and their answers, by service:
+
+| call | answers |
+|---|---|
+| `store.start {products}`, `store.prices` | `prices {prices}`: each product's price as the game shows it; `owned {ok, owned, dates, bought}`: the products owned and when each was bought (milliseconds since 1970) where the store says, `ok: false` when it can't say (offline, signed out), which changes nothing but what's just `bought` |
+| `store.purchase {productId, request}` | `owned` once it's the player's, then `purchased {request, result}`: `purchased`, `pending`, `cancelled` or `failed` |
+| `store.restore {request}` | `owned`, then `restored {request}` |
+| `achievements.start` | `signedIn {signedIn, player: {id, name}}`, and again whenever the player changes |
+| `achievements.load {request}` | `loaded {request, achieved}`: the percentage the store holds for each achievement, by the game's IDs |
+| `achievements.report {request, progress, banners}` | `reported {request, ok}`, `ok` once the store has kept them all |
+
+The page may send `owned` at any time (a purchase made from the store's own
+page while the game plays). Consumables aren't sold through a page yet.
+
+A store with its own loading screen hears the page's progress
+(`progress(fraction)`, the download most of it) and when the game has drawn
+or failed (`shown()`), and may open the game's links its own way
+(`openURL(url)`).
+
+A store that keeps players' saves in its cloud (`cloud`) gets what the game
+saved as one file (`encodeSaved` in `Host/src/storage.ts`: every file in
+`/data` and when it was kept) each time the page keeps it with something
+changed, and every time as the page hides, and hands it back as the page
+starts: the newer of its copy and the browser's is the one the
+game starts with. The browser keeps a page's storage by its origin, so this
+is what carries a player's progress from one origin to another (a store that
+serves each build from its own) and from one device to another, the latest
+save winning whole.
+
+**Wavedash** (wavedash.com), `wavedash(options)`: its SDK is the page's
+`window.Wavedash`, so the same page served anywhere else runs with no
+services (`wavedash()` is undefined there). Its loading screen stands in
+front of the page until the game has drawn (`Wavedash.init`). Each product
+is a durable offer, by its content identifier, at the price the game shows
+(Wavedash sells in US dollars and its SDK doesn't say); what's owned is its
+entitlements, asked at the start, on a restore and after every purchase
+wherever it's made (`PurchaseCompleted`). Achievements are Wavedash's by
+the identifiers given, unlocked when the game reports 100% (Wavedash's have
+no progress); its achievements load a moment after the page and it drops
+what it's told until then, so loads and reports wait for them. Its frame
+opens no new windows, so a link is copied with Wavedash's notice
+(`copyLink`) rather than opened. It serves each build from an origin of its
+own, so the browser's saved data is gone with the next build: the saves go
+to the player's Wavedash cloud saves too (one file,
+`openspritekit/saved-data.bin`, at most every 20 seconds and at once as the
+page hides, within Wavedash's 30 uploads a minute; `cloudSaves: false` keeps
+them in the browser alone), and a player who isn't signed in keeps only the
+browser's copy. It serves the page cross-origin isolated,
+so the module with threads runs. An offer may lock build files behind
+globs, which Wavedash serves only to those who own it; a game that loads
+all its files at the start (the pack) locks none it needs.
 
 ## How it runs
 
@@ -288,8 +376,11 @@ names; the CI job's summary has the demo's sizes for each change.
   `waitUntilCompleted()` there fails the buffer with an error instead. Read
   the result from `addCompletedHandler` (another thread, with threads, can
   wait).
-- **Stores and game services.** No purchases, achievements, leaderboards or
-  cloud saves: their managers find no service, as on a device without one.
+- **Stores and game services but a page's.** Purchases and achievements come
+  only from a store's page around the game
+  ([Stores and game services](#stores-and-game-services)), and saves reach a
+  cloud only through one; there are no leaderboards, and elsewhere the
+  managers find no service, as on a device without one.
 - **The clipboard's contents.** A page reads the clipboard only from a
   paste, which a text field takes as typed text.
 

@@ -1,7 +1,8 @@
 import Foundation
 
 /// The game's line to Google Play and the device: Play Billing, Play Games
-/// Services and the device glue, all of which live in Java in the app.
+/// Services and the device glue, all of which live in Java in the app. On
+/// the web, the same line runs to the page's services instead (`page`).
 ///
 /// One call each way, both JSON:
 ///
@@ -22,12 +23,25 @@ public final class PlatformChannel {
     /// The channel the shell installed, if the app runs where there is one.
     nonisolated(unsafe) public static var shared: PlatformChannel?
 
+    /// The web page's services, which the web shell installs where the
+    /// page around the game offers any (a store's: its purchases, its
+    /// achievements; `Web/README.md`, "Stores and game services"). It's
+    /// never `shared`, whose calls are Android's: a page answers nothing at
+    /// once, so every answer comes back as an event.
+    nonisolated(unsafe) public static var page: PlatformChannel?
+
+    /// The services the other side answers, by name (`store`,
+    /// `achievements`): for a page, those it says it offers. Empty where
+    /// the other side doesn't say (Java's).
+    public let services: Set<String>
+
     private let send: (_ name: String, _ arguments: Data) -> Data?
     private var handlers: [String: [Handler]] = [:]
 
     /// `send` makes the call: the arguments as JSON bytes in, the immediate
     /// answer's bytes (or nil) out.
-    public init(send: @escaping (_ name: String, _ arguments: Data) -> Data?) {
+    public init(services: Set<String> = [], send: @escaping (_ name: String, _ arguments: Data) -> Data?) {
+        self.services = services
         self.send = send
     }
 

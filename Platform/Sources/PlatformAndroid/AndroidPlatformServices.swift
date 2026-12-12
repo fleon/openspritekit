@@ -8,7 +8,9 @@ import SpriteKitShim
 /// StoreKit, GameKit, iCloud and the haptic engine are on Apple.
 ///
 /// Every backend talks through `PlatformChannel.shared`, which the shell
-/// installs. `install` makes each backend the game asks for and hands it to
+/// installs. On the web, which runs the Android port's game, the page's
+/// services (`PlatformChannel.page`) stand in for Google Play where the
+/// page offers them: its store's purchases and achievements. `install` makes each backend the game asks for and hands it to
 /// the receiver the game names (its Game Center manager, its store, its
 /// sync manager), so nothing here knows the game's managers. With no channel (a host build) only simulated purchases
 /// are made, and the managers keep the backends they start with, which keep
@@ -16,6 +18,10 @@ import SpriteKitShim
 public enum AndroidPlatformServices {
     public struct Configuration {
         public var channel: PlatformChannel? = PlatformChannel.shared
+        /// The web page's services (`PlatformChannel.page`), where the game
+        /// runs in a page that offers any: its store's purchases and
+        /// achievements stand in for Play's.
+        public var page: PlatformChannel? = PlatformChannel.page
         /// The Game Center IDs as Play Games knows them, from the APK
         /// (`PlayGamesMapping.bundled()`). With none, Play Games was never
         /// set up for this build: achievements and saved data stay on the
@@ -97,6 +103,8 @@ public enum AndroidPlatformServices {
         public fileprivate(set) var leaderboards: PlayGamesLeaderboards?
         public fileprivate(set) var cloud: PlaySavedGamesCloud?
         public fileprivate(set) var billing: BillingBackend?
+        /// The page's achievements, on the web.
+        public fileprivate(set) var pageAchievements: PageAchievements?
         fileprivate let observers: ObserverBag
 
         fileprivate init(center: NotificationCenter) {
@@ -111,6 +119,10 @@ public enum AndroidPlatformServices {
     public static func install(_ configuration: Configuration) -> Installed {
         let installed = Installed(center: configuration.notificationCenter)
         Self.installed = installed
+        if let page = configuration.page {
+            installPage(page, configuration, installed)
+            return installed
+        }
         let channel = configuration.channel
         if let billing = configuration.billing {
             if billing.simulated {
@@ -127,6 +139,28 @@ public enum AndroidPlatformServices {
             installPlayGames(channel, mapping, configuration, installed)
         }
         return installed
+    }
+
+    /// The page's store, for the services it offers: its purchases (unless
+    /// they're simulated) and its achievements. Nothing of Play's or the
+    /// device's: a page has neither.
+    private static func installPage(_ page: PlatformChannel, _ configuration: Configuration, _ installed: Installed) {
+        if let billing = configuration.billing {
+            if billing.simulated {
+                installed.billing = SimulatedBilling()
+            } else if page.services.contains("store") {
+                installed.billing = PageBilling(channel: page, products: billing.products, consumables: billing.consumables)
+            }
+            installed.billing.map(billing.receive)
+        }
+        if page.services.contains("achievements"), let receive = configuration.achievements {
+            let achievements = PageAchievements(channel: page)
+            installed.pageAchievements = achievements
+            if let player = configuration.player {
+                achievements.identityChanged = { player($0.map { (id: $0.id, name: $0.name) }) }
+            }
+            receive(achievements)
+        }
     }
 
     private static func installPlayGames(
