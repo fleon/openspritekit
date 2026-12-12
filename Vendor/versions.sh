@@ -18,6 +18,10 @@ ANDROID_API=23
 # The Swift SDK for WebAssembly the web shell builds with (`swift sdk list`),
 # matched to the toolchain: its WASI sysroot builds the wasm libraries.
 WASM_SWIFT_SDK=swift-6.4.2-RELEASE_wasm
+# And the one with threads, which the runtime builds from swift.org's sources
+# (Web/Scripts/threads-sdk.sh) and publishes as a release of its repository:
+# the web shell's threaded build (`Web/Scripts/build.sh --threads`).
+WASM_THREADS_SWIFT_SDK=6.4.2-RELEASE_wasm-threads
 
 # What only the web shell's wasm build needs; every other platform has its
 # own (Android's NDK and system zlib, vcpkg's on Windows).

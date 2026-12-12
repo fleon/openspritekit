@@ -12,6 +12,8 @@
 #   ./build.sh wasm         WebAssembly (wasm32-wasip1), for the web shell:
 #                           the Swift toolchain's clang against the Swift SDK
 #                           for WebAssembly's WASI sysroot (versions.sh)
+#   ./build.sh wasm-threads WebAssembly with threads (wasm32-wasip1-threads),
+#                           against the threads SDK's sysroot
 #
 # Nothing binary is committed: this fetches the pinned tarballs in
 # versions.sh, checks their hashes and builds static libraries into
@@ -129,7 +131,7 @@ build_one() { # label  <extra cmake args...>
     # WebAssembly has no position-independent static code to speak of: PIC
     # there means dynamic linking, which the web shell doesn't do.
     local pic=ON
-    [ "$label" = wasm32-wasip1 ] && pic=OFF
+    case "$label" in wasm32-*) pic=OFF ;; esac
     # MSVC's tools and SwiftPM's pkg-config want Windows paths.
     if [ "$label" = windows ]; then
         MSVC_BUILD=1
@@ -184,20 +186,27 @@ build_android() { # abi  triple
 }
 
 # The Swift toolchain's clang, and the WASI sysroot of the Swift SDK for
-# WebAssembly that builds the web shell (`WASM_SWIFT_SDK`, versions.sh). One
-# thread: HarfBuzz without its locks, and nothing linked while configuring
-# (there is no runtime to run a test program in), and no mmap. FreeType's rasteriser
-# recovers with setjmp, which wasm spells with the exception-handling
-# proposal every current browser has; the web shell links `libsetjmp`.
-build_wasm() {
-    local usr sysroot
+# WebAssembly that builds the web shell (`WASM_SWIFT_SDK`, versions.sh).
+# Without threads, HarfBuzz has no locks; with them (`wasm-threads`, the
+# threads SDK's sysroot, `WASM_THREADS_SWIFT_SDK`) every object is built for
+# shared memory (atomics and bulk memory, which `-pthread` turns on), as
+# the link needs, and HarfBuzz keeps its locks. Nothing linked while
+# configuring (there is no runtime to run a test program in), and no mmap.
+# FreeType's rasteriser recovers with setjmp, which wasm spells with the
+# exception-handling proposal every current browser has; the web shell
+# links `libsetjmp`.
+build_wasm() { # wasip1 | wasip1-threads
+    local variant="$1" sdk="$WASM_SWIFT_SDK" threads=OFF usr sysroot
+    if [ "$variant" = wasip1-threads ]; then sdk="$WASM_THREADS_SWIFT_SDK"; threads=ON; fi
+    local label="wasm32-$variant"
     usr="$(swift -print-target-info | sed -n 's/.*"runtimeResourcePath": "\(.*\)\/lib\/swift".*/\1/p' | head -1)"
-    sysroot="$(swift sdk configure --show-configuration "$WASM_SWIFT_SDK" wasm32-unknown-wasip1 | sed -n 's/^sdkRootPath: //p')"
+    sysroot="$(swift sdk configure --show-configuration "$sdk" "wasm32-unknown-$variant" | sed -n 's/^sdkRootPath: //p')"
     [ -x "$usr/bin/clang" ] || { echo "error: no clang beside swift at $usr/bin" >&2; exit 1; }
-    [ -d "$sysroot" ] || { echo "error: the Swift SDK $WASM_SWIFT_SDK isn't installed (swift sdk install, Web/README.md)" >&2; exit 1; }
-    local flags="--target=wasm32-unknown-wasip1 --sysroot=$sysroot -DHB_NO_MT -DHB_NO_MMAP -fno-exceptions -mllvm -wasm-enable-sjlj"
-    local prefix="$OUT/wasm32-wasip1"
-    build_one wasm32-wasip1 \
+    [ -d "$sysroot" ] || { echo "error: the Swift SDK $sdk isn't installed (swift sdk install, Web/README.md)" >&2; exit 1; }
+    local flags="--target=wasm32-unknown-$variant --sysroot=$sysroot -DHB_NO_MMAP -fno-exceptions -mllvm -wasm-enable-sjlj"
+    if [ "$threads" = ON ]; then flags="$flags -pthread"; else flags="$flags -DHB_NO_MT"; fi
+    local prefix="$OUT/$label"
+    build_one "$label" \
         -DCMAKE_SYSTEM_NAME=Generic \
         -DCMAKE_SYSTEM_PROCESSOR=wasm32 \
         -DCMAKE_C_COMPILER="$usr/bin/clang" \
@@ -207,12 +216,12 @@ build_wasm() {
         -DCMAKE_C_FLAGS="$flags" \
         -DCMAKE_CXX_FLAGS="$flags" \
         -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
-        -DHB_HAVE_PTHREAD=OFF
+        -DHB_HAVE_PTHREAD=$threads
 
     # zlib, its library sources compiled straight into an archive.
     fetch "$ZLIB_URL" "$ZLIB_SHA256" "zlib-$ZLIB_VERSION.tar.gz"
     unpack "zlib-$ZLIB_VERSION.tar.gz" "zlib-$ZLIB_VERSION"
-    local zbuild="$SRC/build-zlib-wasm32-wasip1"
+    local zbuild="$SRC/build-zlib-$label"
     rm -rf "$zbuild"; mkdir -p "$zbuild"
     local zsrc="$SRC/zlib-$ZLIB_VERSION" objects=() name
     for name in adler32 compress crc32 deflate gzclose gzlib gzread gzwrite infback inffast inflate inftrees trees uncompr zutil; do
@@ -289,8 +298,9 @@ case "$what" in
              build_android arm64-v8a aarch64-linux-android
              build_android x86_64    x86_64-linux-android ;;
     windows) build_one windows ;;
-    wasm)    build_wasm ;;
-    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|windows|wasm|all]" >&2; exit 2 ;;
+    wasm)    build_wasm wasip1 ;;
+    wasm-threads) build_wasm wasip1-threads ;;
+    *) echo "usage: build.sh [host|android|arm64-v8a|x86_64|windows|wasm|wasm-threads|all]" >&2; exit 2 ;;
 esac
 
 echo
