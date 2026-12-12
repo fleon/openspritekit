@@ -63,7 +63,8 @@ jobs:
       - name: Build the SDK
         run: openspritekit/Web/Scripts/threads-sdk.sh "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/out"
       - uses: actions/cache/save@v4
-        if: always() && steps.llvm-tools.outputs.cache-hit != 'true' && hashFiles(format('{0}/sdk/build/llvm-tools/bin/wasm-ld', runner.temp)) != ''
+        if: always() && steps.llvm-tools.outputs.cache-hit != 'true'
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/sdk/build/llvm-tools
           key: wasm-threads-llvm-tools-${{ runner.arch }}-${{ env.SWIFT_VERSION }}
