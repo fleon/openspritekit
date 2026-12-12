@@ -1,0 +1,96 @@
+# The Swift SDK for WebAssembly with threads, built from swift.org's sources
+# at the toolchain's tag (`Web/Scripts/threads-sdk.sh`) and published as a
+# release of this repository, `<version>-wasm-threads`, with its checksum in
+# the notes. `Vendor/versions.sh` pins what the web shell's threaded build
+# installs.
+#
+# Run by hand when the toolchain moves, or by a push that changes the build.
+name: Swift SDK for WebAssembly with threads
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the bundle as a release
+        type: boolean
+        default: true
+  push:
+    branches-ignore: [main]
+    paths:
+      - '.github/workflows/wasm-threads-sdk.yml'
+      - 'Web/Scripts/threads-sdk.sh'
+
+concurrency:
+  group: wasm-threads-sdk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  SWIFT_VERSION: 6.4.2
+
+jobs:
+  sdk:
+    name: Build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: openspritekit
+      - name: Build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ninja-build cmake python3 zip rsync
+      - name: Swift
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -O "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz"
+          tar -zxf "swiftly-$(uname -m).tar.gz"
+          ./swiftly init --assume-yes --quiet-shell-followup --skip-install
+          . "$HOME/.local/share/swiftly/env.sh"
+          swiftly install --use --assume-yes --post-install-file "$RUNNER_TEMP/swift-post-install.sh" "$SWIFT_VERSION"
+          if [ -s "$RUNNER_TEMP/swift-post-install.sh" ]; then sudo bash "$RUNNER_TEMP/swift-post-install.sh"; fi
+          echo "$HOME/.local/share/swiftly/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdk/build/llvm-tools
+          key: wasm-threads-llvm-tools-${{ runner.arch }}-${{ env.SWIFT_VERSION }}
+      - name: Build the SDK
+        run: |
+          # swiftly's toolchain links clang to the real one, whose directory
+          # the build-script wants.
+          real="$(dirname "$(readlink -f "$(command -v swiftc)")")"
+          export PATH="$real:$PATH"
+          openspritekit/Web/Scripts/threads-sdk.sh "$RUNNER_TEMP/sdk" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wasm-threads-sdk
+          path: ${{ runner.temp }}/out/*
+          retention-days: 7
+          compression-level: 0
+      - name: Publish
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/out"
+          zip="$(ls *.artifactbundle.zip)"
+          sum="$(cut -d ' ' -f 1 < "$zip.sha256")"
+          release="${SWIFT_VERSION}-wasm-threads"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${release}/${zip}"
+          {
+            echo "The Swift SDK for WebAssembly with threads (\`wasm32-unknown-wasip1-threads\`), built from swift.org's sources at \`swift-${SWIFT_VERSION}-RELEASE\` by \`Web/Scripts/threads-sdk.sh\` at ${GITHUB_SHA} ([run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}))."
+            echo
+            echo '```'
+            echo "swift sdk install ${url} --checksum ${sum}"
+            echo '```'
+          } > notes.md
+          if gh release view "$release" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$release" "$zip" -R "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$release" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          else
+            gh release create "$release" "$zip" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --title "Swift ${SWIFT_VERSION} SDK for WebAssembly with threads" --notes-file notes.md
+          fi
