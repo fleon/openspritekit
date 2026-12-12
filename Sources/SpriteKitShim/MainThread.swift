@@ -8,6 +8,9 @@ import Glibc
 import WinSDK
 #elseif canImport(WASILibc)
 import WASILibc
+#if _runtime(_multithreaded)
+import wasi_pthread
+#endif
 #endif
 
 /// Which thread the game is allowed to call itself the main one on.

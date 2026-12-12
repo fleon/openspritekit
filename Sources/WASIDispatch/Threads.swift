@@ -1,6 +1,7 @@
 #if os(WASI) && _runtime(_multithreaded)
 import Foundation
 import WASILibc
+import wasi_pthread
 
 // libdispatch's queues on WebAssembly with threads (`wasm32-unknown-wasip1-
 // threads`): the main queue is the shell's list (`Cooperative`), run by the
