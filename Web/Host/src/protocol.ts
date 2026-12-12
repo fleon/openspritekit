@@ -12,6 +12,8 @@ export interface StartMessage {
     /** The module's imported memory, for a threaded build; null without threads. */
     memory: { initial: number; maximum: number } | null;
     pack: ArrayBuffer;
+    /** What the game saved last time (`/data`), which the page keeps. */
+    saved: Map<string, Uint8Array>;
     canvas: OffscreenCanvas;
     width: number;
     height: number;
@@ -55,7 +57,9 @@ export type GameMessage =
     | { type: "openURL"; url: string }
     | { type: "clipboard"; text: string }
     | { type: "keepAwake"; awake: boolean }
-    | { type: "file"; id: number; bytes: Uint8Array | null };
+    | { type: "file"; id: number; bytes: Uint8Array | null }
+    /** Everything in `/data`, for the page to keep: the game saved. */
+    | { type: "saved"; files: Map<string, Uint8Array> };
 
 /** A console line as the module writes it: errors and warnings by their prefix. */
 export function lineLevel(line: string): "log" | "warn" | "error" {

@@ -15,14 +15,17 @@ import wasi_pthread
 // MARK: - Threads
 
 /// The threads the global queues' work runs on: one more starts whenever
-/// work comes and none is free, up to `maximum`, so work that waits for
-/// other work still finds a thread.
+/// work comes and no waiting thread is left to wake for it, up to
+/// `maximum`, so work that waits for other work still finds a thread.
 enum Workers {
     private static let condition = NSCondition()
     nonisolated(unsafe) private static var jobs: [() -> Void] = []
     nonisolated(unsafe) private static var next = 0
     nonisolated(unsafe) private static var started = 0
-    nonisolated(unsafe) private static var idle = 0
+    /// Threads waiting for work, and how many of them have been woken for
+    /// it and not yet run: a waiting thread counts as free only until then.
+    nonisolated(unsafe) private static var waiting = 0
+    nonisolated(unsafe) private static var wakes = 0
     /// The host's pool has a worker for each thread (`Web/Host/src/threads.ts`):
     /// these and the runtime's few others fit in its smallest.
     static let maximum = 6
@@ -30,13 +33,14 @@ enum Workers {
     static func submit(_ job: @escaping () -> Void) {
         condition.lock()
         jobs.append(job)
-        if idle == 0 && started < maximum {
+        if waiting > wakes {
+            wakes += 1
+            condition.signal()
+        } else if started < maximum {
             started += 1
             let thread = Thread { run() }
             thread.name = "WASIDispatch \(started)"
             thread.start()
-        } else {
-            condition.signal()
         }
         condition.unlock()
     }
@@ -45,9 +49,10 @@ enum Workers {
         while true {
             condition.lock()
             while next == jobs.count {
-                idle += 1
-                condition.wait()
-                idle -= 1
+                waiting += 1
+                repeat { condition.wait() } while wakes == 0
+                wakes -= 1
+                waiting -= 1
             }
             let job = jobs[next]
             next += 1
@@ -470,10 +475,7 @@ public final class DispatchSemaphore: @unchecked Sendable {
     }
 
     public func wait() {
-        _ = WASIDispatch.wait(on: condition) { value > 0 }
-        condition.lock()
-        value -= 1
-        condition.unlock()
+        _ = wait(timeout: .distantFuture)
     }
 
     public func wait(timeout: DispatchTime) -> DispatchTimeoutResult {

@@ -41,7 +41,7 @@ const workerURL = () => new URL(import.meta.url);
 /** What the game's worker hands the file worker. */
 interface FilesMessage {
     type: "files";
-    key: string;
+    saved: Map<string, Uint8Array>;
     pack: ArrayBuffer;
     memory: WebAssembly.Memory;
     ports: MessagePort[];
@@ -66,6 +66,7 @@ type HelperMessage =
     | { type: "failed"; message: string }
     | { type: "exit" }
     | { type: "file"; id: number; bytes: Uint8Array | null }
+    | { type: "saved"; files: Map<string, Uint8Array> }
     | ThreadCall;
 
 /** Starts whichever worker the first message says this one is. */
@@ -136,13 +137,10 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
     // Calls the page answers, from this thread or a thread's.
     const durations = new Map<string, number>();
     const network = new Network(memory, () => exports);
-    let persisting = false;
+    // The page keeps `/data`: the file worker sends it there, or this one.
     const persist = () => {
         if (filesWorker) filesWorker.postMessage({ type: "persist" });
-        else if (localFiles && !persisting) {
-            persisting = true;
-            void localFiles.persist().finally(() => { persisting = false; });
-        }
+        else if (localFiles) post({ type: "saved", files: localFiles.saved() });
     };
     const calls: GameCalls = {
         persist,
@@ -181,6 +179,7 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
         else if (message.type === "failed") fail(message.message);
         else if (message.type === "exit") end();
         else if (message.type === "file") post(message, message.bytes ? [message.bytes.buffer] : []);
+        else if (message.type === "saved") post(message);
     };
 
     if (threaded) {
@@ -193,7 +192,7 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
         const lines = Array.from({ length: pool.size + 1 }, () => new MessageChannel());
         filesWorker = new Worker(workerURL(), { type: "module", name: "files" });
         const filesReady = ready(filesWorker, helperMessage);
-        const filesMessage: FilesMessage = { type: "files", key: start.key, pack: start.pack, memory: shared, ports: lines.map((line) => line.port2) };
+        const filesMessage: FilesMessage = { type: "files", saved: start.saved, pack: start.pack, memory: shared, ports: lines.map((line) => line.port2) };
         filesWorker.postMessage(filesMessage, [start.pack, ...lines.map((line) => line.port2)]);
         await filesReady;
 
@@ -211,7 +210,7 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
         await Promise.all(started);
         wasi = remoteWASI([start.name, ...start.args], start.env, log, new RemoteFiles(lines[0].port1));
     } else {
-        localFiles = await GameFiles.open(new Uint8Array(start.pack), start.key);
+        localFiles = GameFiles.open(new Uint8Array(start.pack), start.saved);
         wasi = localWASI([start.name, ...start.args], start.env, localFiles.descriptors(log));
     }
 
@@ -334,13 +333,13 @@ function ready(worker: Worker, listen: (event: MessageEvent<HelperMessage>) => v
 async function files(message: FilesMessage): Promise<void> {
     const log: Log = (level, line) => post({ type: "log", level, line });
     try {
-        const files = await GameFiles.open(new Uint8Array(message.pack), message.key);
+        const files = GameFiles.open(new Uint8Array(message.pack), message.saved);
         const { wasi, imports } = localWASI([], [], files.descriptors(log));
         (wasi as unknown as { inst: unknown }).inst = { exports: { memory: message.memory } };
         for (const port of message.ports) serveFiles(port, imports, log);
         self.onmessage = (event: MessageEvent<{ type: "persist" } | { type: "readFile"; id: number; path: string }>) => {
             const request = event.data;
-            if (request.type === "persist") void files.persist();
+            if (request.type === "persist") post({ type: "saved", files: files.saved() });
             else {
                 const bytes = files.read(request.path)?.slice() ?? null;
                 post({ type: "file", id: request.id, bytes }, bytes ? [bytes.buffer] : []);

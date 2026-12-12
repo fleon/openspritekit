@@ -7,7 +7,6 @@
 
 import { ConsoleStdout, Directory, File, OpenFile, PreopenDirectory, type Fd, type Inode } from "@bjorn3/browser_wasi_shim";
 import { lineLevel } from "./protocol.js";
-import { SavedData } from "./storage.js";
 
 const magic = "OSKP";
 
@@ -68,25 +67,23 @@ export function read(root: Directory, path: string): Uint8Array | null {
 
 /**
  * The game's whole file system: the pack at the root, what it saved in
- * `/data` (kept between visits by `SavedData`) and scratch in `/tmp`. One
- * per game: in the game's worker for a build without threads, and in a
- * worker of its own for one with them, whose threads share its open files
- * as WASI's threads do (`wasi.ts`).
+ * `/data` (which the page keeps between visits, `SavedData`) and scratch in
+ * `/tmp`. One per game: in the game's worker for a build without threads,
+ * and in a worker of its own for one with them, whose threads share its
+ * open files as WASI's threads do (`wasi.ts`).
  */
 export class GameFiles {
     private constructor(
         readonly root: Directory,
         private readonly data: Directory,
-        private readonly saved: SavedData,
     ) {}
 
-    static async open(pack: Uint8Array, key: string): Promise<GameFiles> {
-        const saved = new SavedData(key);
+    static open(pack: Uint8Array, saved: Map<string, Uint8Array>): GameFiles {
         const root = tree(unpack(pack));
-        const data = tree(await saved.load());
+        const data = tree(saved);
         root.contents.set("data", data);
         root.contents.set("tmp", new Directory(new Map()));
-        return new GameFiles(root, data, saved);
+        return new GameFiles(root, data);
     }
 
     /** The descriptors a WASI instance starts with: standard input, output
@@ -100,9 +97,9 @@ export class GameFiles {
         ];
     }
 
-    /** Keeps what the game saved. */
-    persist(): Promise<void> {
-        return this.saved.save(flatten(this.data));
+    /** Everything in `/data`, copied, for the page to keep. */
+    saved(): Map<string, Uint8Array> {
+        return new Map([...flatten(this.data)].map(([path, data]) => [path, data.slice()]));
     }
 
     read(path: string): Uint8Array | null {

@@ -21,6 +21,7 @@ import { Input } from "./input.js";
 import { LoadingScreen, type LoadingOptions } from "./loading.js";
 import { importedMemory } from "./memory.js";
 import type { GameMessage, PageMessage, StartMessage } from "./protocol.js";
+import { SavedData } from "./storage.js";
 
 export type { LoadingOptions, LoadingText } from "./loading.js";
 
@@ -100,10 +101,14 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
     // it's cross-origin isolated.
     const threads = options.threads !== false && !!manifest.threads && globalThis.crossOriginIsolated === true;
     const module = threads ? manifest.threads! : manifest.wasm;
-    const [wasm, pack] = await fetchAll([
-        { url: new URL(module.path, manifestURL).href, size: module.size },
-        { url: new URL(manifest.files.path, manifestURL).href, size: manifest.files.size },
-    ], (loaded, total) => loading.downloading(loaded, total));
+    const saved = new SavedData(manifest.key);
+    const [[wasm, pack], savedFiles] = await Promise.all([
+        fetchAll([
+            { url: new URL(module.path, manifestURL).href, size: module.size },
+            { url: new URL(manifest.files.path, manifestURL).href, size: manifest.files.size },
+        ], (loaded, total) => loading.downloading(loaded, total)),
+        saved.load(),
+    ]);
 
     loading.preparing();
     const memory = importedMemory(wasm);
@@ -222,6 +227,9 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
                 files.get(message.id)?.(message.bytes);
                 files.delete(message.id);
                 break;
+            case "saved":
+                void saved.save(message.files);
+                break;
         }
     };
     worker.onerror = (event) => {
@@ -239,6 +247,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
         module: compiled,
         memory: threads && memory ? { initial: memory.initial, maximum: memory.maximum } : null,
         pack: pack.buffer as ArrayBuffer,
+        saved: savedFiles,
         canvas: offscreen,
         width: size.width,
         height: size.height,
