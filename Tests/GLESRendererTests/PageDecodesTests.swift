@@ -101,6 +101,23 @@ struct PageDecodesTests {
         #expect(decodes.waitingBytes == 3 * 64)
     }
 
+    @Test("A page a draw left out waits for is kept past the capacity until it's taken")
+    func pinnedForDraw() async {
+        let loader = Loader()
+        // Room for three 4×4 pages.
+        let decodes = PageDecodes(capacity: 3 * 64, width: 1, load: loader.load)
+        decodes.prefetch(9, forDraw: true)
+        for _ in 0 ..< 1000 where !decodes.isWaiting(9) { await Task.yield() }
+        await Task.detached { decodes.decode([1, 2, 3, 4]) }.value
+        #expect(decodes.isWaiting(9))
+        #expect(!decodes.isWaiting(1))
+        _ = decodes.take(9)
+        #expect(loader.count(9) == 1)
+        // Taken, it's no longer kept: the next pages push the oldest out.
+        await Task.detached { decodes.decode([5, 6, 7]) }.value
+        #expect(!decodes.isWaiting(2))
+    }
+
     @Test("Threads preloading and taking at once each page decode once")
     func concurrent() {
         let loader = Loader()

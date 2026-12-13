@@ -15,8 +15,11 @@ import Foundation
 /// screen's longest frame from 3.7–4.8 s to 2.6–3.3 s, the next scene
 /// arriving about a second sooner. A page decoded and never drawn is
 /// dropped, oldest first, once the pages waiting hold more than `capacity`
-/// bytes; one already uploaded is never decoded again until the GL context
-/// goes (`forgetResident`).
+/// bytes, but for one a draw left out waits for (`prefetch(_:forDraw:)`),
+/// which stays till it's taken: dropped, it would be asked for and decoded
+/// again every frame, and never drawn, while other pages kept the room. One
+/// already uploaded is never decoded again until the GL context goes
+/// (`forgetResident`).
 public final class PageDecodes: @unchecked Sendable {
     public typealias Page = PageImage
 
@@ -27,6 +30,8 @@ public final class PageDecodes: @unchecked Sendable {
     private var order: [Int] = []
     private var inFlight: Set<Int> = []
     private var resident: Set<Int> = []
+    /// Pages a draw left out waits for: kept, whatever the capacity.
+    private var pinned: Set<Int> = []
     private var bytes = 0
 
     /// How many pages decode at once: a scene's art spans a dozen pages,
@@ -81,8 +86,9 @@ public final class PageDecodes: @unchecked Sendable {
     /// waiting or being decoded, returning at once: a page a texture was
     /// just made on, which may well draw next frame (`take` waits for it
     /// then, rather than decoding it again).
-    public func prefetch(_ page: Int) {
+    public func prefetch(_ page: Int, forDraw: Bool = false) {
         condition.lock()
+        if forDraw, !resident.contains(page) { pinned.insert(page) }
         guard !resident.contains(page), ready[page] == nil, !inFlight.contains(page) else {
             condition.unlock()
             return
@@ -101,9 +107,8 @@ public final class PageDecodes: @unchecked Sendable {
             ready[page] = decoded
             order.append(page)
             bytes += decoded.byteCount
-            while bytes > capacity, let oldest = order.first {
-                order.removeFirst()
-                bytes -= ready.removeValue(forKey: oldest)?.byteCount ?? 0
+            while bytes > capacity, let oldest = order.firstIndex(where: { !pinned.contains($0) }) {
+                bytes -= ready.removeValue(forKey: order.remove(at: oldest))?.byteCount ?? 0
             }
         }
         condition.broadcast()
@@ -117,6 +122,7 @@ public final class PageDecodes: @unchecked Sendable {
         condition.lock()
         while inFlight.contains(page) { condition.waitForSignal() }
         resident.insert(page)
+        pinned.remove(page)
         let decoded = ready.removeValue(forKey: page)
         if let decoded {
             order.removeAll { $0 == page }
@@ -136,6 +142,7 @@ public final class PageDecodes: @unchecked Sendable {
         guard let decoded = ready.removeValue(forKey: page) else { return nil }
         bytes -= decoded.byteCount
         resident.insert(page)
+        pinned.remove(page)
         return (page, decoded)
     }
 
