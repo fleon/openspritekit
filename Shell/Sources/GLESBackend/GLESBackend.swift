@@ -84,6 +84,7 @@ public enum GLESBackend {
         ).scale.x
 
         Log.info("scene: \(Int(size.width))x\(Int(size.height)) pt")
+        if ShellArguments.has(CopyRegionCheck.argument) { CopyRegionCheck.run() }
         let renderer = SceneRenderer(
             drawableSize: context.size,
             pointScale: pointScale,
