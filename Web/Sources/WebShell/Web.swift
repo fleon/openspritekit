@@ -244,6 +244,8 @@ public enum Web {
             }
             return nil
         }
+        // A consumable delivered is saved before the page fulfills it.
+        PageBilling.saveNow = { MainActor.assumeIsolated { save() } }
         Log.info("page services: \(services.sorted().joined(separator: ", "))")
     }
 

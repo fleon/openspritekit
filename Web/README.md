@@ -218,6 +218,8 @@ the page's events. The calls and their answers, by service:
 | `store.start {products}`, `store.prices` | `prices {prices}`: each product's price as the game shows it; `owned {ok, owned, dates, bought}`: the products owned and when each was bought (milliseconds since 1970) where the store says, `ok: false` when it can't say (offline, signed out), which changes nothing but what's just `bought` |
 | `store.purchase {productId, request}` | `owned` once it's the player's, then `purchased {request, result}`: `purchased`, `pending`, `cancelled` or `failed` |
 | `store.restore {request}` | `owned`, then `restored {request}` |
+| | `consumable {purchaseId, productId, receipt, purchasedAt}`: a consumable bought (as it's bought, before its `purchased`; from the store's own page; and every one still unfulfilled at `store.start` and `store.restore`) |
+| `store.fulfill {purchaseId}` | `fulfilled {purchaseId, ok}`, `ok` once the store won't hand it over again |
 | `achievements.start` | `signedIn {signedIn, player: {id, name}}`, and again whenever the player changes |
 | `achievements.load {request}` | `loaded {request, achieved}`: the percentage the store holds for each achievement, by the game's IDs |
 | `achievements.report {request, progress, banners}` | `reported {request, ok}`, `ok` once the store has kept them all |
@@ -230,7 +232,13 @@ or `"unknown"` (a leaderboard the store doesn't keep). The store's own pages
 show the leaderboards, so the game has none to open.
 
 The page may send `owned` at any time (a purchase made from the store's own
-page while the game plays). Consumables aren't sold through a page yet.
+page while the game plays), and `consumable` too. A consumable is never
+owned: `PageBilling` hands each purchase to the game's `deliver` once,
+writes its ID down and keeps the saved data before it asks the page to
+fulfill it, so a game that stops between the two neither loses it (the
+store hands it over again at the next start) nor grants it twice. A game
+whose server credits purchases sets `confirm`, shown each purchase with its
+receipt: nothing is delivered or fulfilled until it says yes.
 
 A store with its own loading screen hears the page's progress
 (`progress(fraction)`, the download most of it) and when the game has drawn
@@ -251,10 +259,13 @@ save winning whole.
 `window.Wavedash`, so the same page served anywhere else runs with no
 services (`wavedash()` is undefined there). Its loading screen stands in
 front of the page until the game has drawn (`Wavedash.init`). Each product
-is a durable offer, by its content identifier, at the price the game shows
-(Wavedash sells in US dollars and its SDK doesn't say); what's owned is its
-entitlements, asked at the start, on a restore and after every purchase
-wherever it's made (`PurchaseCompleted`). Achievements are Wavedash's by
+is an offer, by its content identifier, at the price the game shows
+(Wavedash sells in US dollars and its SDK doesn't say): a durable, whose
+ownership is its entitlements, asked at the start, on a restore and after
+every purchase wherever it's made (`PurchaseCompleted`), or with
+`consumable: true` a consumable, handed to the game as `PurchaseCompleted`
+says and from `getUnfulfilledPurchases()` at the start and on a restore,
+and fulfilled (`fulfillPurchase`) once the game has delivered it. Achievements are Wavedash's by
 the identifiers given, unlocked when the game reports 100% (Wavedash's have
 no progress); its achievements load a moment after the page and it drops
 what it's told until then, so loads and reports wait for them.
