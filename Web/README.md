@@ -269,6 +269,10 @@ and fulfilled (`fulfillPurchase`) once the game has delivered it. Achievements a
 the identifiers given, unlocked when the game reports 100% (Wavedash's have
 no progress); its achievements load a moment after the page and it drops
 what it's told until then, so loads and reports wait for them.
+The achievements service says who the player is too (`signedIn`,
+Wavedash's user ID and username), which a game with no achievements asks
+for alone with `player: true`: one that keys its own server's accounts on
+its games service's player, as on Game Center and Play Games.
 Leaderboards are Wavedash's by the names given (`leaderboards: {id: {name,
 title?, ascending?}}`), each made the first time it's asked for
 (`getOrCreateLeaderboard`, a number with higher scores first unless
