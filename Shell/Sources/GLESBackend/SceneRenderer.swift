@@ -362,7 +362,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         // an emulator: the frame on screen draws without it meanwhile.
         defersPagesOnScreen = !astc
         cache.pageIsReady = { decodes.isWaiting($0) }
-        cache.pageWanted = { decodes.prefetch($0) }
+        cache.pageWanted = { decodes.prefetch($0, forDraw: true) }
         let launchPages = LaunchPages()
         self.launchPages = launchPages
         let launched = MediaTime.source()

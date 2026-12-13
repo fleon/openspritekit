@@ -259,9 +259,25 @@ bool SDL_GL_SwapWindow(SDL_Window *window) {
     return true;
 }
 
+/* `path` from the file system's root, where the game's files are: into
+   `out` when it's relative, else `path` itself. wasi-libc resolves a
+   relative path in one static buffer every thread shares (posix.c's
+   `find_relpath`), so with threads two opens at once could each open the
+   other's file: a page of art read as another's. An absolute path never
+   touches that buffer. */
+static const char *ska_absolute(const char *path, char *out, size_t size) {
+    if (path[0] == '/') { return path; }
+    if (path[0] == 0 || strcmp(path, ".") == 0) { return "/"; }
+    if (path[0] == '.' && path[1] == '/') { path += 2; }
+    if ((size_t)snprintf(out, size, "/%s", path) >= size) { return NULL; }
+    return out;
+}
+
 void *SDL_LoadFile(const char *file, size_t *datasize) {
     if (datasize) { *datasize = 0; }
-    FILE *stream = fopen(file, "rb");
+    char absolute[1024];
+    const char *opened = ska_absolute(file, absolute, sizeof absolute);
+    FILE *stream = opened ? fopen(opened, "rb") : NULL;
     if (!stream) {
         snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open %s: %s", file, strerror(errno));
         return NULL;
@@ -296,7 +312,9 @@ void *SDL_LoadFile(const char *file, size_t *datasize) {
 }
 
 bool SDL_EnumerateDirectory(const char *path, SDL_EnumerateDirectoryCallback callback, void *userdata) {
-    DIR *directory = opendir(path[0] ? path : ".");
+    char absolute[1024];
+    const char *opened = ska_absolute(path, absolute, sizeof absolute);
+    DIR *directory = opened ? opendir(opened) : NULL;
     if (!directory) {
         snprintf(ska_sdl_error, sizeof ska_sdl_error, "Couldn't open directory %s", path);
         return false;
@@ -315,7 +333,9 @@ bool SDL_EnumerateDirectory(const char *path, SDL_EnumerateDirectoryCallback cal
 char **SDL_GlobDirectory(const char *path, const char *pattern, SDL_GlobFlags flags, int *count) {
     (void)pattern; (void)flags;
     if (count) { *count = 0; }
-    DIR *directory = opendir(path[0] ? path : ".");
+    char absolute[1024];
+    const char *opened = ska_absolute(path, absolute, sizeof absolute);
+    DIR *directory = opened ? opendir(opened) : NULL;
     if (!directory) { return NULL; }
     size_t entries = 0, text = 0;
     struct dirent *entry;
