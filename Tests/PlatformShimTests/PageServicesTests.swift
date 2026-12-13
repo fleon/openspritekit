@@ -9,7 +9,7 @@ import Testing
 /// Stands in for the page: records each call, answers nothing at once.
 final class FakePage {
     private(set) var calls: [(name: String, arguments: [String: Any])] = []
-    private(set) lazy var channel = PlatformChannel(services: ["store", "achievements"]) { [unowned self] name, data in
+    private(set) lazy var channel = PlatformChannel(services: ["store", "achievements", "leaderboards"]) { [unowned self] name, data in
         let arguments = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         self.calls.append((name, arguments))
         return nil
@@ -189,5 +189,72 @@ struct PageAchievementsTests {
         page.send("achievements", "reported", ["request": call?["request"] as? Int ?? 0, "ok": true])
         #expect(await reported)
         #expect(await achievements.reset() == false)
+    }
+}
+
+private let board = "com.example.game.leaderboard.score"
+
+@Suite("Page leaderboards")
+@MainActor
+struct PageLeaderboardsTests {
+    @Test("A score goes to the page and arrives as it says")
+    func submit() async throws {
+        let page = FakePage()
+        let leaderboards = PageLeaderboards(channel: page.channel)
+        async let submitted: Void = leaderboards.submitScore(1500, context: 7, to: [board])
+        await page.waitFor("leaderboards.submit")
+        let call = try #require(page.last("leaderboards.submit"))
+        let items = call["items"] as? [[String: Any]]
+        #expect(items?.first?["id"] as? String == board)
+        #expect(items?.first?["score"] as? Int == 1500)
+        #expect(items?.first?["context"] as? Int == 7)
+        page.send("leaderboards", "submitted", ["request": call["request"] as? Int ?? 0, "ok": true])
+        try await submitted
+        #expect(!leaderboards.hasDashboard)
+    }
+
+    @Test("The page's reasons are Game Center's errors")
+    func failures() async {
+        let page = FakePage()
+        let leaderboards = PageLeaderboards(channel: page.channel)
+        async let signedOut = leaderboards.submit(1, context: 0, to: [board])
+        await page.waitFor("leaderboards.submit")
+        page.send("leaderboards", "submitted", ["request": page.last("leaderboards.submit")?["request"] as? Int ?? 0, "ok": false, "reason": "signedOut"])
+        #expect(await signedOut == false)
+        do {
+            async let scores = leaderboards.loadScores("other", timeSpan: .allTime, collection: .public, range: 1...10)
+            await page.waitFor("leaderboards.scores")
+            page.send("leaderboards", "scores", ["request": page.last("leaderboards.scores")?["request"] as? Int ?? 0, "ok": false, "reason": "unknown"])
+            _ = try await scores
+            Issue.record("loaded an unknown leaderboard")
+        } catch {
+            #expect(error as? LeaderboardError == .unknownLeaderboard)
+        }
+    }
+
+    @Test("Leaderboards and scores come back from the page")
+    func load() async throws {
+        let page = FakePage()
+        let leaderboards = PageLeaderboards(channel: page.channel)
+        async let infos = leaderboards.loadLeaderboards(nil)
+        await page.waitFor("leaderboards.load")
+        page.send("leaderboards", "loaded", ["request": page.last("leaderboards.load")?["request"] as? Int ?? 0, "ok": true,
+                                              "items": [["id": board, "title": "Score"]]])
+        #expect(try await infos == [LeaderboardInfo(id: board, title: "Score")])
+
+        async let scores = leaderboards.loadScores(board, timeSpan: .allTime, collection: .public, range: 2...3)
+        await page.waitFor("leaderboards.scores")
+        let call = try #require(page.last("leaderboards.scores"))
+        #expect(call["count"] as? Int == 3)
+        let entry = { (rank: Int, name: String) -> [String: Any] in
+            ["rank": rank, "score": 100 - rank, "context": 0, "time": 1_790_000_000_000.0, "playerId": name, "name": name]
+        }
+        page.send("leaderboards", "scores", ["request": call["request"] as? Int ?? 0, "ok": true,
+                                              "items": [entry(1, "a"), entry(2, "b"), entry(3, "c")], "local": entry(2, "b"), "total": 40])
+        let loaded = try await scores
+        #expect(loaded.entries.map(\.playerName) == ["b", "c"])
+        #expect(loaded.local?.rank == 2)
+        #expect(loaded.local?.formattedScore == "98")
+        #expect(loaded.total == 40)
     }
 }

@@ -105,6 +105,13 @@ struct AndroidWiringTests {
         config.page = PlatformChannel(services: ["store"]) { _, _ in nil }
         AndroidPlatformServices.install(config)
         #expect(achievements == nil)
+
+        // One that offers leaderboards hands them over too.
+        config.page = PlatformChannel(services: ["store", "achievements", "leaderboards"]) { _, _ in nil }
+        let withLeaderboards = AndroidPlatformServices.install(config)
+        #expect(leaderboards is PageLeaderboards)
+        #expect(leaderboards === withLeaderboards.pageLeaderboards)
+        #expect(withLeaderboards.leaderboards == nil)
     }
 
     @Test("Without a mapping, Play Games is left alone; simulated purchases need no channel")
