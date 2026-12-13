@@ -109,11 +109,14 @@ nonisolated public enum GameEnvironment {
         guard let url = savedDefaultsURL else { return false }
         var values = SavedDefaults.stored()
         values.removeValue(forKey: "AppleLanguages")
-        guard let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0),
-              data != lastSaved else { return false }
+        // Compared as values, not bytes: a dictionary built again may list
+        // the same keys in another order, which the property list keeps.
+        let snapshot = NSDictionary(dictionary: values)
+        guard lastSaved?.isEqual(snapshot) != true,
+              let data = try? PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0) else { return false }
         do {
             try data.write(to: url, options: .atomic)
-            lastSaved = data
+            lastSaved = snapshot
             return true
         } catch {
             Log.error("saved data would not write: \(error)")
@@ -121,7 +124,7 @@ nonisolated public enum GameEnvironment {
         }
     }
 
-    private static var lastSaved: Data?
+    private static var lastSaved: NSDictionary?
 
     /// Android's languages, best first, as BCP 47 tags (`pt-BR`, `zh-Hant`).
     private static func preferredLanguages() -> [String] {
