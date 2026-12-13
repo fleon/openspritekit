@@ -35,11 +35,121 @@ final class FakePage {
 }
 
 private let fullGame = "com.example.game.fullgame"
+private let coins = "com.example.game.coins"
 private let firstLevel = "com.example.game.achievement.first"
 
 @Suite("Page billing")
 @MainActor
 struct PageBillingTests {
+    // MARK: Consumables
+
+    private func consumableBilling(_ page: FakePage) -> (PageBilling, UserDefaults) {
+        let defaults = UserDefaults(suiteName: "PageBillingTests.\(UUID().uuidString)")!
+        let billing = PageBilling(channel: page.channel, products: [fullGame, coins], consumables: [coins], defaults: defaults)
+        return (billing, defaults)
+    }
+
+    @Test("A consumable is delivered once, saved, then fulfilled; handed over again it isn't delivered again")
+    func consumable() {
+        let page = FakePage()
+        let (billing, defaults) = consumableBilling(page)
+        var saves = 0
+        PageBilling.saveNow = { saves += 1 }
+        defer { PageBilling.saveNow = nil }
+        var delivered: [String] = []
+        billing.deliver = { id, quantity in delivered += Array(repeating: id, count: quantity) }
+        billing.start {}
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins, "receipt": "jwt", "purchasedAt": 1_790_000_000_000.0])
+        #expect(delivered == [coins])
+        #expect(saves == 1)
+        #expect(defaults.stringArray(forKey: PageBilling.deliveredKey) == ["p1"])
+        #expect(page.last("store.fulfill")?["purchaseId"] as? String == "p1")
+        // Handed over again before the page has answered: nothing.
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        #expect(delivered == [coins])
+        #expect(page.names.filter { $0 == "store.fulfill" }.count == 1)
+        // Fulfilling failed: still remembered, and only fulfilled when handed over again.
+        page.send("store", "fulfilled", ["purchaseId": "p1", "ok": false])
+        #expect(defaults.stringArray(forKey: PageBilling.deliveredKey) == ["p1"])
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        #expect(delivered == [coins])
+        #expect(page.names.filter { $0 == "store.fulfill" }.count == 2)
+        page.send("store", "fulfilled", ["purchaseId": "p1", "ok": true])
+        #expect(defaults.stringArray(forKey: PageBilling.deliveredKey) == [])
+        // A late list that still names it changes nothing.
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        #expect(delivered == [coins])
+        #expect(billing.ownedProducts.isEmpty)
+    }
+
+    @Test("A consumable delivered before a relaunch is only fulfilled after it")
+    func consumableAfterRelaunch() {
+        let page = FakePage()
+        let (billing, defaults) = consumableBilling(page)
+        defaults.set(["p1"], forKey: PageBilling.deliveredKey)
+        var delivered: [String] = []
+        billing.deliver = { id, _ in delivered.append(id) }
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        #expect(delivered.isEmpty)
+        #expect(page.last("store.fulfill")?["purchaseId"] as? String == "p1")
+    }
+
+    @Test("Consumables handed over before the game can take them wait for it")
+    func consumableHeld() {
+        let page = FakePage()
+        let (billing, _) = consumableBilling(page)
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        page.send("store", "consumable", ["purchaseId": "p2", "productId": coins])
+        page.send("store", "consumable", ["purchaseId": "p3", "productId": fullGame])
+        #expect(!page.names.contains("store.fulfill"))
+        var delivered: [String] = []
+        billing.deliver = { id, _ in delivered.append(id) }
+        #expect(delivered == [coins, coins])
+        #expect(page.calls.filter { $0.name == "store.fulfill" }.compactMap { $0.arguments["purchaseId"] as? String } == ["p1", "p2"])
+    }
+
+    @Test("Buying a consumable delivers it before the purchase returns")
+    func buyConsumable() async {
+        let page = FakePage()
+        let (billing, _) = consumableBilling(page)
+        var delivered: [String] = []
+        billing.deliver = { id, _ in delivered.append(id) }
+        billing.start {}
+        async let result = billing.purchase(coins)
+        await page.waitFor("store.purchase")
+        #expect(page.last("store.purchase")?["productId"] as? String == coins)
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        page.send("store", "purchased", ["request": page.last("store.purchase")?["request"] as? Int ?? 0, "result": "purchased"])
+        #expect(await result == .purchased)
+        #expect(delivered == [coins])
+        // Never owned: bought again, it goes to the page again.
+        async let again = billing.purchase(coins)
+        await page.waitFor("store.purchase", times: 2)
+        page.send("store", "purchased", ["request": page.last("store.purchase")?["request"] as? Int ?? 0, "result": "cancelled"])
+        #expect(await again == .cancelled)
+    }
+
+    @Test("With confirm, a consumable is delivered and fulfilled only once it says yes")
+    func confirmConsumable() async {
+        let page = FakePage()
+        let (billing, defaults) = consumableBilling(page)
+        var shown: [PageBilling.Purchase] = []
+        var answer = false
+        billing.confirm = { purchase in shown.append(purchase); return answer }
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins, "receipt": "jwt", "purchasedAt": 1_790_000_000_000.0])
+        for _ in 0..<100 where shown.isEmpty { await Task.yield() }
+        #expect(shown == [PageBilling.Purchase(id: "p1", productID: coins, receipt: "jwt", date: Date(timeIntervalSince1970: 1_790_000_000))])
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!page.names.contains("store.fulfill"))
+        #expect(defaults.stringArray(forKey: PageBilling.deliveredKey) == nil)
+        // Said no: asked again when handed over again, and now yes.
+        answer = true
+        page.send("store", "consumable", ["purchaseId": "p1", "productId": coins])
+        await page.waitFor("store.fulfill")
+        #expect(shown.count == 2)
+        #expect(defaults.stringArray(forKey: PageBilling.deliveredKey) == ["p1"])
+    }
+
     @Test("Starting asks the page for the products; prices and what's owned come back")
     func start() {
         let page = FakePage()
@@ -110,13 +220,12 @@ struct PageBillingTests {
     @Test("A dismissed paywall is cancelled, and a product the page doesn't sell fails")
     func cancelled() async {
         let page = FakePage()
-        let billing = PageBilling(channel: page.channel, products: [fullGame], consumables: ["coins"])
+        let billing = PageBilling(channel: page.channel, products: [fullGame])
         billing.start {}
         async let result = billing.purchase(fullGame)
         await page.waitFor("store.purchase")
         page.send("store", "purchased", ["request": page.last("store.purchase")?["request"] as? Int ?? 0, "result": "cancelled"])
         #expect(await result == .cancelled)
-        #expect(await billing.purchase("coins") == .failed)
         #expect(await billing.purchase("unknown") == .failed)
     }
 

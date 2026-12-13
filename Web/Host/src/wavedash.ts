@@ -9,7 +9,10 @@
 //     boot({
 //         container: document.getElementById("game"),
 //         services: wavedash({
-//             products: { "com.example.game.fullgame": { content: "full-game", price: "$9.99" } },
+//             products: {
+//                 "com.example.game.fullgame": { content: "full-game", price: "$9.99" },
+//                 "com.example.game.coins": { content: "coins-500", price: "$0.99", consumable: true },
+//             },
 //             achievements: { "com.example.game.achievement.first": "FIRST" },
 //             leaderboards: { "com.example.game.leaderboard.score": { name: "score", title: "Score" } },
 //         }),
@@ -18,12 +21,18 @@
 // `wavedash()` is undefined where there's no SDK (the page served anywhere
 // else), so the same page runs there as any other.
 //
-// Purchases are Wavedash's durables, each owned for good once bought: a
-// product is its offer's content identifier, its price the one the offer is
-// set to (Wavedash sells in US dollars, and its SDK doesn't say). What's
-// owned is `getEntitlements()`, asked as the game starts, on a restore and
-// whenever a purchase completes anywhere (the game's paywall, the store's
-// page, a gift). Consumables aren't sold through it yet.
+// Purchases are Wavedash's paid content: a product is its offer's content
+// identifier, its price the one the offer is set to (Wavedash sells in US
+// dollars, and its SDK doesn't say). A durable is owned for good once
+// bought: what's owned is `getEntitlements()`, asked as the game starts, on
+// a restore and whenever a purchase completes anywhere (the game's paywall,
+// the store's page, a gift). A consumable is never owned: each one bought
+// goes to the game (`consumable`, with its purchase ID and signed receipt)
+// as `PurchaseCompleted` says, and every one still unfulfilled
+// (`getUnfulfilledPurchases()`) as the game starts and on a restore; the
+// game delivers it once and then asks for it to be fulfilled
+// (`store.fulfill`, `fulfillPurchase`), until which Wavedash hands it over
+// again at every launch.
 //
 // Saved data goes to the player's cloud saves (one file), after each save the
 // game makes but at most every `saveInterval`, and at once as the page hides:
@@ -55,7 +64,14 @@ interface WavedashEntry {
     metadata?: Record<string, unknown>;
 }
 interface WavedashResponse<T> { success: boolean; data?: T; message?: string }
-interface WavedashPurchase { contentIdentifier?: string; type?: string; purchasedAt?: number | string }
+interface WavedashPurchase {
+    purchaseId?: string;
+    contentIdentifier?: string;
+    type?: string;
+    fulfilled?: boolean;
+    purchasedAt?: number | string;
+    receiptJwt?: string;
+}
 interface WavedashSDK {
     readonly initialized?: boolean;
     readonly Events?: { PURCHASE_COMPLETED?: string };
@@ -65,6 +81,8 @@ interface WavedashSDK {
     getUser?(): { id?: string; username?: string } | null | undefined;
     getEntitlements(): Promise<WavedashResponse<string[]>>;
     triggerPaywall(contentIdentifier: string): Promise<WavedashResponse<boolean>>;
+    fulfillPurchase?(purchaseId: string): Promise<WavedashResponse<{ status?: string }>>;
+    getUnfulfilledPurchases?(): Promise<WavedashResponse<WavedashPurchase[]>>;
     getAchievement(identifier: string): boolean;
     setAchievement(identifier: string, storeNow?: boolean): boolean;
     storeStats(): boolean;
@@ -81,12 +99,13 @@ interface WavedashSDK {
 }
 
 export interface WavedashBoard { name: string; title?: string; ascending?: boolean }
+export interface WavedashProduct { content: string; price: string; consumable?: boolean }
 
 export interface WavedashOptions {
     /** Each product the game sells, by its store ID: the content identifier
-     *  of its Wavedash offer (a durable), and the price it's set to there,
-     *  as the game shows it. */
-    products?: Record<string, { content: string; price: string }>;
+     *  of its Wavedash offer, the price it's set to there, as the game shows
+     *  it, and whether it's a consumable (else a durable). */
+    products?: Record<string, WavedashProduct>;
     /** Each achievement's Wavedash identifier, by the game's ID. One left
      *  out is never sent. */
     achievements?: Record<string, string>;
@@ -101,6 +120,10 @@ export interface WavedashOptions {
     /** Wavedash's verbose logging in the console. */
     debug?: boolean;
 }
+
+/** How long a consumable's purchase waits for Wavedash's `PurchaseCompleted`
+ *  once its paywall says it's bought. */
+const consumableWait = 10_000;
 
 /** How long a load or a report waits for Wavedash's achievements, and how often it looks. */
 const statsWait = 20_000;
@@ -123,13 +146,17 @@ class WavedashServices implements PageServices {
     readonly names: string[];
     readonly cloud?: PageServices["cloud"];
     private emit: ServiceEmit = () => {};
-    private readonly products: Record<string, { content: string; price: string }>;
+    private readonly products: Record<string, WavedashProduct>;
     private readonly achievements: Record<string, string>;
     private readonly leaderboards: Record<string, WavedashBoard>;
     /** Each leaderboard's Wavedash ID, by its name, once asked for. */
     private readonly boardIDs = new Map<string, Promise<string>>();
     /** When each product was bought, as purchases this session said. */
     private readonly dates: Record<string, number> = {};
+    /** Consumables handed to the game this session, by purchase ID. */
+    private readonly handed = new Set<string>();
+    /** Purchases waiting for a consumable of their content to be handed over. */
+    private consumableWaiters: { content: string; resolve: () => void }[] = [];
 
     constructor(private readonly sdk: WavedashSDK, private readonly options: WavedashOptions) {
         this.products = options.products ?? {};
@@ -152,6 +179,7 @@ class WavedashServices implements PageServices {
             const purchase = payload as WavedashPurchase;
             const product = this.product(purchase.contentIdentifier);
             if (!product) return;
+            if (this.products[product].consumable) return this.handOver(purchase);
             const time = typeof purchase.purchasedAt === "string" ? Date.parse(purchase.purchasedAt) : purchase.purchasedAt;
             if (typeof time === "number" && Number.isFinite(time)) this.dates[product] = time;
             void this.refreshOwned([product]);
@@ -181,6 +209,7 @@ class WavedashServices implements PageServices {
             case "store.start":
                 this.emitPrices();
                 void this.refreshOwned();
+                void this.handOverUnfulfilled();
                 break;
             case "store.prices":
                 this.emitPrices();
@@ -189,7 +218,11 @@ class WavedashServices implements PageServices {
                 void this.purchase(String(args.productId ?? ""), request);
                 break;
             case "store.restore":
-                void this.refreshOwned().then(() => this.emit("store", "restored", { request }));
+                void Promise.all([this.refreshOwned(), this.handOverUnfulfilled()])
+                    .then(() => this.emit("store", "restored", { request }));
+                break;
+            case "store.fulfill":
+                void this.fulfill(String(args.purchaseId ?? ""));
                 break;
             case "achievements.start":
                 this.emitPlayer();
@@ -214,6 +247,10 @@ class WavedashServices implements PageServices {
 
     // MARK: - The store
 
+    private get hasConsumables(): boolean {
+        return Object.values(this.products).some((product) => product.consumable);
+    }
+
     private product(content: string | undefined): string | undefined {
         return Object.entries(this.products).find(([, product]) => product.content === content)?.[0];
     }
@@ -231,7 +268,8 @@ class WavedashServices implements PageServices {
             const response = await this.sdk.getEntitlements();
             if (!response?.success || !Array.isArray(response.data)) throw new Error(response?.message ?? "no entitlements");
             const contents = new Set(response.data);
-            const owned = Object.entries(this.products).filter(([, product]) => contents.has(product.content)).map(([id]) => id);
+            const owned = Object.entries(this.products)
+                .filter(([, product]) => !product.consumable && contents.has(product.content)).map(([id]) => id);
             this.emit("store", "owned", { ok: true, owned, bought, dates: this.dates });
         } catch (error) {
             console.warn(`Wavedash: what's owned is unknown: ${error instanceof Error ? error.message : String(error)}`);
@@ -243,9 +281,17 @@ class WavedashServices implements PageServices {
         const product = this.products[productID];
         let result = "failed";
         if (product) {
+            // A consumable bought is handed over when PurchaseCompleted says,
+            // before the purchase's answer, so the game has delivered it once
+            // `purchase` returns. Its waiter goes however the paywall ends, so
+            // a later purchase of the same pack never resolves a stale one.
+            const handed = product.consumable ? this.nextConsumable(product.content) : undefined;
             try {
                 const response = await this.sdk.triggerPaywall(product.content);
-                if (response?.success && response.data) {
+                if (response?.success && response.data && handed) {
+                    await Promise.race([handed.promise, sleep(consumableWait)]);
+                    result = "purchased";
+                } else if (response?.success && response.data) {
                     this.dates[productID] ??= Date.now();
                     await this.refreshOwned([productID]);
                     result = "purchased";
@@ -256,6 +302,8 @@ class WavedashServices implements PageServices {
                 }
             } catch (error) {
                 console.warn(`Wavedash: the paywall for ${product.content} failed: ${error instanceof Error ? error.message : String(error)}`);
+            } finally {
+                handed?.cancel();
             }
         }
         this.emit("store", "purchased", { request, result });
@@ -345,6 +393,73 @@ class WavedashServices implements PageServices {
         } catch (error) {
             this.emit("leaderboards", "scores", { request, ok: false, reason: this.failure(error) });
         }
+    }
+
+    // MARK: - Consumables
+
+    /** Hands the game a consumable bought: once a session as Wavedash's
+     *  events say, and `again` from its list of unfulfilled ones (the game
+     *  skips what it already has, and delivers each purchase once). */
+    private handOver(purchase: WavedashPurchase, again = false): void {
+        const product = this.product(purchase.contentIdentifier);
+        const id = purchase.purchaseId;
+        if (!product || !id || purchase.fulfilled || (this.handed.has(id) && !again)) return;
+        this.handed.add(id);
+        const time = typeof purchase.purchasedAt === "string" ? Date.parse(purchase.purchasedAt) : purchase.purchasedAt;
+        this.emit("store", "consumable", {
+            purchaseId: id,
+            productId: product,
+            receipt: purchase.receiptJwt ?? null,
+            purchasedAt: typeof time === "number" && Number.isFinite(time) ? time : null,
+        });
+        const content = purchase.contentIdentifier;
+        const waiter = this.consumableWaiters.find((waiting) => waiting.content === content);
+        if (waiter) {
+            this.consumableWaiters = this.consumableWaiters.filter((waiting) => waiting !== waiter);
+            waiter.resolve();
+        }
+    }
+
+    /** Resolves once a consumable of `content` has been handed over. */
+    private nextConsumable(content: string): { promise: Promise<void>; cancel: () => void } {
+        let waiter!: { content: string; resolve: () => void };
+        const promise = new Promise<void>((resolve) => { waiter = { content, resolve }; });
+        this.consumableWaiters.push(waiter);
+        return { promise, cancel: () => { this.consumableWaiters = this.consumableWaiters.filter((waiting) => waiting !== waiter); } };
+    }
+
+    /** Hands over every consumable bought and not yet fulfilled: one
+     *  bought while the game wasn't running, or one whose fulfilling never
+     *  got through. */
+    private async handOverUnfulfilled(): Promise<void> {
+        if (!this.hasConsumables || !this.sdk.getUnfulfilledPurchases) return;
+        try {
+            const response = await this.sdk.getUnfulfilledPurchases();
+            if (!response?.success || !Array.isArray(response.data)) throw new Error(response?.message ?? "no answer");
+            for (const purchase of response.data) {
+                if (purchase.type === undefined || purchase.type === "CONSUMABLE") this.handOver(purchase, true);
+            }
+        } catch (error) {
+            console.warn(`Wavedash: unfulfilled purchases unknown: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    }
+
+    /** Marks a consumable fulfilled, once the game has delivered it: `ok`
+     *  once Wavedash won't hand it over again (fulfilled now or before, or
+     *  gone: refunded before it was fulfilled). */
+    private async fulfill(purchaseId: string): Promise<void> {
+        let ok = false;
+        try {
+            if (!this.sdk.fulfillPurchase) throw new Error("no fulfillPurchase");
+            const response = await this.sdk.fulfillPurchase(purchaseId);
+            if (!response?.success) throw new Error(response?.message ?? "no answer");
+            ok = true;
+            if (response.data?.status === "NOT_FOUND") console.warn(`Wavedash: purchase ${purchaseId} not found (refunded?)`);
+        } catch (error) {
+            // Handed over again at the next launch, and fulfilled then.
+            console.warn(`Wavedash: purchase ${purchaseId} not fulfilled: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        this.emit("store", "fulfilled", { purchaseId, ok });
     }
 
     // MARK: - Achievements
