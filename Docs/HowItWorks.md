@@ -565,8 +565,9 @@ TestFlight shows nothing on iOS.
 The `GameKit` module answers a game's leaderboard code with Apple's
 signatures, on `GKLeaderboard.backend`: `PlayGamesLeaderboards`
 (`Sources/PlatformShim/PlayGamesLeaderboards.swift`), which a game installs
-at launch beside its achievements, or by default `LocalLeaderboards`, which
-has none. `LeaderboardsBackend` itself is in `PlatformServices`, so Apple
+at launch beside its achievements, on the web the page's store's
+(`PageLeaderboards`, where the page offers them: `Web/README.md`), or by
+default `LocalLeaderboards`, which has none. `LeaderboardsBackend` itself is in `PlatformServices`, so Apple
 builds share it (`PlatformGameCenter` puts GameKit behind it).
 
 `.toolkit(gameCenter:)` hands Play's leaderboards to the game's

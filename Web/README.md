@@ -181,13 +181,15 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
 ## Stores and game services
 
 A store that sells browser games puts its own page around the game and
-offers it purchases and achievements through its SDK. The page hands them to
-`boot` as its services (`Host/src/services.ts`), and the game's managers find
-them as they find Google Play on Android: `AndroidPlatformServices.install`
-(`.toolkit`) gives `StoreManager` a `PageBilling` and `GameCenterManager` a
-`PageAchievements` for the services the page offers, and leaves the rest as
-they are with no store (`NoBilling`, `LocalAchievements`). Leaderboards
-and the device's own services aren't offered through a page.
+offers it purchases, achievements and leaderboards through its SDK. The
+page hands them to `boot` as its services (`Host/src/services.ts`), and the
+game's managers find them as they find Google Play on Android:
+`AndroidPlatformServices.install` (`.toolkit`) gives `StoreManager` a
+`PageBilling`, and `GameCenterManager` a `PageAchievements` and a
+`PageLeaderboards`, for the services the page offers, and leaves the rest
+as they are with no store (`NoBilling`, `LocalAchievements`,
+`LocalLeaderboards`). The device's own services aren't offered through a
+page.
 
 ```html
 <script type="module">
@@ -219,6 +221,13 @@ the page's events. The calls and their answers, by service:
 | `achievements.start` | `signedIn {signedIn, player: {id, name}}`, and again whenever the player changes |
 | `achievements.load {request}` | `loaded {request, achieved}`: the percentage the store holds for each achievement, by the game's IDs |
 | `achievements.report {request, progress, banners}` | `reported {request, ok}`, `ok` once the store has kept them all |
+| `leaderboards.submit {request, items: [{id, score, context}]}` | `submitted {request, ok, reason?}`, `ok` once every score has arrived |
+| `leaderboards.load {request, ids?}` | `loaded {request, ok, items: [{id, title}]}`: the leaderboards the store keeps, by the game's IDs |
+| `leaderboards.scores {request, id, timeSpan, collection, count}` | `scores {request, ok, reason?, items, local?, total?}`: the top `count` scores and the signed-in player's, each `{rank, score, context, time, playerId, name}` |
+
+A leaderboard call that fails says why where it can: `reason: "signedOut"`
+or `"unknown"` (a leaderboard the store doesn't keep). The store's own pages
+show the leaderboards, so the game has none to open.
 
 The page may send `owned` at any time (a purchase made from the store's own
 page while the game plays). Consumables aren't sold through a page yet.
@@ -248,7 +257,16 @@ entitlements, asked at the start, on a restore and after every purchase
 wherever it's made (`PurchaseCompleted`). Achievements are Wavedash's by
 the identifiers given, unlocked when the game reports 100% (Wavedash's have
 no progress); its achievements load a moment after the page and it drops
-what it's told until then, so loads and reports wait for them. Its frame
+what it's told until then, so loads and reports wait for them.
+Leaderboards are Wavedash's by the names given (`leaderboards: {id: {name,
+title?, ascending?}}`), each made the first time it's asked for
+(`getOrCreateLeaderboard`, a number with higher scores first unless
+`ascending`), keeping each player's best score (Game Center's context goes
+with it as metadata). A batch submits every score whose leaderboard is set
+up and then answers `"unknown"` if any wasn't. Wavedash lists all-time
+scores only, so a request for a day's or a week's fails. A leaderboard made by the team's own player in a
+playtest shows on the game's page; one made by any other player is hidden
+until the team shows it, so play the playtest once before publishing. Its frame
 opens no new windows, so a link is copied with Wavedash's notice
 (`copyLink`) rather than opened. It serves each build from an origin of its
 own, so the browser's saved data is gone with the next build: the saves go
@@ -376,11 +394,12 @@ names; the CI job's summary has the demo's sizes for each change.
   `waitUntilCompleted()` there fails the buffer with an error instead. Read
   the result from `addCompletedHandler` (another thread, with threads, can
   wait).
-- **Stores and game services but a page's.** Purchases and achievements come
+- **Stores and game services but a page's.** Purchases, achievements and
+  leaderboards come
   only from a store's page around the game
   ([Stores and game services](#stores-and-game-services)), and saves reach a
-  cloud only through one; there are no leaderboards, and elsewhere the
-  managers find no service, as on a device without one.
+  cloud only through one; elsewhere the managers find no service, as on a
+  device without one.
 - **The clipboard's contents.** A page reads the clipboard only from a
   paste, which a text field takes as typed text.
 

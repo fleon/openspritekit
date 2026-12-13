@@ -11,6 +11,7 @@
 //         services: wavedash({
 //             products: { "com.example.game.fullgame": { content: "full-game", price: "$9.99" } },
 //             achievements: { "com.example.game.achievement.first": "FIRST" },
+//             leaderboards: { "com.example.game.leaderboard.score": { name: "score", title: "Score" } },
 //         }),
 //     });
 //
@@ -30,6 +31,12 @@
 // with the next build, and the cloud's copy is what the next build starts
 // from. A player not signed in keeps the browser's copy alone.
 //
+// Leaderboards are Wavedash's by the names given, each made the first time
+// it's asked for (`getOrCreateLeaderboard`: made by the team's own player in
+// a playtest, it shows on the game's page; made by anyone else, it's
+// hidden until the team shows it), each keeping a player's best score. Its
+// game page shows them; the game only submits, and may load them.
+//
 // Achievements unlock once the game reports them at 100%: Wavedash's have no
 // progress. Its stats and achievements load a moment after the page does,
 // and until then it drops what it's told, so loads and reports wait for
@@ -38,6 +45,15 @@
 import type { PageServices, ServiceEmit } from "./services.js";
 
 /** What this needs of Wavedash's SDK (`@wvdsh/sdk-js`'s `WavedashSDK`). */
+interface WavedashLeaderboard { id: string; name?: string; totalEntries?: number }
+interface WavedashEntry {
+    userId?: string;
+    username?: string;
+    score?: number;
+    globalRank?: number;
+    timestamp?: number;
+    metadata?: Record<string, unknown>;
+}
 interface WavedashResponse<T> { success: boolean; data?: T; message?: string }
 interface WavedashPurchase { contentIdentifier?: string; type?: string; purchasedAt?: number | string }
 interface WavedashSDK {
@@ -53,11 +69,18 @@ interface WavedashSDK {
     setAchievement(identifier: string, storeNow?: boolean): boolean;
     storeStats(): boolean;
     copyLink?(url: string): Promise<boolean>;
+    getOrCreateLeaderboard?(name: string, sortOrder: number, displayType: number): Promise<WavedashResponse<WavedashLeaderboard>>;
+    uploadLeaderboardScore?(id: string, score: number, keepBest: boolean, ugcId?: string, metadata?: Record<string, number>):
+        Promise<WavedashResponse<unknown>>;
+    listLeaderboardEntries?(id: string, offset: number, limit: number, friendsOnly?: boolean): Promise<WavedashResponse<WavedashEntry[]>>;
+    getMyLeaderboardEntries?(id: string): Promise<WavedashResponse<WavedashEntry[]>>;
     writeLocalFile?(path: string, data: Uint8Array): Promise<boolean>;
     readLocalFile?(path: string): Promise<Uint8Array | null>;
     uploadRemoteFile?(path: string): Promise<WavedashResponse<string>>;
     downloadRemoteFile?(path: string): Promise<WavedashResponse<string>>;
 }
+
+export interface WavedashBoard { name: string; title?: string; ascending?: boolean }
 
 export interface WavedashOptions {
     /** Each product the game sells, by its store ID: the content identifier
@@ -67,6 +90,10 @@ export interface WavedashOptions {
     /** Each achievement's Wavedash identifier, by the game's ID. One left
      *  out is never sent. */
     achievements?: Record<string, string>;
+    /** Each leaderboard's Wavedash name, by the game's ID, its title (for a
+     *  game that lists them), and whether a lower score ranks higher. A
+     *  score for one left out is never sent; the others in its batch are. */
+    leaderboards?: Record<string, WavedashBoard>;
     /** Keeps the game's saved data in the player's Wavedash cloud saves
      *  (default true): the only copy that outlives a build, since Wavedash
      *  serves each build from an origin of its own. */
@@ -98,15 +125,20 @@ class WavedashServices implements PageServices {
     private emit: ServiceEmit = () => {};
     private readonly products: Record<string, { content: string; price: string }>;
     private readonly achievements: Record<string, string>;
+    private readonly leaderboards: Record<string, WavedashBoard>;
+    /** Each leaderboard's Wavedash ID, by its name, once asked for. */
+    private readonly boardIDs = new Map<string, Promise<string>>();
     /** When each product was bought, as purchases this session said. */
     private readonly dates: Record<string, number> = {};
 
     constructor(private readonly sdk: WavedashSDK, private readonly options: WavedashOptions) {
         this.products = options.products ?? {};
         this.achievements = options.achievements ?? {};
+        this.leaderboards = sdk.getOrCreateLeaderboard ? options.leaderboards ?? {} : {};
         this.names = [
             ...(Object.keys(this.products).length ? ["store"] : []),
             ...(Object.keys(this.achievements).length ? ["achievements"] : []),
+            ...(Object.keys(this.leaderboards).length ? ["leaderboards"] : []),
         ];
         if (options.cloudSaves !== false && sdk.writeLocalFile && sdk.readLocalFile && sdk.uploadRemoteFile && sdk.downloadRemoteFile) {
             this.cloud = new WavedashCloud(sdk);
@@ -168,6 +200,15 @@ class WavedashServices implements PageServices {
             case "achievements.report":
                 void this.report(request, (args.progress ?? {}) as Record<string, number>);
                 break;
+            case "leaderboards.submit":
+                void this.submit(request, (args.items ?? []) as { id?: string; score?: number; context?: number }[]);
+                break;
+            case "leaderboards.load":
+                this.loadBoards(request, args.ids as string[] | undefined);
+                break;
+            case "leaderboards.scores":
+                void this.scores(request, String(args.id ?? ""), String(args.timeSpan ?? "allTime"), String(args.collection ?? "public"), Number(args.count ?? 0));
+                break;
         }
     }
 
@@ -218,6 +259,92 @@ class WavedashServices implements PageServices {
             }
         }
         this.emit("store", "purchased", { request, result });
+    }
+
+    // MARK: - Leaderboards
+
+    /** A leaderboard's Wavedash ID, made the first time it's asked for. */
+    private boardID(board: WavedashBoard): Promise<string> {
+        let id = this.boardIDs.get(board.name);
+        if (!id) {
+            // Sort order 0 ranks lower scores higher; display type 0 is a number.
+            id = this.sdk.getOrCreateLeaderboard!(board.name, board.ascending ? 0 : 1, 0).then((response) => {
+                if (!response?.success || !response.data?.id) throw new Error(response?.message ?? "no leaderboard");
+                return response.data.id;
+            });
+            // A failure is asked again next time.
+            id.catch(() => this.boardIDs.delete(board.name));
+            this.boardIDs.set(board.name, id);
+        }
+        return id;
+    }
+
+    /** Why a leaderboard call failed, as `PageLeaderboards` reads it. */
+    private failure(error: unknown): string {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`Wavedash: leaderboard: ${message}`);
+        return /sign|auth|logged/i.test(message) ? "signedOut" : "failed";
+    }
+
+    private async submit(request: number, items: { id?: string; score?: number; context?: number }[]): Promise<void> {
+        // The scores for the leaderboards it keeps go up, as Play's do, and a
+        // batch with any it doesn't keep then answers "unknown".
+        const known = items.filter((item) => item.id && this.leaderboards[item.id] && typeof item.score === "number");
+        if (!known.length) return this.emit("leaderboards", "submitted", { request, ok: false, reason: "unknown" });
+        try {
+            for (const item of known) {
+                const id = await this.boardID(this.leaderboards[item.id!]);
+                const metadata = item.context ? { context: item.context } : undefined;
+                const response = await this.sdk.uploadLeaderboardScore!(id, item.score!, true, undefined, metadata);
+                if (!response?.success) throw new Error(response?.message ?? "not submitted");
+            }
+            if (known.length !== items.length) return this.emit("leaderboards", "submitted", { request, ok: false, reason: "unknown" });
+            this.emit("leaderboards", "submitted", { request, ok: true });
+        } catch (error) {
+            this.emit("leaderboards", "submitted", { request, ok: false, reason: this.failure(error) });
+        }
+    }
+
+    private loadBoards(request: number, ids: string[] | undefined): void {
+        const items = Object.entries(this.leaderboards)
+            .filter(([id]) => !ids || ids.includes(id))
+            .map(([id, board]) => ({ id, title: board.title ?? board.name }));
+        this.emit("leaderboards", "loaded", { request, ok: true, items });
+    }
+
+    private async scores(request: number, gameID: string, timeSpan: string, collection: string, count: number): Promise<void> {
+        const board = this.leaderboards[gameID];
+        if (!board) return this.emit("leaderboards", "scores", { request, ok: false, reason: "unknown" });
+        // Wavedash keeps each player's best of all time and can't list a
+        // day's or a week's: a failure, rather than all-time scores shown as
+        // today's.
+        if (timeSpan !== "allTime") {
+            console.warn(`Wavedash: leaderboard: no ${timeSpan} scores, only all-time ones`);
+            return this.emit("leaderboards", "scores", { request, ok: false, reason: "failed" });
+        }
+        const score = (entry: WavedashEntry) => ({
+            rank: entry.globalRank ?? 0,
+            score: entry.score ?? 0,
+            context: typeof entry.metadata?.context === "number" ? entry.metadata.context : 0,
+            time: entry.timestamp ?? 0,
+            playerId: entry.userId ?? "",
+            name: entry.username ?? "",
+        });
+        try {
+            const id = await this.boardID(board);
+            const friends = collection === "friends";
+            const [top, mine] = await Promise.all([
+                count > 0 && this.sdk.listLeaderboardEntries ? this.sdk.listLeaderboardEntries(id, 0, count, friends) : undefined,
+                this.sdk.getMyLeaderboardEntries?.(id),
+            ]);
+            if (top && !top.success) throw new Error(top.message ?? "no scores");
+            const local = mine?.success && mine.data?.length ? score(mine.data[0]) : undefined;
+            this.emit("leaderboards", "scores", {
+                request, ok: true, items: (top?.data ?? []).map(score), ...(local ? { local } : {}),
+            });
+        } catch (error) {
+            this.emit("leaderboards", "scores", { request, ok: false, reason: this.failure(error) });
+        }
     }
 
     // MARK: - Achievements
