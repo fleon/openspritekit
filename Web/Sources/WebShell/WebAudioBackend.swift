@@ -4,8 +4,9 @@ import PlatformServices
 import ShellCore
 
 /// `AudioBackend` in a browser: the page's Web Audio (`Host/src/audio.ts`)
-/// decodes the game's own files (the same `.wav` sounds and `.m4a`
-/// soundtrack the Apple build bundles, at `AudioPaths`) and plays them.
+/// decodes the game's own files (the sounds and soundtrack the Apple build
+/// bundles, at `AudioPaths`: a sound in any container a browser decodes,
+/// `.wav`, `.mp3`, `.m4a` or `.ogg`) and plays them.
 /// Everything here is bookkeeping: which file a name is, and what the
 /// game asked for.
 ///
@@ -13,35 +14,35 @@ import ShellCore
 /// presses a key: what's asked before then starts on that gesture.
 public final class WebAudioBackend: AudioBackend {
     private var soundVolume: Float = 1
-    private var prepared: Set<String> = []
+    /// Each sound prepared, by name: the file it is.
+    private var prepared: [String: String] = [:]
 
     public init() {}
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {
         soundVolume = volume
         var loaded = 0
-        for name in names where !prepared.contains(name) {
-            let path = AudioPaths.sound(name)
-            guard FileManager.default.fileExists(atPath: path) else {
+        for name in names where prepared[name] == nil {
+            guard let path = AudioPaths.decodedSoundCandidates(name).first(where: { FileManager.default.fileExists(atPath: $0) }) else {
                 Log.error("no sound \(name) in the game's files")
                 continue
             }
             Self.withPath(path) { ska_web_audio_load($0, $1) }
-            prepared.insert(name)
+            prepared[name] = path
             loaded += 1
         }
         Log.info("audio: \(loaded) sounds")
     }
 
     public func play(sound name: String, rate: Float) {
-        guard prepared.contains(name) else { return }
-        Self.withPath(AudioPaths.sound(name)) { ska_web_audio_play($0, $1, rate, soundVolume, 0) }
+        guard let path = prepared[name] else { return }
+        Self.withPath(path) { ska_web_audio_play($0, $1, rate, soundVolume, 0) }
     }
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
-        guard prepared.contains(name) else { return nil }
+        guard let path = prepared[name] else { return nil }
         var voice: Int32 = 0
-        Self.withPath(AudioPaths.sound(name)) { voice = ska_web_audio_play($0, $1, rate, soundVolume, looping ? 1 : 0) }
+        Self.withPath(path) { voice = ska_web_audio_play($0, $1, rate, soundVolume, looping ? 1 : 0) }
         return voice > 0 ? AudioVoice(id: Int(voice)) : nil
     }
 
@@ -50,9 +51,9 @@ public final class WebAudioBackend: AudioBackend {
     }
 
     public func duration(ofSound name: String) -> TimeInterval? {
-        guard prepared.contains(name) else { return nil }
+        guard let path = prepared[name] else { return nil }
         var seconds: Double = -1
-        Self.withPath(AudioPaths.sound(name)) { seconds = ska_web_audio_duration($0, $1) }
+        Self.withPath(path) { seconds = ska_web_audio_duration($0, $1) }
         return seconds >= 0 ? seconds : nil
     }
 

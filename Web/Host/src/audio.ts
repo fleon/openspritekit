@@ -1,6 +1,7 @@
 // The game's sound through Web Audio (`WebAudioBackend` in the module asks,
-// through the game's worker): its own `.wav` sounds and `.m4a` soundtrack,
-// decoded by the browser. The page keeps the pack's audio for it, as a
+// through the game's worker): its own sounds and soundtrack, in whichever
+// container it ships them (`.wav`, `.mp3`, `.m4a`, `.ogg`), decoded by the
+// browser. The page keeps the pack's audio for it, as a
 // worker has no Web Audio.
 //
 // A browser lets a page make sound only after the player's first touch or
