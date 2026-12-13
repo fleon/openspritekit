@@ -281,28 +281,29 @@ class WavedashServices implements PageServices {
         const product = this.products[productID];
         let result = "failed";
         if (product) {
+            // A consumable bought is handed over when PurchaseCompleted says,
+            // before the purchase's answer, so the game has delivered it once
+            // `purchase` returns. Its waiter goes however the paywall ends, so
+            // a later purchase of the same pack never resolves a stale one.
+            const handed = product.consumable ? this.nextConsumable(product.content) : undefined;
             try {
-                // A consumable bought is handed over when PurchaseCompleted
-                // says, before the purchase's answer, so the game has
-                // delivered it once `purchase` returns.
-                const handed = product.consumable ? this.nextConsumable(product.content) : undefined;
                 const response = await this.sdk.triggerPaywall(product.content);
                 if (response?.success && response.data && handed) {
                     await Promise.race([handed.promise, sleep(consumableWait)]);
-                    handed.cancel();
                     result = "purchased";
                 } else if (response?.success && response.data) {
                     this.dates[productID] ??= Date.now();
                     await this.refreshOwned([productID]);
                     result = "purchased";
                 } else if (response?.success) {
-                    handed?.cancel();
                     result = "cancelled";
                 } else {
                     console.warn(`Wavedash: the paywall for ${product.content} failed: ${response?.message ?? "no answer"}`);
                 }
             } catch (error) {
                 console.warn(`Wavedash: the paywall for ${product.content} failed: ${error instanceof Error ? error.message : String(error)}`);
+            } finally {
+                handed?.cancel();
             }
         }
         this.emit("store", "purchased", { request, result });
