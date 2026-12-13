@@ -125,7 +125,7 @@ jobs:
           for isolated in 1 0; do
             out="out/isolated-$isolated"
             status=0
-            CAPTURE_ISOLATED=$isolated node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" "$out" -- -Music tone -Fetch '{origin}/echo' > "$out.txt" 2>&1 || status=$?
+            CAPTURE_ISOLATED=$isolated node Web/Scripts/capture.mjs "$RUNNER_TEMP/web" "$out" -- -Music tone -Fetch '{origin}/echo' -CopyRegionCheck > "$out.txt" 2>&1 || status=$?
             cat "$out.txt" "$out/console.log"
             [ "$status" = 0 ]
             [ -s "$out/frame.png" ]
@@ -134,6 +134,8 @@ jobs:
             grep -q "audio: audio/Music/tone.m4a decoded" "$out/console.log"
             # A POST through URLSession, answered by the page's server.
             grep -q 'demo: fetched 200, .*"method":"POST","body":"{\\"demo\\":true}"' "$out/console.log"
+            # A texture's region copied whole with GL's scissor on (`CopyRegionCheck`).
+            grep -q "copy region check: all 16 pixels copied" "$out/console.log"
           done
       - name: Size
         if: always()

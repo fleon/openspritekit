@@ -126,7 +126,7 @@ jobs:
           mkdir -p out
           cd "$bin"
           status=0
-          timeout 300 ./DesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/frame.png" -QuitAfter 60 \
+          timeout 300 ./DesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/frame.png" -QuitAfter 60 -CopyRegionCheck \
             > "$GITHUB_WORKSPACE/out/demo.log" 2>&1 || status=$?
           cat "$GITHUB_WORKSPACE/out/demo.log"
           echo "exit status $status"
@@ -134,6 +134,8 @@ jobs:
           # Under ANGLE's Direct3D 11 backend programs link on the frame
           # thread (`SceneRenderer`).
           grep -q "programs build on the frame thread: ANGLE over Direct3D 11" "$GITHUB_WORKSPACE/out/demo.log"
+          # A texture's region copied whole with GL's scissor on (`CopyRegionCheck`).
+          grep -q "copy region check: all 16 pixels copied" "$GITHUB_WORKSPACE/out/demo.log"
       # The soundtrack's decoder (Media Foundation), without an audio device.
       - name: Decode a music file
         run: |

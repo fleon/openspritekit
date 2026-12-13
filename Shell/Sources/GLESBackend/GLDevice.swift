@@ -124,11 +124,21 @@ public nonisolated final class GLDevice: RenderDevice {
         let complete = glCheckFramebufferStatus(GLenum(GL_READ_FRAMEBUFFER)) == GLenum(GL_FRAMEBUFFER_COMPLETE)
             && glCheckFramebufferStatus(GLenum(GL_DRAW_FRAMEBUFFER)) == GLenum(GL_FRAMEBUFFER_COMPLETE)
         if complete {
+            // A blit is scissored like a draw, and a copy is asked for in the
+            // middle of one: the first draw of a shaded sprite cuts its image
+            // out (`ResourceCache.cutOut`), and if that draw is a band of an
+            // effect's blur, the band's scissor is on. Only the part of the
+            // copy inside it would be written, the rest left clear, and the
+            // cut-out is kept: the image drew as nothing from then on.
+            var scissored: GLint = 0
+            glGetIntegerv(GLenum(GL_SCISSOR_TEST), &scissored)
+            if scissored != 0 { glDisable(GLenum(GL_SCISSOR_TEST)) }
             glBlitFramebuffer(
                 GLint(x), GLint(y), GLint(x + width), GLint(y + height),
                 0, 0, GLint(width), GLint(height),
                 GLbitfield(GL_COLOR_BUFFER_BIT), GLenum(GL_NEAREST)
             )
+            if scissored != 0 { glEnable(GLenum(GL_SCISSOR_TEST)) }
         }
         glBindFramebuffer(GLenum(GL_FRAMEBUFFER), GLuint(bound))
         glDeleteFramebuffers(2, &framebuffers)
