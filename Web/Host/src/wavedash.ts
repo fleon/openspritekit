@@ -47,7 +47,8 @@
 // game page shows them; the game only submits, and may load them.
 //
 // Achievements unlock once the game reports them at 100%: Wavedash's have no
-// progress. Its stats and achievements load a moment after the page does,
+// progress. The achievements service also says who the player is, which a
+// game with none may ask for alone (`player: true`). Its stats and achievements load a moment after the page does,
 // and until then it drops what it's told, so loads and reports wait for
 // them.
 
@@ -113,6 +114,11 @@ export interface WavedashOptions {
      *  game that lists them), and whether a lower score ranks higher. A
      *  score for one left out is never sent; the others in its batch are. */
     leaderboards?: Record<string, WavedashBoard>;
+    /** Offers the Wavedash player as the game's signed-in player (its
+     *  achievements service, `signedIn`) even with no achievements: for a
+     *  game that keys its own server's accounts on its games service's
+     *  player, as on Game Center and Play Games. Implied by achievements. */
+    player?: boolean;
     /** Keeps the game's saved data in the player's Wavedash cloud saves
      *  (default true): the only copy that outlives a build, since Wavedash
      *  serves each build from an origin of its own. */
@@ -164,7 +170,7 @@ class WavedashServices implements PageServices {
         this.leaderboards = sdk.getOrCreateLeaderboard ? options.leaderboards ?? {} : {};
         this.names = [
             ...(Object.keys(this.products).length ? ["store"] : []),
-            ...(Object.keys(this.achievements).length ? ["achievements"] : []),
+            ...(Object.keys(this.achievements).length || options.player ? ["achievements"] : []),
             ...(Object.keys(this.leaderboards).length ? ["leaderboards"] : []),
         ];
         if (options.cloudSaves !== false && sdk.writeLocalFile && sdk.readLocalFile && sdk.uploadRemoteFile && sdk.downloadRemoteFile) {
