@@ -9,6 +9,10 @@ nonisolated public enum AudioPaths {
     /// AAC in `.m4a`, MP3 or Ogg.
     public static let musicExtensions = ["m4a", "mp3", "ogg"]
     public static let soundExtension = "wav"
+    /// The containers a sound effect may come in where the player decodes
+    /// any of them (a browser's Web Audio), the first one found winning:
+    /// WAV, then MP3, AAC in `.m4a` and Ogg, as a game ships them.
+    public static let decodedSoundExtensions = [soundExtension, "mp3", "m4a", "ogg"]
 
     /// Where `name` may be, in the order to look.
     public static func musicCandidates(_ name: String) -> [String] {
@@ -16,6 +20,16 @@ nonisolated public enum AudioPaths {
     }
 
     public static func sound(_ name: String) -> String {
-        "\(root)/SFX/\(name).\(soundExtension)"
+        sound(name, extension: soundExtension)
+    }
+
+    public static func sound(_ name: String, extension ext: String) -> String {
+        "\(root)/SFX/\(name).\(ext)"
+    }
+
+    /// Where `name` may be, in the order to look, for a player that decodes
+    /// every container in `decodedSoundExtensions`.
+    public static func decodedSoundCandidates(_ name: String) -> [String] {
+        decodedSoundExtensions.map { sound(name, extension: $0) }
     }
 }

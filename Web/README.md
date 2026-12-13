@@ -149,7 +149,9 @@ pixel density and follows it as it resizes. A point is a CSS pixel.
   usage, as UIKit's do; Escape is Back. A text field raises a phone's
   keyboard through a hidden field and takes what's typed or pasted.
   Gamepads with the standard mapping are GameController's extended gamepad.
-- **Sound** is Web Audio, decoding the game's own files. A browser lets a
+- **Sound** is Web Audio, decoding the game's own files: a sound effect
+  in `audio/SFX` may be `.wav`, `.mp3`, `.m4a` or `.ogg` (the first found,
+  in that order), as a soundtrack may. A browser lets a
   page play sound only after the player's first touch or key: what the game
   asks before then starts on that gesture.
 - **Networking.** `URLSession` and `URLRequest` (the runtime's
