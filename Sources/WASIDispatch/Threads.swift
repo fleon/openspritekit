@@ -132,6 +132,36 @@ private enum CurrentQueue {
     }
 }
 
+/// One `DispatchQueue.sync` call's work and its outcome, shared by the
+/// caller and the worker that runs it.
+private final class SyncJob<T>: @unchecked Sendable {
+    let condition = NSCondition()
+    /// Read only under `condition`.
+    var result: Result<T, Error>?
+    private var work: (() throws -> T)?
+
+    init(_ work: @escaping () throws -> T) {
+        self.work = work
+    }
+
+    /// Runs the work, lets go of it, and only then wakes the caller.
+    func run() {
+        let outcome = take()
+        condition.lock()
+        result = outcome
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// The work's outcome, with the last reference to it gone on return.
+    @inline(never)
+    private func take() -> Result<T, Error> {
+        let work = self.work!
+        self.work = nil
+        return Result { try work() }
+    }
+}
+
 /// A blocking wait on a condition, until `done` holds or `deadline` passes;
 /// whether it held.
 private func wait(on condition: NSCondition, until deadline: DispatchTime? = nil, _ done: () -> Bool) -> Bool {
@@ -368,18 +398,14 @@ public final class DispatchQueue: @unchecked Sendable {
     public func sync<T>(execute work: () throws -> T) rethrows -> T {
         if kind == .global || isCurrent { return try work() }
         return try withoutActuallyEscaping(work) { work in
-            let condition = NSCondition()
-            var result: Result<T, Error>?
-            nonisolated(unsafe) let run = work
-            enqueue {
-                let outcome = Result { try run() }
-                condition.lock()
-                result = outcome
-                condition.broadcast()
-                condition.unlock()
-            }
-            _ = WASIDispatch.wait(on: condition) { result != nil }
-            return try result!.get()
+            // The queue's block reaches `work` only through the job, which
+            // lets go of it before the caller wakes: the worker may release
+            // the block itself only after that, and `withoutActuallyEscaping`
+            // traps if `work` is still held when this returns.
+            let job = SyncJob(work)
+            enqueue { job.run() }
+            _ = WASIDispatch.wait(on: job.condition) { job.result != nil }
+            return try job.result!.get()
         }
     }
 
