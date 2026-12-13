@@ -132,8 +132,6 @@ private enum CurrentQueue {
     }
 }
 
-/// A blocking wait on a condition, until `done` holds or `deadline` passes;
-/// whether it held.
 /// One `DispatchQueue.sync` call's work and its outcome, shared by the
 /// caller and the worker that runs it.
 private final class SyncJob<T>: @unchecked Sendable {
@@ -164,6 +162,8 @@ private final class SyncJob<T>: @unchecked Sendable {
     }
 }
 
+/// A blocking wait on a condition, until `done` holds or `deadline` passes;
+/// whether it held.
 private func wait(on condition: NSCondition, until deadline: DispatchTime? = nil, _ done: () -> Bool) -> Bool {
     condition.lock()
     defer { condition.unlock() }
