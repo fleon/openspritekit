@@ -113,9 +113,13 @@ struct PageDecodesTests {
         #expect(!decodes.isWaiting(1))
         _ = decodes.take(9)
         #expect(loader.count(9) == 1)
-        // Taken, it's no longer kept: the next pages push the oldest out.
+        // Taken, it's no longer kept: decoded again (the context gone), the
+        // next pages push it out as the oldest.
+        decodes.forgetResident()
+        await Task.detached { decodes.decode([9]) }.value
+        #expect(decodes.isWaiting(9))
         await Task.detached { decodes.decode([5, 6, 7]) }.value
-        #expect(!decodes.isWaiting(2))
+        #expect(!decodes.isWaiting(9))
     }
 
     @Test("Threads preloading and taking at once each page decode once")
