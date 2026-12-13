@@ -91,8 +91,8 @@ export interface WavedashOptions {
      *  out is never sent. */
     achievements?: Record<string, string>;
     /** Each leaderboard's Wavedash name, by the game's ID, its title (for a
-     *  game that lists them), and whether a lower score ranks higher. One
-     *  left out is never sent. */
+     *  game that lists them), and whether a lower score ranks higher. A
+     *  score for one left out is never sent; the others in its batch are. */
     leaderboards?: Record<string, WavedashBoard>;
     /** Keeps the game's saved data in the player's Wavedash cloud saves
      *  (default true): the only copy that outlives a build, since Wavedash
@@ -207,7 +207,7 @@ class WavedashServices implements PageServices {
                 this.loadBoards(request, args.ids as string[] | undefined);
                 break;
             case "leaderboards.scores":
-                void this.scores(request, String(args.id ?? ""), String(args.collection ?? "public"), Number(args.count ?? 0));
+                void this.scores(request, String(args.id ?? ""), String(args.timeSpan ?? "allTime"), String(args.collection ?? "public"), Number(args.count ?? 0));
                 break;
         }
     }
@@ -287,10 +287,10 @@ class WavedashServices implements PageServices {
     }
 
     private async submit(request: number, items: { id?: string; score?: number; context?: number }[]): Promise<void> {
+        // The scores for the leaderboards it keeps go up, as Play's do, and a
+        // batch with any it doesn't keep then answers "unknown".
         const known = items.filter((item) => item.id && this.leaderboards[item.id] && typeof item.score === "number");
-        if (known.length !== items.length || !known.length) {
-            return this.emit("leaderboards", "submitted", { request, ok: false, reason: "unknown" });
-        }
+        if (!known.length) return this.emit("leaderboards", "submitted", { request, ok: false, reason: "unknown" });
         try {
             for (const item of known) {
                 const id = await this.boardID(this.leaderboards[item.id!]);
@@ -298,6 +298,7 @@ class WavedashServices implements PageServices {
                 const response = await this.sdk.uploadLeaderboardScore!(id, item.score!, true, undefined, metadata);
                 if (!response?.success) throw new Error(response?.message ?? "not submitted");
             }
+            if (known.length !== items.length) return this.emit("leaderboards", "submitted", { request, ok: false, reason: "unknown" });
             this.emit("leaderboards", "submitted", { request, ok: true });
         } catch (error) {
             this.emit("leaderboards", "submitted", { request, ok: false, reason: this.failure(error) });
@@ -311,9 +312,16 @@ class WavedashServices implements PageServices {
         this.emit("leaderboards", "loaded", { request, ok: true, items });
     }
 
-    private async scores(request: number, gameID: string, collection: string, count: number): Promise<void> {
+    private async scores(request: number, gameID: string, timeSpan: string, collection: string, count: number): Promise<void> {
         const board = this.leaderboards[gameID];
         if (!board) return this.emit("leaderboards", "scores", { request, ok: false, reason: "unknown" });
+        // Wavedash keeps each player's best of all time and can't list a
+        // day's or a week's: a failure, rather than all-time scores shown as
+        // today's.
+        if (timeSpan !== "allTime") {
+            console.warn(`Wavedash: leaderboard: no ${timeSpan} scores, only all-time ones`);
+            return this.emit("leaderboards", "scores", { request, ok: false, reason: "failed" });
+        }
         const score = (entry: WavedashEntry) => ({
             rank: entry.globalRank ?? 0,
             score: entry.score ?? 0,

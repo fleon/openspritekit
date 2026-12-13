@@ -262,7 +262,9 @@ Leaderboards are Wavedash's by the names given (`leaderboards: {id: {name,
 title?, ascending?}}`), each made the first time it's asked for
 (`getOrCreateLeaderboard`, a number with higher scores first unless
 `ascending`), keeping each player's best score (Game Center's context goes
-with it as metadata). A leaderboard made by the team's own player in a
+with it as metadata). A batch submits every score whose leaderboard is set
+up and then answers `"unknown"` if any wasn't. Wavedash lists all-time
+scores only, so a request for a day's or a week's fails. A leaderboard made by the team's own player in a
 playtest shows on the game's page; one made by any other player is hidden
 until the team shows it, so play the playtest once before publishing. Its frame
 opens no new windows, so a link is copied with Wavedash's notice
