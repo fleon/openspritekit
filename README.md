@@ -1,6 +1,19 @@
 # OpenSpriteKit
 
-**Take your SpriteKit game beyond Apple's platforms without rewriting it.**
+**Your SpriteKit game on Android, Windows and the web, from the same Swift
+sources, without rewriting it.**
+
+OpenSpriteKit answers `import SpriteKit`, `import UIKit` and
+`import CoreGraphics` with its own Swift implementation, so the code you
+ship on iPhone, iPad, Apple TV and the Mac builds for every other platform
+as it is: no engine to port to, no second codebase to keep in step.
+
+| Platform | Draws with | Stores and game services | Where it stands |
+| --- | --- | --- | --- |
+| **Android** | OpenGL ES 3 through SDL3 | Play Billing, Play Games, Saved Games | Shipping: every game below is on Google Play |
+| **Windows** | OpenGL ES 3 through SDL3 and ANGLE (Direct3D 11) | None yet: local achievements, no purchases | New: a game's art, text, music and sound, saves, mouse, keyboard, gamepads and full screen |
+| **Web** | WebGL 2 in a worker, the game as WebAssembly | A store's page around the game (Wavedash's first) | New: a game in any current browser, on any static host, with threads where the page allows them |
+| **iPhone, iPad, Apple TV, Mac** | Apple's own SpriteKit | StoreKit, GameKit, iCloud | Untouched: the toolkit builds against Apple's frameworks |
 
 ## Games built using OpenSpriteKit
 
@@ -41,21 +54,25 @@
 
 Shipped a game with OpenSpriteKit? Open a pull request to add it here.
 
-I make SpriteKit games, and I wanted them on Android without rewriting them
-in another engine. OpenSpriteKit is how I got there: a Swift runtime that
-answers `import SpriteKit`, `import UIKit` and `import CoreGraphics` with its
-own implementation, so a game's sources compile for Android (and now Windows
-and the web) as they are. It draws with OpenGL ES 3 through SDL3 (WebGL 2 in
-a browser, `Web/`), and puts Google Play's billing, games services and saved
-games behind the same Apple-shaped APIs your managers already call.
+I make SpriteKit games, and I wanted them everywhere players are without
+rewriting them in another engine. OpenSpriteKit is how I got there. It
+started with Android; Windows and the web came next, and they came cheaply,
+because the runtime was never about Android. One renderer, written against
+OpenGL ES 3, draws every platform: SDL3's context on a phone, ANGLE's over
+Direct3D on Windows, and WebGL 2 (which is GLES 3 under another name) in a
+browser. Around it, each platform gets a thin shell of its own (`Shell/`
+for Android, `Desktop/` for Windows, `Web/` for the browser) that opens the
+window, runs the frames and hands the game its input, and the same
+Apple-shaped APIs your managers already call reach whatever store the
+platform has.
 
 To be clear about what that means: this isn't all of SpriteKit or UIKit
 redone. It's a thin layer over the parts my games use. Where Apple leans on
-a huge framework, I reached for the platform's own equivalent instead: AAC
-and MP3 music decode through the NDK's MediaCodec on Android and WebAudio in
-a browser, and video on the web is still a work in progress. The goal was
-to get my games running everywhere, not parity with Apple. If your game
-leans on something mine don't, you'll probably hit a gap
+a huge framework, I reached for the platform's own equivalent instead: music
+decodes through MediaCodec on Android, Media Foundation on Windows and Web
+Audio in a browser, and video on the web is still a work in progress. The
+goal was to get my games running everywhere, not parity with Apple. If your
+game leans on something mine don't, you'll probably hit a gap
 ([what isn't here](Docs/HowItWorks.md#what-isnt-here)), and filling it is
 part of the deal.
 
@@ -63,9 +80,9 @@ Next to the runtime sits a toolkit (`Platform/`): the boilerplate every one
 of my games ended up writing for itself (audio, in-app purchases, Game
 Center, synced saves, focus and gamepads, display settings, sprite and text
 helpers), as small libraries you link one at a time. They build against
-Apple's own frameworks on iPhone, iPad, Apple TV and the Mac, and against
-the runtime everywhere else, so a game gets its purchases, achievements and
-saves on both stores from one set of calls. They're useful in a game that
+Apple's own frameworks on Apple's platforms and against the runtime
+everywhere else, so a game gets its purchases, achievements and saves from
+one set of calls on every store it's in. They're useful in a game that
 never leaves Apple's platforms, too.
 
 It's open source under the MIT license, and contributions are very welcome.
@@ -115,15 +132,22 @@ Writing that in Swift kept every subclass compiling as it was.
 - **Text that looks like Apple's.** HarfBuzz shaping and FreeType
   rasterising, matched to Core Text's metrics: bidirectional text, Arabic,
   Thai, CJK, emoji and attributed strings.
-- **Google Play behind Apple's APIs.** StoreKit-shaped purchases on Play
-  Billing, GameKit-shaped achievements and leaderboards on Play Games,
-  `NSUbiquitousKeyValueStore` on Saved Games, sharing, haptics and in-app
-  review.
+- **One renderer everywhere.** The same GLES 3 renderer draws on Android,
+  on Windows (through ANGLE) and in a browser (WebGL 2), so a scene that
+  looks right on one looks right on all of them.
+- **Each platform's stores behind Apple's APIs.** StoreKit-shaped purchases,
+  GameKit-shaped achievements and leaderboards, and
+  `NSUbiquitousKeyValueStore`: on Play Billing, Play Games and Saved Games
+  on Android, and on a store's page around the game on the web. Sharing,
+  haptics and in-app review where the platform has them.
+- **Input for every kind of device.** Touches on a phone; the mouse,
+  keyboard and gamepads on a desktop and in a browser, as the touches, keys
+  and controllers your game already handles.
 - **Measured against Apple.** Behaviour is checked against SpriteKit on a
-  Mac and pinned in host tests, so the Android build looks and moves like
-  the iOS one.
+  Mac and pinned in host tests, so every build looks and moves like the iOS
+  one.
 - **One build number, one product ID.** The Gradle app template reads the
-  Xcode project's version and uses the iOS bundle ID, so both stores stay in
+  Xcode project's version and uses the iOS bundle ID, so the stores stay in
   step.
 
 ## The toolkit (`Platform/`)
@@ -137,10 +161,10 @@ IDs, achievement IDs, constants), and the module does the rest.
 | `PlatformCore` | Geometry shorthands, timing curves and eased `SKAction`s, a node added at its z-position in one line, action keys as an enum, seeded randomness you can replay, a launch-argument reader for debug switches, notification observers removed together (`ObserverBag`), stepping through an enum's cases (`index`, `next()`, `previous()`) |
 | `PlatformSprite` | A texture cache and sprite helpers, path and label builders, colours, text and font handling, SVG paths drawn as icons, shape sprites without `SKShapeNode`, scenes built off the main thread behind a loading screen, a studio's launch splash, safe-area layout, localization, debug markers |
 | `PlatformAudio` | Sound effects, and a soundtrack that loops seamlessly, crossfades between tracks, ducks for a jingle, and follows only the game's music switch, whatever other apps play |
-| `PlatformStore` | In-app purchases (StoreKit 2, or Play Billing): products, entitlements, restores, promoted purchases |
-| `PlatformGameCenter` | Sign-in, achievements and leaderboards that catch up from saved progress (GameKit, or Play Games) |
-| `PlatformSync` | Saved data synced across a player's devices (iCloud's key-value store, or Play's Saved Games), with sets that merge instead of overwrite |
-| `PlatformInput` | Focus for the Apple TV remote, gamepads and the Mac's pointer; a pressable control base that follows a tap and takes focus; keyboard and Menu handling |
+| `PlatformStore` | In-app purchases (StoreKit 2, Play Billing, or a web store's page): products, entitlements, restores, promoted purchases |
+| `PlatformGameCenter` | Sign-in, achievements and leaderboards that catch up from saved progress (GameKit, Play Games, or a web store's page) |
+| `PlatformSync` | Saved data synced across a player's devices (iCloud's key-value store, Play's Saved Games, or a web store's cloud), with sets that merge instead of overwrite |
+| `PlatformInput` | Focus for the Apple TV remote, gamepads and a desktop's pointer; a pressable control base that follows a tap and takes focus; keyboard and Menu handling |
 | `PlatformDisplay` | Frame-rate and graphics settings, with an Auto mode that picks a render scale for the device |
 | `PlatformDevice` | Haptics, rating prompts at the right moment, play time |
 | `PlatformShare` | The share sheet, pasteboard, the App Store review page, feedback mail |
@@ -151,31 +175,39 @@ IDs, achievement IDs, constants), and the module does the rest.
 
 ## Getting started
 
-### Try the Android runtime
-
-You'll need a Mac (the host tests compare against Apple's frameworks) and:
-
-- Swift 6.4.2 from [swift.org](https://www.swift.org/install/) via
-  `swiftly` (Xcode's Swift can't cross-compile for Android), and the
-  `swift-6.4.2-RELEASE_android` SDK;
-- Android NDK r30 at `$ANDROID_NDK_HOME`, JDK 17, cmake and ninja.
+Every platform starts from the same place: the runtime's host tests on a Mac
+(they compare against Apple's frameworks), with Swift 6.4.2 from
+[swift.org](https://www.swift.org/install/) via `swiftly` (Xcode's Swift
+can't cross-compile).
 
 ```bash
 git clone https://github.com/fleon/openspritekit.git
 cd openspritekit
 swift test                                  # host tests: no device needed
+```
+
+A game then adds this repository as a submodule at `<game>/openspritekit`,
+and gives each platform a small Swift package of its own that links the
+game's `Source/` folders whole, plus a controller adopting `GameHost`. The
+controller is the same one on every platform; only the few lines that start
+the shell differ.
+
+### Android
+
+You'll need the `swift-6.4.2-RELEASE_android` SDK, Android NDK r30 at
+`$ANDROID_NDK_HOME`, JDK 17, cmake and ninja.
+
+```bash
 Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (building SDL, FreeType and HarfBuzz the first time)
 ```
 
-### Bring your game to Android
+For a game:
 
-1. Add this repository as a submodule at `<game>/openspritekit`.
-2. Copy `Templates/App/base` to `<game>/Android/App` and fill in its
+1. Copy `Templates/App/base` to `<game>/Android/App` and fill in its
    placeholders (`Templates/App/README.md` walks through them).
-3. Make a Swift package at `<game>/Android/Game` that links your game's
-   `Source/` folder, adds a controller adopting `GameHost`, and exports
-   `SDL_main`.
-4. Build your game's shell library (the first build in a checkout builds
+2. Make a Swift package at `<game>/Android/Game` that links your game's
+   `Source/`, adds your `GameHost` controller, and exports `SDL_main`.
+3. Build your game's shell library (the first build in a checkout builds
    SDL, FreeType and HarfBuzz for it), then the app:
 
    ```bash
@@ -184,6 +216,38 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
    ```
 
 [`Docs/UsingInAGame.md`](Docs/UsingInAGame.md) has each step in detail.
+
+### Web
+
+You'll need the Swift SDK for WebAssembly (the command is in
+[`Web/README.md`](Web/README.md#building)) and Node.
+
+```bash
+Web/Scripts/build.sh                        # the demo, into Web/out
+python3 -m http.server -d Web/out           # then open it in a browser
+```
+
+A game's web package is an executable that calls `Web.start(app:fonts:game:)`
+with its `GameHost` controller; `Web/Scripts/build.sh --release` builds it
+into one folder any static host can serve, with a loading screen while it
+downloads. [`Web/README.md`](Web/README.md) has the page, its options, the
+stores and threads.
+
+### Windows
+
+Built on Windows with Swift for Windows, and vcpkg's `sdl3`, `angle` and
+`zlib`; `Vendor/build.sh windows` builds FreeType and HarfBuzz.
+
+```bash
+swift build --package-path Desktop --product DesktopDemo \
+  -Xcc -I<vcpkg>/include -Xswiftc -L<vcpkg>/lib
+```
+
+A game's `main` calls `Desktop.start(app:fonts:game:)` with its `GameHost`
+controller, and finds its art, fonts and audio beside the executable, laid
+out as the APK's assets are. `Desktop/Package.swift` and
+[`.github/workflows/desktop.yml`](.github/workflows/desktop.yml) show the
+whole build.
 
 ### Use just the toolkit in an Apple game
 
@@ -201,11 +265,12 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
 | Page | What's in it |
 | --- | --- |
 | [Shared platform code](Docs/Platform.md) | Each toolkit module: Game Center, sharing, the store, audio, sprites and text, haptics, synced saved data, Android's wiring, input and focus, display settings, Spine rigs |
-| [Using it in a game](Docs/UsingInAGame.md) | The submodule, the game's Android package and controller, the `GameHost` contract, the build scripts, the toolchain |
+| [Using it in a game](Docs/UsingInAGame.md) | The submodule, the game's platform package and controller, the `GameHost` contract, the build scripts, the toolchain |
 | [How it works](Docs/HowItWorks.md) | The repository's layout, the draw list, SpriteKit's measured behaviour, the renderer, art and its packing, text and fonts, UIKit around the scene, the platform layer (Play Billing, Play Games, Saved Games, leaderboards), the shell, and what isn't here |
 | [Tooling](Docs/Tooling.md) | Emulators, devices, the memory guard, and the Google Play, strings, asset names, soundtrack loops, prices, Game Center definitions, screen captures, releases and signing tools |
 | [Testing](Docs/Testing.md) | Recipes for devices, simulators and emulators: recording, profiling, SpriteKit's quirks on Apple's GPU |
-| [`Web/README.md`](Web/README.md) | The runtime in a browser, on WebGL 2 |
+| [`Web/README.md`](Web/README.md) | The runtime in a browser: building a game for the web, the page, stores, threads, size |
+| [`Desktop/Package.swift`](Desktop/Package.swift) | The runtime on Windows: the desktop shell and how it builds |
 | [`AGENTS.md`](AGENTS.md) | Conventions for games built on the runtime |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Working on this repository |
 
@@ -213,7 +278,7 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
 
 - **Found a bug or a missing API?** Open an issue with the call involved
   and what you expected (for the runtime, what Apple does and what you see
-  on Android). A small scene that shows it is the best report.
+  on Android, Windows or the web). A small scene that shows it is the best report.
 - **Writing the same helper in every game?** It may belong in the toolkit:
   open an issue describing it.
 - **Want to fix it?** Pull requests are welcome; `CONTRIBUTING.md` has the
@@ -226,5 +291,5 @@ Scripts/check-android.sh arm64-v8a          # cross-compiles the runtime (buildi
 
 MIT, in `LICENSE`, except `Platform/Sources/PlatformRigs`, a port of the
 Spine Runtimes, which stays under the Spine Runtimes License (see
-`LICENSE`). Dependencies fetched at build time (SDL, FreeType, HarfBuzz)
+`LICENSE`). Dependencies fetched at build time (SDL, ANGLE, FreeType, HarfBuzz)
 keep their own licenses, and the test fonts carry theirs beside them.
