@@ -235,13 +235,19 @@ stores and threads.
 
 ### Windows
 
-Built on Windows with Swift for Windows, and vcpkg's `sdl3`, `angle` and
-`zlib`; `Vendor/build.sh windows` builds FreeType and HarfBuzz.
+Built on Windows with Swift for Windows, in Git Bash, with vcpkg's `sdl3`,
+`angle` and `zlib` for `x64-windows`:
 
 ```bash
-swift build --package-path Desktop --product DesktopDemo \
-  -Xcc -I<vcpkg>/include -Xswiftc -L<vcpkg>/lib
+Vendor/build.sh windows                     # FreeType and HarfBuzz, and their pkg-config file
+prefix=<vcpkg root>/x64-windows
+cp "$prefix/lib/libz.lib" "$prefix/lib/z.lib"   # zlib under the name the runtime links
+PKG_CONFIG_PATH="$(cygpath -m "$PWD/Vendor/out/windows/lib/pkgconfig")" \
+  swift build --package-path Desktop --product DesktopDemo \
+    -Xcc -I"$prefix/include" -Xswiftc -L"$prefix/lib"
 ```
+
+Copy vcpkg's DLLs from `$prefix/bin` beside the executable to run it.
 
 A game's `main` calls `Desktop.start(app:fonts:game:)` with its `GameHost`
 controller, and finds its art, fonts and audio beside the executable, laid
