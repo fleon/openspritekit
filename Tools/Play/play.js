@@ -24,16 +24,20 @@
 //                `product`, Monetization/iap/)
 //   datasafety   the Data Safety declaration (Compliance/data-safety.csv)
 //   release      an AAB (--aab) or APK (--apk) to --track (default
-//                internal). A testing track takes only a beta build
-//                (-P<game>.beta=true), production only a non-beta one, and
-//                production only ever as a draft the user rolls out in the
-//                Play Console. Testing tracks only: --rollout releases it
-//                completed, --also <track,…> copies it to more testing
-//                tracks (alpha is closed testing), and --send-for-review
-//                sends the edit for review. --name names the release;
+//                internal), production only ever as a draft the user
+//                rolls out in the Play Console. Testing tracks only:
+//                --rollout releases it completed, --also <track,…> copies
+//                it to more testing tracks (alpha is closed testing), and
+//                --send-for-review sends the edit for review. --name names the release;
 //                notes come from --notes <file> (cut to 500 characters at a
 //                line), else --notes-dir, else ReleaseNotes/<track>/, else
 //                ReleaseNotes/. --mapping <file> uploads an R8 mapping.
+//   promote      the release a testing track serves (--from, default
+//                alpha, closed testing) copied to production as a draft
+//                the user rolls out in the Play Console: the same build,
+//                version code and notes (--notes or --notes-dir replace
+//                them). --name picks the release on --from by its name
+//                when it serves more than one.
 //   tracks       what each track serves, and its testers
 //   versions     what Play has given out, read-only: every release on every
 //                track, the version codes of every uploaded bundle and APK,
@@ -55,8 +59,8 @@
 //   --prune            on the images step named alone: replace each gallery
 //                      the tree fills, deleting what's on Play but not in it
 //                      (without it the sync only adds)
-//   --without-hold     on a draft release (production, or a testing track
-//                      without --rollout), or the listing or images step
+//   --without-hold     on a draft release (production, a promotion, or a
+//                      testing track without --rollout), or the listing or images step
 //                      named alone: commit without holding the edit back,
 //                      for an app whose changes Play won't hold (it refuses
 //                      --changes-not-sent-for-review unless an update was
@@ -106,8 +110,6 @@ const SETTINGS = fs.existsSync(path.join(HERE, 'play.json')) ? JSON.parse(fs.rea
 const PACKAGE = SOURCE.package;
 const LISTINGS = SOURCE.listings ?? {};
 const DEFAULT_LANGUAGE = SOURCE.defaultLanguage ?? 'en-US';
-// The Gradle property a beta build takes, for the messages that say how to rebuild.
-const BETA = SETTINGS.betaProperty ?? 'game.beta';
 const README = path.relative(process.cwd(), path.resolve(HERE, SETTINGS.readme ?? 'README.md'));
 
 // gplay's metadata tree, built from listing.json each run (not committed).
@@ -123,7 +125,7 @@ const withoutHold = args.includes('--without-hold');
 const prune = args.includes('--prune');
 const usage = (why) => { console.error(why); process.exit(2); };
 if (offline && send) usage('--offline reads nothing from Play, so it can send nothing: drop one.');
-const STEPS = ['listing', 'images', 'screenshots', 'product', 'datasafety', 'release', 'tracks', 'versions', 'status'];
+const STEPS = ['listing', 'images', 'screenshots', 'product', 'datasafety', 'release', 'promote', 'tracks', 'versions', 'status'];
 const step = args.find((a) => STEPS.includes(a));
 const TRACK = option('--track', 'internal');
 const ARTIFACT = option('--aab') ?? option('--apk');
@@ -134,9 +136,9 @@ const SHOTS = option('--screenshots') ? path.resolve(option('--screenshots')) : 
 const HOLD = lib.commitFlags();
 // --without-hold goes with one step: a draft release (checked there), or the
 // listing or the images, which it then sends for review.
-const UNHELD = ['release', 'listing', 'images'];
-if (withoutHold && !UNHELD.includes(step)) usage('--without-hold goes with one step named alone: release (a draft), listing or images.');
-const LISTING_COMMIT = withoutHold && step !== 'release' ? lib.commitFlags({ withoutHold }) : HOLD;
+const UNHELD = ['release', 'promote', 'listing', 'images'];
+if (withoutHold && !UNHELD.includes(step)) usage('--without-hold goes with one step named alone: release (a draft), promote, listing or images.');
+const LISTING_COMMIT = withoutHold && ['listing', 'images'].includes(step) ? lib.commitFlags({ withoutHold }) : HOLD;
 // --prune replaces a gallery: the images step also deletes what's on Play in
 // a slot the tree fills but the tree doesn't hold (gplay's sync only adds,
 // so a new set would stack on the old one, past Play's eight).
@@ -476,13 +478,6 @@ function dataSafetyStep() {
 
 // --- release -------------------------------------------------------------
 
-// The beta switch an artifact was built with (build.json in its assets).
-function betaOf(artifact) {
-  const entry = artifact.endsWith('.aab') ? 'base/assets/build.json' : 'assets/build.json';
-  const run = spawnSync('unzip', ['-p', artifact, entry], { encoding: 'utf8' });
-  return run.status === 0 ? lib.betaIn(run.stdout) : null;
-}
-
 function nativeSymbolsOf(artifact) {
   if (!artifact.endsWith('.aab')) return null;
   const run = spawnSync('unzip', ['-Z1', artifact], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -491,8 +486,9 @@ function nativeSymbolsOf(artifact) {
 
 // The release notes directory: --notes <file> (cut to Play's 500
 // characters, in the default language), else --notes-dir, else
-// ReleaseNotes/<track>/, else ReleaseNotes/. Null when there are none.
-function notesDir() {
+// ReleaseNotes/<track>/, else ReleaseNotes/ (with `given`, only the first
+// two). Null when there are none.
+function notesDir({ given = false } = {}) {
   const file = option('--notes');
   if (file) {
     if (!fs.existsSync(file)) throw new Error(`No notes at ${file}.`);
@@ -502,7 +498,7 @@ function notesDir() {
     fs.writeFileSync(path.join(dir, `${DEFAULT_LANGUAGE}.txt`), notes + '\n');
     return dir;
   }
-  return [option('--notes-dir'), path.join(HERE, 'ReleaseNotes', TRACK), path.join(HERE, 'ReleaseNotes')]
+  return [option('--notes-dir'), ...(given ? [] : [path.join(HERE, 'ReleaseNotes', TRACK), path.join(HERE, 'ReleaseNotes')])]
     .filter(Boolean)
     .find((dir) => fs.existsSync(dir) && fs.readdirSync(dir).some((f) => f.endsWith('.txt'))) ?? null;
 }
@@ -526,14 +522,6 @@ function releaseStep() {
   if (forReview && !rollout) return refuse('--send-for-review sends a rolled-out release; pass --rollout with it.');
   if (withoutHold && (rollout || forReview)) return refuse('--without-hold is for a draft release only, not with --rollout or --send-for-review.');
   if (!fs.existsSync(ARTIFACT)) return refuse(`${ARTIFACT} is not there.`);
-  // A testing track takes a beta build, production a build of its own.
-  const beta = betaOf(ARTIFACT);
-  if (beta !== !production) {
-    const name = path.basename(ARTIFACT);
-    return refuse(`${beta === null ? `${name} carries no build.json, so it isn't known to be a ${production ? 'production' : 'beta'} build`
-      : production ? `${name} is a beta build; production takes a build of its own`
-        : `${name} isn't a beta build; a testing track takes one`}: rebuild it with -P${BETA}=${!production}.`);
-  }
   // Play vitals reads native stacks against the symbols the bundle carries.
   const symbols = nativeSymbolsOf(ARTIFACT);
   if (symbols?.missing.length) {
@@ -593,6 +581,51 @@ function releaseStep() {
     if (copied.status !== 0) { failed += 1; console.log(`Release: copying it to ${to} failed.\n${copied.err || copied.out}`); continue; }
     console.log(`Release: copied to ${to}${rollout ? ', rolled out' : ' as a draft'}${forReview ? ' and sent for review' : ''}.`);
   }
+}
+
+// --- promote -------------------------------------------------------------
+
+// What a testing track serves, copied to production as a draft: every build
+// is the same build, so production takes the one testers already have.
+function promoteStep() {
+  const from = option('--from', 'alpha');
+  heading(`Promote ${from} to production`);
+  const refuse = (why) => { failed += 1; console.log(`Promote: ${why} Nothing was promoted.`); };
+  if (!lib.TESTING.includes(from)) return refuse(`--from takes a testing track (${lib.TESTING.join(', ')}), not ${from}.`);
+  if (args.includes('--rollout') || forReview || option('--also')) {
+    return refuse('--rollout, --also and --send-for-review are for testing tracks only. Production is only ever a draft, rolled out and sent from the Play Console.');
+  }
+  if (offline) { console.log('Offline: nothing read.'); return; }
+  const tracks = maybe(online('tracks', 'list', '--output', 'json'));
+  if (!tracks) { unread += 1; console.log(`Can't read Play (${README} has the setup).`); return; }
+  const name = option('--name');
+  const serving = lib.releasesIn(tracks.tracks)
+    .filter((r) => r.track === from && lib.SERVING.includes(r.status) && r.versionCodes.length && (!name || r.name === name));
+  if (!serving.length) return refuse(`${from} serves no release${name ? ` named ${name}` : ''} (a draft or halted one isn't served).`);
+  if (serving.length > 1 && !name) return refuse(`${from} serves ${serving.map((r) => r.name ?? '?').join(' and ')}: pick one with --name.`);
+  const release = serving[0];
+  const notes = notesDir({ given: true });
+  console.log(`Promote: ${release.name ?? '?'} (${release.status}, version code ${release.versionCodes.join(', ')}) on ${from}, `
+    + `to production as a draft${notes ? ', with new notes' : ', with its notes'}`
+    + `${withoutHold ? ', without the hold (anything else waiting in the Play Console goes for review)' : ''}.`);
+  changes += 1;
+  if (!send) return;
+  const published = lib.everPublished(tracks.tracks);
+  if (withoutHold && !published) return refuse('this app has never been published, so --without-hold would send every pending change for review. Promote it in the Play Console instead.');
+  const argv = ['releases', 'promote', '--from', from, '--to', 'production', '--draft', '--output', 'json'];
+  // Name the release picked above: without a disambiguator gplay takes the
+  // track's latest release, which may be a draft or a halted one.
+  argv.push(...(name ? ['--release-name', name] : ['--version-code', String(release.versionCodes[0])]));
+  if (notes) argv.push('--release-notes-dir', notes);
+  const wrote = gplay(online(...argv, ...lib.commitFlags({ withoutHold })));
+  if (wrote.status !== 0 && REFUSES_HOLD.test(wrote.err || wrote.out)) {
+    return refuse(published
+      ? 'Play won\'t hold this app\'s changes back from review (it holds them only after a rejected update). A draft serves nobody: once Publishing overview in the Play Console shows nothing else waiting, run this again with --without-hold, or promote it in the Play Console.'
+      : 'this app has never been published, so Play refuses to hold the release back and would send every pending change for review. Promote it in the Play Console instead.');
+  }
+  if (wrote.status !== 0) { failed += 1; console.log(`Promote: failed.\n${wrote.err || wrote.out}`); return; }
+  if (withoutHold) draftUnheld = true;
+  console.log('Promote: a draft on production. It reaches nobody until it is rolled out in the Play Console.');
 }
 
 // --- reading the state back ---------------------------------------------
@@ -664,7 +697,7 @@ function statusStep() {
 
 const RUN = {
   listing: listingStep, images: imagesStep, screenshots: screenshotsStep, product: productStep,
-  datasafety: dataSafetyStep, release: releaseStep, tracks: tracksStep, versions: versionsStep, status: statusStep,
+  datasafety: dataSafetyStep, release: releaseStep, promote: promoteStep, tracks: tracksStep, versions: versionsStep, status: statusStep,
 };
 
 try {

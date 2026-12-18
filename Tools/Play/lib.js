@@ -2,7 +2,8 @@
 // play.js's pure parts, apart so they test on any machine (play.test.js),
 // with no gplay, no Play and no files.
 
-// The tracks a beta build goes to. Production takes a build of its own.
+// The testing tracks, which take a release rolled out. Production takes only
+// drafts, uploaded or promoted from one of these.
 const TESTING = ['internal', 'alpha', 'beta'];
 
 // Play's limits on a listing, checked before gplay's own lint.
@@ -56,17 +57,6 @@ function describe(summary = {}) {
   return kept ? `${said} (${kept} already right)` : said;
 }
 
-// The beta switch in a build's build.json (the runtime's Gradle template
-// writes it from -P<game>.beta): true, false, or null when it has none.
-function betaIn(json) {
-  try {
-    const { beta } = JSON.parse(json);
-    return typeof beta === 'boolean' ? beta : null;
-  } catch {
-    return null;
-  }
-}
-
 // From an AAB's entry list: its native libraries (<abi>/<lib>.so) and those
 // without debug symbols (BUNDLE-METADATA/…/debugsymbols/<abi>/<lib>.so.sym or .dbg).
 function nativeSymbols(entries) {
@@ -84,10 +74,13 @@ function onlyTallScreenshots(lintOutput) {
   return problems.length > 0 && problems.every((l) => /phoneScreenshots #\d+\] \(ratio\)/.test(l));
 }
 
+// The statuses of a release a track serves: rolled out, wholly or in part.
+const SERVING = ['completed', 'inProgress'];
+
 // Whether any track has served a release (completed or rolling out): an app
 // that never has sends every pending change for review with its first.
 function everPublished(tracks) {
-  return (tracks ?? []).some((t) => (t.releases ?? []).some((r) => r.status === 'completed' || r.status === 'inProgress'));
+  return (tracks ?? []).some((t) => (t.releases ?? []).some((r) => SERVING.includes(r.status)));
 }
 
 // The statuses of a production release Google approved.
@@ -127,7 +120,7 @@ function commitFlags({ forReview = false, withoutHold = false } = {}) {
 }
 
 module.exports = {
-  commitFlags, APPROVED, sameVersion, namesVersion, releasesIn, uploadedIn, approvedRelease,
+  commitFlags, APPROVED, SERVING, sameVersion, namesVersion, releasesIn, uploadedIn, approvedRelease,
   TESTING, LIMITS, KEPT, tracksIn, alsoProblem, cutNotes, overLimits, counted, describe,
-  betaIn, nativeSymbols, onlyTallScreenshots, everPublished,
+  nativeSymbols, onlyTallScreenshots, everPublished,
 };

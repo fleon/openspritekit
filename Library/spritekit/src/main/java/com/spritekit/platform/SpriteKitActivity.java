@@ -31,7 +31,6 @@ import androidx.core.content.FileProvider;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -40,7 +39,6 @@ import java.util.Locale;
 
 import org.json.JSONArray;
 import org.json.JSONException;
-import org.json.JSONObject;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
@@ -54,8 +52,8 @@ import org.libsdl.app.SDLSurface;
  * context is Swift, in libAndroidShell.so (OpenSpriteKit's shell,
  * with the game in it).
  *
- * <p>Here: launch arguments in debuggable builds, the version, device and
- * beta flag in the environment, Android's back gesture handed to the game,
+ * <p>Here: launch arguments in debuggable builds, the version and device in
+ * the environment, Android's back gesture handed to the game,
  * the safe area as iOS would give it, the share sheet, Paste, links, and the
  * platform channel ({@link PlatformServices}).
  *
@@ -565,36 +563,18 @@ public class SpriteKitActivity extends SDLActivity {
     }
 
     /**
-     * The device and the build, in the environment for the shim's
-     * {@code AndroidDevice} and {@code BetaBuild} (and through them the
-     * game's {@code LaunchDefaults}): the maker and model ("Google Pixel 9"),
-     * the Android version ("17"), whether this is an emulator, and whether
-     * the build is a beta. Set before the Swift libraries load.
+     * The device, in the environment for the shim's {@code AndroidDevice}
+     * (and through it the game's {@code LaunchDefaults}): the maker and model
+     * ("Google Pixel 9"), the Android version ("17") and whether this is an
+     * emulator. Set before the Swift libraries load.
      */
     private void exportDevice() {
         try {
             android.system.Os.setenv("SKA_DEVICE_MODEL", deviceModel(), true);
             android.system.Os.setenv("SKA_OS_VERSION", Build.VERSION.RELEASE == null ? "" : Build.VERSION.RELEASE, true);
             android.system.Os.setenv("SKA_EMULATOR", isEmulator() ? "1" : "0", true);
-            android.system.Os.setenv("SKA_BETA", isBetaBuild() ? "1" : "0", true);
         } catch (Exception e) {
-            Log.w(PlatformServices.tag(), "no device or build in the environment: " + e);
-        }
-    }
-
-    /**
-     * Whether this build is a beta, for Play's testing tracks: Gradle writes
-     * {@code -Pgame.beta} into {@code build.json} at the root of the assets
-     * ({@code stageBuildInfo}). A build without it is not a beta.
-     */
-    private boolean isBetaBuild() {
-        try (InputStream in = getAssets().open("build.json")) {
-            byte[] bytes = new byte[256];
-            int length = in.read(bytes);
-            return length > 0 && new JSONObject(new String(bytes, 0, length, StandardCharsets.UTF_8)).optBoolean("beta", false);
-        } catch (Exception e) {
-            Log.w(PlatformServices.tag(), "no build.json, so not a beta build: " + e);
-            return false;
+            Log.w(PlatformServices.tag(), "no device in the environment: " + e);
         }
     }
 

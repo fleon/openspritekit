@@ -53,7 +53,7 @@ require('../../openspritekit/Tools/Release/version.js');
 | `version` | Optional: `exportPrefix` (default `GAME`: the tool prints `export GAME_VERSION_CODE=…` and `…_VERSION_NAME=…`) and `patchNames` (`true`: the Android version name counts further Play uploads at one version, `1.1`, `1.1.1`, `1.1.2`, …). |
 | `appStore` | `app` (the App Store Connect app ID; without it the version tool reads only Play), and for the nightly `externalGroup` (TestFlight's External group), `team`, `scheme` and `platforms` (default `["IOS"]`; also `TV_OS`, `MAC_OS`). |
 | `name`, `repo`, `branch` | For the nightly: the game's name in its report and logs, its GitHub repository, and its default branch (default `main`). |
-| `android` | `gradleProperties` (for `bundleRelease`, the beta switch at least: `["-Pgame.beta=true"]`), `releaseName` (Play's release name, default `{name}`) and `art` (steps that make the Android art, after SDL and before the store shell). |
+| `android` | `gradleProperties` (for `bundleRelease`), `releaseName` (Play's release name, default `{name}`) and `art` (steps that make the Android art, after SDL and before the store shell). |
 | `art` | Steps that make art both platforms need, before either builds; when one fails, neither builds. |
 | `parallel` | `false` builds and uploads the platforms one after another; by default every Apple platform and Android run side by side, each in its own DerivedData and logs. |
 | `notes` | For notes drafted without `--notes`: `tooling` (a regex of paths players never see; PRs touching only those are left out), `fallback` (the line when nothing's left, default `• Fixes and improvements.`), `draft: false` (the fallback alone). |

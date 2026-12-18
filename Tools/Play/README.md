@@ -16,7 +16,7 @@ Each game keeps its own (`Android/Play/` or `Tools/Play/`):
 |---|---|
 | `play.js` | Two lines that run this tool on this directory (below). Callers run it as before. |
 | `listing.json` | `package`; optionally `defaultLanguage` (default `en-US`), `locales` (game language → Play locale), `listings` (per Play locale: `title`, `shortDescription`, `fullDescription`, optional `video`) and `product` (`productId`, `listings`). With no `listings`, the listing and images stay in the Play Console. |
-| `play.json` | Optional settings: `betaProperty` (the Gradle property a beta build takes, default `game.beta`), `readme` (the game's Play notes, default `README.md`) and `renders` (`{ "dir": "…", "slots": { "phoneScreenshots": "<set>" }, "jpeg": true }`: screenshots rendered as `<dir>/<set>/<game language>/*.png`, sent as JPEGs; a language `listing.json` names as App Store Connect does, `en-US`, takes its base language's folder, `en`, when it has none of its own). `play.js images --prune` replaces each gallery the tree fills: gplay's sync only adds, so a new set would stack on the old one past Play's eight. |
+| `play.json` | Optional settings: `readme` (the game's Play notes, default `README.md`) and `renders` (`{ "dir": "…", "slots": { "phoneScreenshots": "<set>" }, "jpeg": true }`: screenshots rendered as `<dir>/<set>/<game language>/*.png`, sent as JPEGs; a language `listing.json` names as App Store Connect does, `en-US`, takes its base language's folder, `en`, when it has none of its own). `play.js images --prune` replaces each gallery the tree fills: gplay's sync only adds, so a new set would stack on the old one past Play's eight. |
 | `Images/<locale>/` | `icon.png`, `featureGraphic.png`, `tvBanner.png` and gallery folders (`phoneScreenshots/`, `sevenInchScreenshots/`, …). A locale without its own takes the default language's. |
 | `ReleaseNotes/[<track>/]` | `<locale>.txt` notes for a release, when none are passed. |
 | `Monetization/iap/`, `Compliance/data-safety.csv` | The managed product as `gplay iap pull` wrote it, and the Data Safety CSV exported from the Console. Steps without them are skipped. |
@@ -71,12 +71,26 @@ require('../../openspritekit/Tools/Play/games.js');
 node <Play dir>/play.js release --aab <bundle> --track internal --also alpha --rollout --send-for-review --name <name> --notes <file> --send
 ```
 
-It uploads the beta bundle to internal testing, copies the same release
+It uploads the bundle to internal testing, copies the same release
 (version code and notes) to closed testing (`alpha`), rolls both out and
 sends the edit for review. Internal goes first: its release isn't held for
 review, so the copy to closed testing is what goes to review. The other way
 round, the second commit would meet a review already under way. Without
 `--send` it checks the bundle offline and uploads nothing.
+
+## Production
+
+```bash
+node <Play dir>/play.js promote [--from alpha] [--name <release>] [--notes <file>] --send
+```
+
+Every build is the same build on every track, so production takes the one
+closed testing (`alpha`) already serves: `promote` copies that release,
+version code and notes (or `--notes`, `--notes-dir`), to production as a
+draft the user rolls out in the Play Console. `--name` picks the release
+when the track serves more than one. Without `--send` it says what it would
+promote. A bundle can still go to production on its own (`release --track
+production`), as a draft too.
 
 ## Rules it keeps
 
@@ -87,16 +101,15 @@ round, the second commit would meet a review already under way. Without
   user has asked for that change to go for review.
 - `--send-for-review` takes a rolled-out testing-track release, and still
   passes `--changes-in-review error`, so it never cancels a review under way.
-- Production takes only a non-beta build, only ever as a draft the user rolls
-  out; `--rollout`, `--also` and `--send-for-review` refuse it.
-- A testing track takes only a beta build (`build.json`'s `beta`, which the
-  app template writes from `-P<betaProperty>`).
+- Production is only ever a draft the user rolls out, uploaded or promoted
+  from a testing track; `--rollout`, `--also` and `--send-for-review` refuse
+  it.
 - Play holds an app's changes back from review only after a rejected update,
   and never for an app it hasn't published; otherwise it refuses
   `--changes-not-sent-for-review`. The tool then sends nothing rather than
-  every pending change. A draft release (production, or a testing track
-  without `--rollout`) can go up with `--without-hold`: it serves nobody. The
-  listing or the images can too (`play.js images --send --without-hold`), and
+  every pending change. A draft release (production, a promotion, or a
+  testing track without `--rollout`) can go up with `--without-hold`: it
+  serves nobody. The listing or the images can too (`play.js images --send --without-hold`), and
   then go for review. Either way anything else waiting in the Play Console
   goes for review with it, so check Publishing overview first. The release,
   the listing and the images all refuse it for an app Play hasn't published,
