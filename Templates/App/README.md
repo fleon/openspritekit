@@ -84,7 +84,6 @@ load, and the shim reads them from the environment:
 | `SKA_DEVICE_MODEL` | Maker and model, "Google Pixel 9" | `AndroidDevice.current.model` |
 | `SKA_OS_VERSION` | `Build.VERSION.RELEASE`, "17" | `AndroidDevice.current.osVersion` (`osName` is "Android" unless `SKA_OS_NAME` says otherwise, as the web host's does) |
 | `SKA_EMULATOR` | `1` on an emulator, else `0` | `AndroidDevice.current.isEmulator`, `LaunchDefaults.onEmulator` |
-| `SKA_BETA` | `1` in a beta build (`-Pgame.beta`, through `build.json` in the assets), else `0` | `BetaBuild.current`, `LaunchDefaults.outsideBeta` |
 | `SWIFT_DETERMINISTIC_HASHING` | `1` with `-FixedFrameStep` (debug builds) | Swift's `Dictionary` and `Set` |
 
 And the shell calls these on the activity through JNI, by name, so they
@@ -109,7 +108,7 @@ itself.
 | File | What it does |
 | --- | --- |
 | `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `gradlew*`, `gradle/` | The Gradle project and wrapper, including the library's modules from `../../openspritekit/Library`; SDK levels in `gradle.properties` |
-| `app/build.gradle.kts` | The app: the game's assets staged into the APK, version from the Xcode project, the beta flag, signing, Play Games' ID and the licence key (`resValue`), the library modules it uses, and the guards that stop an APK with no native libraries or no art |
+| `app/build.gradle.kts` | The app: the game's assets staged into the APK, version from the Xcode project, signing, Play Games' ID and the licence key (`resValue`), the library modules it uses, and the guards that stop an APK with no native libraries or no art |
 | `app/src/main/AndroidManifest.xml` | GLES 3, the vibrator, SDL's activity settings, the game category; the library's entries are merged in |
 | `MainActivity.java` | `SpriteKitActivity`, adding Play Billing (`addServices`) |
 | `res/` | The app's name, a black launch theme with no splash icon, a placeholder launcher icon |
@@ -127,9 +126,7 @@ itself.
    | `GAME_SIGNING_ITEM` | The upload key's 1Password item (`<Game> Android Upload Key`), stored with `Scripts/signing.sh store` (`Docs/Tooling.md`, "Signing") |
 
    The Gradle properties are under `game.` (`-Pgame.abis=arm64-v8a`,
-   `-Pgame.beta=true|false`, `-Pgame.playGamesAppId=…`,
-   `-Pgame.playLicenseKey=…`). A release build must pass `game.beta`; a
-   debug build is a beta unless it says otherwise.
+   `-Pgame.playGamesAppId=…`, `-Pgame.playLicenseKey=…`).
 2. **Assets.** `app/build.gradle.kts` stages, under the APK's assets:
 
    | From | To | Read by |
@@ -216,7 +213,7 @@ copied. To move it over:
    the notifications' receivers and permissions, which the library brings.
 5. Turn `buildConfigField("String", "PLAY_LICENSE_KEY", …)` into
    `resValue("string", "play_license_key", …)` (and `buildConfig = true` can
-   go), and write the beta flag as `build.json` at the assets' root.
+   go).
 
 ## The protocol
 

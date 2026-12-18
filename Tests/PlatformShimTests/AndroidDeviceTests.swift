@@ -31,48 +31,30 @@ import Testing
     }
 }
 
-/// The beta switch, one of the app's build properties, as `MainActivity`
-/// hands it over.
-@Suite struct BetaBuildTests {
-    @Test func onlyAOneIsOn() {
-        #expect(BetaBuild(environment: ["SKA_BETA": "1"]).isOn)
-        #expect(!BetaBuild(environment: ["SKA_BETA": "0"]).isOn)
-        #expect(!BetaBuild(environment: [:]).isOn)
-    }
-}
-
-/// A game's launch defaults: added only where they apply and the launch
+/// A game's launch defaults: added only on an emulator, where the launch
 /// doesn't name them.
 @Suite struct LaunchDefaultsTests {
-    let defaults = LaunchDefaults(onEmulator: ["Recording": false], outsideBeta: ["RemoteContent": false, "Recording": false])
+    let defaults = LaunchDefaults(onEmulator: ["Recording": false])
     let emulator = AndroidDevice(environment: ["SKA_EMULATOR": "1"])
     let phone = AndroidDevice(environment: ["SKA_EMULATOR": "0"])
 
     @Test func noneAddsNothing() {
-        #expect(LaunchDefaults.none.apply(to: [:], device: emulator, beta: BetaBuild(isOn: false)).isEmpty)
+        #expect(LaunchDefaults.none.apply(to: [:], device: emulator).isEmpty)
     }
 
     @Test func anEmulatorTakesItsDefaults() {
-        let arguments = defaults.apply(to: ["StartLevel": "level-12"], device: emulator, beta: BetaBuild(isOn: true))
+        let arguments = defaults.apply(to: ["StartLevel": "level-12"], device: emulator)
         #expect(arguments["Recording"] as? Bool == false)
-        #expect(arguments["RemoteContent"] == nil)
         #expect(arguments["StartLevel"] as? String == "level-12")
     }
 
-    @Test func aPhoneInABetaBuildKeepsItsArguments() {
-        #expect(defaults.apply(to: [:], device: phone, beta: BetaBuild(isOn: true)).isEmpty)
-    }
-
-    @Test func outsideABetaTheBuildsDefaultsApply() {
-        let arguments = defaults.apply(to: [:], device: phone, beta: BetaBuild(isOn: false))
-        #expect(arguments["RemoteContent"] as? Bool == false)
-        #expect(arguments["Recording"] as? Bool == false)
+    @Test func aPhoneKeepsItsArguments() {
+        #expect(defaults.apply(to: [:], device: phone).isEmpty)
     }
 
     @Test func theLaunchWins() {
-        let arguments = defaults.apply(to: ["Recording": "YES", "RemoteContent": "YES"], device: emulator, beta: BetaBuild(isOn: false))
+        let arguments = defaults.apply(to: ["Recording": "YES"], device: emulator)
         #expect(arguments["Recording"] as? String == "YES")
-        #expect(arguments["RemoteContent"] as? String == "YES")
     }
 }
 

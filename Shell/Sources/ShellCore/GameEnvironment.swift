@@ -23,8 +23,8 @@ import PlatformShim
 ///   `UserDefaults`' argument domain, where a game reads them. Here the
 ///   intent's `args` or `args64` extra carries them (`ShellArguments`), and
 ///   they are put in that domain the same way (`LaunchArgumentDomain`), with
-///   the game's `LaunchDefaults` for an emulator or a build that isn't a beta
-///   added where the launch doesn't name them.
+///   the game's `LaunchDefaults` for an emulator added where the launch
+///   doesn't name them.
 nonisolated public enum GameEnvironment {
     /// Where the game's saved data lives: Android's internal storage, or the
     /// desktop's folder for the app (`SDL_GetPrefPath`).
@@ -59,12 +59,10 @@ nonisolated public enum GameEnvironment {
 
         loadSavedDefaults()
 
-        // The game's defaults for an emulator or a build that isn't a beta,
-        // where the launch doesn't name them.
-        Log.info(BetaBuild.current.description)
+        // The game's defaults for an emulator, where the launch doesn't name them.
         let arguments = defaults.apply(
             to: LaunchArgumentDomain.parse(ShellArguments.values),
-            device: AndroidDevice.current, beta: BetaBuild.current
+            device: AndroidDevice.current
         )
         // `-AppleLanguages "(ja)"` stands in for the device's, as on Apple;
         // set where `PreferredLanguages` reads it, and never saved, since

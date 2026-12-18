@@ -2,7 +2,8 @@
 // play.js's pure parts, apart so they test on any machine (play.test.js),
 // with no gplay, no Play and no files.
 
-// The tracks a beta build goes to. Production takes a build of its own.
+// The testing tracks, which take a release rolled out. Production takes only
+// drafts, uploaded or promoted from one of these.
 const TESTING = ['internal', 'alpha', 'beta'];
 
 // Play's limits on a listing, checked before gplay's own lint.
@@ -54,17 +55,6 @@ function describe(summary = {}) {
     .reduce((n, [, v]) => n + v, 0);
   const said = ops.map(([k, v]) => `${v} to ${k}`).join(', ') || 'changes';
   return kept ? `${said} (${kept} already right)` : said;
-}
-
-// The beta switch in a build's build.json (the runtime's Gradle template
-// writes it from -P<game>.beta): true, false, or null when it has none.
-function betaIn(json) {
-  try {
-    const { beta } = JSON.parse(json);
-    return typeof beta === 'boolean' ? beta : null;
-  } catch {
-    return null;
-  }
 }
 
 // From an AAB's entry list: its native libraries (<abi>/<lib>.so) and those
@@ -129,5 +119,5 @@ function commitFlags({ forReview = false, withoutHold = false } = {}) {
 module.exports = {
   commitFlags, APPROVED, sameVersion, namesVersion, releasesIn, uploadedIn, approvedRelease,
   TESTING, LIMITS, KEPT, tracksIn, alsoProblem, cutNotes, overLimits, counted, describe,
-  betaIn, nativeSymbols, onlyTallScreenshots, everPublished,
+  nativeSymbols, onlyTallScreenshots, everPublished,
 };

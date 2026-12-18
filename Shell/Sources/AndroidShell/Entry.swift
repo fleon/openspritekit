@@ -31,8 +31,7 @@ extension Shell {
     /// font files staged in the APK's `fonts/`, without their `.ttf`, the
     /// first being what a label with no `fontName` falls back to (it's
     /// required, since a game with none draws no text). `launchDefaults` are
-    /// arguments added on an emulator or outside a beta build where the
-    /// launch doesn't name them. `resourceFolder` says where the game's Gradle
+    /// arguments added on an emulator where the launch doesn't name them. `resourceFolder` says where the game's Gradle
     /// project stages each resource in the APK. `configure` runs
     /// once the art and the clock are in place, before the game launches:
     /// for the game's own debug properties, say.

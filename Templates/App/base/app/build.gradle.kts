@@ -21,7 +21,6 @@ val abis = (findProperty("game.abis") as String?)?.split(",")?.map { it.trim() }
 //   resources/  the .json files at the top of Assets (and Play Games'
 //               mapping, when there is one), where `Bundle.main` finds them
 //   lproj/      each language's Localizable.strings and .stringsdict
-//   build.json  whether the build is a beta (`game.beta`, below)
 //
 // fonts/ and resources/ are `ResourceBundle.defaultFolder`, the rule
 // `Shell.start(resourceFolder:)` takes when a game names none. A game that
@@ -72,47 +71,6 @@ val stringAssets = "build/generated/stringAssets"
 val stageStrings = tasks.register<Sync>("stageStrings") {
     from(rootProject.file("../../Assets")) { include("*.lproj/*.strings", "*.lproj/*.stringsdict") }
     into(file("$stringAssets/lproj"))
-}
-
-// Whether this build is a beta, for Play's testing tracks (internal, closed
-// and open), where a game may turn on what only its testers get
-// (`BetaBuild`, and `LaunchDefaults.outsideBeta` for what every other build
-// takes). Play can't tell an app which track installed it, so it's chosen
-// here:
-//
-//     ./gradlew bundleRelease -Pgame.beta=true    # internal, closed, open
-//     ./gradlew bundleRelease -Pgame.beta=false   # production
-//
-// A release build must say which (`checkBetaChoice`); a debug build is a beta
-// unless told otherwise. It lands at the assets root as `build.json`, which
-// `MainActivity` reads into `SKA_BETA` at launch. A production release is its
-// own `false` build, never a promotion from a testing track.
-val betaChoice = (findProperty("game.beta") as String?)?.trim()
-val isBeta = when (betaChoice) {
-    null, "true" -> true
-    "false" -> false
-    else -> throw GradleException("-Pgame.beta is true or false, not \"$betaChoice\"")
-}
-val buildInfoAssets = "build/generated/buildInfoAssets"
-val stageBuildInfo = tasks.register("stageBuildInfo") {
-    val beta = isBeta
-    val out = file("$buildInfoAssets/build.json")
-    inputs.property("beta", beta)
-    outputs.file(out)
-    doLast {
-        out.parentFile.mkdirs()
-        out.writeText("{\"beta\": $beta}\n")
-    }
-}
-val checkBetaChoice = tasks.register("checkBetaChoice") {
-    val chosen = betaChoice != null
-    doFirst {
-        if (!chosen) throw GradleException(
-            "A release build must say whether it's a beta:\n" +
-                "    -Pgame.beta=true    for Play's testing tracks (internal, closed, open)\n" +
-                "    -Pgame.beta=false   for production, which is never promoted from a testing track"
-        )
-    }
 }
 
 // The upload key, which signs what goes to Play (Play re-signs it with the
@@ -193,7 +151,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDirs("../../Assets", stagedFonts, audioAssets, resourceAssets, stringAssets, buildInfoAssets)
+            assets.srcDirs("../../Assets", stagedFonts, audioAssets, resourceAssets, stringAssets)
         }
     }
 
@@ -255,10 +213,10 @@ dependencies {
 
 // Every staging task runs before AGP merges the asset folders.
 tasks.withType<com.android.build.gradle.tasks.MergeSourceSetFolders>().configureEach {
-    dependsOn(stageFonts, stageAudio, stageResources, stageStrings, stageBuildInfo)
+    dependsOn(stageFonts, stageAudio, stageResources, stageStrings)
 }
 tasks.matching { it.name.contains("lint", ignoreCase = true) }.configureEach {
-    dependsOn(stageFonts, stageAudio, stageResources, stageStrings, stageBuildInfo)
+    dependsOn(stageFonts, stageAudio, stageResources, stageStrings)
 }
 
 // An APK with no Swift in it still installs and launches — and then dies in
@@ -296,5 +254,3 @@ tasks.matching { it.name.startsWith("merge") && it.name.endsWith("NativeLibs") &
     .configureEach { dependsOn(checkNativeLibraries) }
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") && packagesApp(it) }
     .configureEach { dependsOn(checkArt) }
-// Every release build names its beta choice.
-tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(checkBetaChoice) }

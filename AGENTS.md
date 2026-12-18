@@ -287,7 +287,7 @@ would want.
   Google Play (builds, versions, purchases, achievements, listings) unless
   the person you work for asks for exactly that: prepare it, and leave the
   submission to them.
-- The one standing exception: the nightly release sends its beta build to
+- The one standing exception: the nightly release sends its build to
   TestFlight's External group and to Play's internal and closed testing,
   rolled out and sent for review (`play.js`'s nightly step). Never
   production, and nothing else that's pending.
@@ -296,9 +296,10 @@ would want.
 - Only one session at a time uses the Google Play Publisher API. Every
   `play.js` or `gplay` call, reads and dry runs too, opens an edit that
   throws away another session's open one.
-- A production release on Play is two uploads of one commit: the non-beta
-  build to production as a draft the person rolls out, and the beta build to
-  every testing track. Never promote a testing build to production.
+- A production release on Play is the build closed testing already serves,
+  promoted to production as a draft the person rolls out (`play.js
+  promote`): every build is the same on every track, App Store and
+  TestFlight alike.
 - A game moves to the next minor version (x.y.z to x.(y+1).0) once its
   current version is in production on the App Store (in review or
   approved doesn't count, and Play never does); until then each

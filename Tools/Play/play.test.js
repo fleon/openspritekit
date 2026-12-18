@@ -49,13 +49,6 @@ test('a diff counts operations, not what it left alone', () => {
   assert.strictEqual(lib.counted({ unchanged: 3 }), 0);
 });
 
-test('build.json says beta, not beta, or nothing', () => {
-  assert.strictEqual(lib.betaIn('{"beta":true}'), true);
-  assert.strictEqual(lib.betaIn('{"beta":false}'), false);
-  assert.strictEqual(lib.betaIn('{}'), null);
-  assert.strictEqual(lib.betaIn('not json'), null);
-});
-
 test('native libraries without debug symbols are found', () => {
   const entries = [
     'base/lib/arm64-v8a/libgame.so', 'base/lib/arm64-v8a/libSDL3.so', 'base/assets/build.json',
