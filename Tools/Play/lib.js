@@ -76,8 +76,11 @@ function onlyTallScreenshots(lintOutput) {
 
 // Whether any track has served a release (completed or rolling out): an app
 // that never has sends every pending change for review with its first.
+// The statuses of a release a track serves: rolled out, wholly or in part.
+const SERVING = ['completed', 'inProgress'];
+
 function everPublished(tracks) {
-  return (tracks ?? []).some((t) => (t.releases ?? []).some((r) => r.status === 'completed' || r.status === 'inProgress'));
+  return (tracks ?? []).some((t) => (t.releases ?? []).some((r) => SERVING.includes(r.status)));
 }
 
 // The statuses of a production release Google approved.
@@ -117,7 +120,7 @@ function commitFlags({ forReview = false, withoutHold = false } = {}) {
 }
 
 module.exports = {
-  commitFlags, APPROVED, sameVersion, namesVersion, releasesIn, uploadedIn, approvedRelease,
+  commitFlags, APPROVED, SERVING, sameVersion, namesVersion, releasesIn, uploadedIn, approvedRelease,
   TESTING, LIMITS, KEPT, tracksIn, alsoProblem, cutNotes, overLimits, counted, describe,
   nativeSymbols, onlyTallScreenshots, everPublished,
 };

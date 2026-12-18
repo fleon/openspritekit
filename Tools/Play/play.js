@@ -600,8 +600,8 @@ function promoteStep() {
   if (!tracks) { unread += 1; console.log(`Can't read Play (${README} has the setup).`); return; }
   const name = option('--name');
   const serving = lib.releasesIn(tracks.tracks)
-    .filter((r) => r.track === from && r.versionCodes.length && (!name || r.name === name));
-  if (!serving.length) return refuse(`${from} serves no release${name ? ` named ${name}` : ''}.`);
+    .filter((r) => r.track === from && lib.SERVING.includes(r.status) && r.versionCodes.length && (!name || r.name === name));
+  if (!serving.length) return refuse(`${from} serves no release${name ? ` named ${name}` : ''} (a draft or halted one isn't served).`);
   if (serving.length > 1 && !name) return refuse(`${from} serves ${serving.map((r) => r.name ?? '?').join(' and ')}: pick one with --name.`);
   const release = serving[0];
   const notes = notesDir({ given: true });
