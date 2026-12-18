@@ -613,7 +613,9 @@ function promoteStep() {
   const published = lib.everPublished(tracks.tracks);
   if (withoutHold && !published) return refuse('this app has never been published, so --without-hold would send every pending change for review. Promote it in the Play Console instead.');
   const argv = ['releases', 'promote', '--from', from, '--to', 'production', '--draft', '--output', 'json'];
-  if (name) argv.push('--release-name', name);
+  // Name the release picked above: without a disambiguator gplay takes the
+  // track's latest release, which may be a draft or a halted one.
+  argv.push(...(name ? ['--release-name', name] : ['--version-code', String(release.versionCodes[0])]));
   if (notes) argv.push('--release-notes-dir', notes);
   const wrote = gplay(online(...argv, ...lib.commitFlags({ withoutHold })));
   if (wrote.status !== 0 && REFUSES_HOLD.test(wrote.err || wrote.out)) {

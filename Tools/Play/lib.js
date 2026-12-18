@@ -74,11 +74,11 @@ function onlyTallScreenshots(lintOutput) {
   return problems.length > 0 && problems.every((l) => /phoneScreenshots #\d+\] \(ratio\)/.test(l));
 }
 
-// Whether any track has served a release (completed or rolling out): an app
-// that never has sends every pending change for review with its first.
 // The statuses of a release a track serves: rolled out, wholly or in part.
 const SERVING = ['completed', 'inProgress'];
 
+// Whether any track has served a release (completed or rolling out): an app
+// that never has sends every pending change for review with its first.
 function everPublished(tracks) {
   return (tracks ?? []).some((t) => (t.releases ?? []).some((r) => SERVING.includes(r.status)));
 }
