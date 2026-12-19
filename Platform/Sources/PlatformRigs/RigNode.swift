@@ -221,6 +221,11 @@ open class RigNode: SKNode {
         clips = [:]
         drawnOrder = []
         makeParts(tinted: true)
+        // Shown now, primed where they can be (a paused rig doesn't tick),
+        // and cached afresh: a cache made before would keep the old parts.
+        if let view = scene?.view { for mesh in meshes { mesh.prepare(in: view) } }
+        canvas?.shouldRasterize = false
+        updateCaching()
     }
 
     private func mesh(uvs: [CGPoint], triangles: [Int], tinted: Bool, shading: RigMeshNode.Shading) -> RigMeshNode {

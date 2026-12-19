@@ -106,4 +106,17 @@ struct RigDrawOrderTests {
         rig.render()
         #expect(rig.meshes.allSatisfy { $0.tinted })
     }
+
+    @Test("A paused rig on screen shows its tinted parts at once")
+    func skeletonColorWhilePaused() throws {
+        let rig = RigNode(data: try #require(DrawOrderRig.data()), texture: texture)
+        let scene = SKScene(size: CGSize(width: 100, height: 100))
+        scene.addChild(rig)
+        let view = SKView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        view.presentScene(scene)
+        rig.isPaused = true
+        rig.pose.skeletonColor = RigData.Color(r: 0.3, g: 0.3, b: 0.3, a: 1)
+        rig.render()
+        #expect(rig.meshes.allSatisfy { $0.tinted && !$0.needsPriming })
+    }
 }
