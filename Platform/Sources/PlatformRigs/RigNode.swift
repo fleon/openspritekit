@@ -4,11 +4,11 @@ import SpriteKitShim
 
 /// Plays a Spine rig (`RigData`, posed by `RigPose`) in SpriteKit: every mesh
 /// draws as its own triangles (`RigMeshNode`), every region too as its quad
-/// (or, with `regionsAsSprites`, as a sprite riding its bone), in slot
-/// order, tinted by its slot's colour, and what a clipping attachment holds
-/// draws inside a crop node masked by the clip's polygon. Its origin is the
-/// skeleton's root, at `unit` points per skeleton unit. Physics trails as the
-/// node moves through the scene.
+/// (or, with `regionsAsSprites`, as a sprite riding its bone), in the
+/// pose's draw order, tinted by its slot's colour and the skeleton's, and
+/// what a clipping attachment holds draws inside a crop node masked by the
+/// clip's polygon. Its origin is the skeleton's root, at `unit` points per
+/// skeleton unit. Physics trails as the node moves through the scene.
 ///
 /// While the rig stands still (paused, or nothing playing and nothing
 /// swinging) it caches its parts as one texture: SpriteKit otherwise prepares
@@ -91,6 +91,12 @@ open class RigNode: SKNode {
     public let content: SKNode
     private let canvas: SKEffectNode?
     private let hiddenSlots: Set<Int>
+    private let regionsAsSprites: Bool
+    private let shading: RigMeshNode.Shading
+    /// Whether the parts take red, green and blue (`RigMeshNode.tinted`).
+    private var partsTinted = false
+    /// The draw order the parts' z positions follow (`RigPose.drawOrder`).
+    private var drawnOrder: [Int] = []
     /// Each clipping attachment's crop node and mask, by slot.
     private var clips: [Int: (crop: SKCropNode, mask: SKShapeNode, attachment: Int)] = [:]
     private var points: [CGPoint] = []
@@ -136,11 +142,25 @@ open class RigNode: SKNode {
             canvas = nil
             content = SKNode()
         }
+        self.regionsAsSprites = regionsAsSprites
+        self.shading = shading
         super.init()
         addChild(content)
+        makeParts(tinted: data.tintsColor)
+        pose.advance(0)
+        render()
+        startTicking()
+    }
 
+    public required init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Makes a part for every attachment each slot may show, tinted (by
+    /// `setColor`'s red, green and blue as well as its alpha) or not.
+    private func makeParts(tinted: Bool) {
+        partsTinted = tinted
         let size = texture.size()
-        let tinted = data.tintsColor
         var holder: SKNode = content
         var clipEnd: Int?
         for index in data.slots.indices {
@@ -189,13 +209,18 @@ open class RigNode: SKNode {
                 clipEnd = nil
             }
         }
-        pose.advance(0)
-        render()
-        startTicking()
     }
 
-    public required init?(coder aDecoder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
+    /// Makes the parts again, tinted: the skeleton's colour (a rig greyed
+    /// out) tints a rig whose own art never does.
+    private func remakePartsTinted() {
+        for part in parts.flatMap(\.values) where part.parent === content { part.removeFromParent() }
+        for clip in clips.values { clip.crop.removeFromParent() }
+        parts = []
+        meshes = []
+        clips = [:]
+        drawnOrder = []
+        makeParts(tinted: true)
     }
 
     private func mesh(uvs: [CGPoint], triangles: [Int], tinted: Bool, shading: RigMeshNode.Shading) -> RigMeshNode {
@@ -375,6 +400,8 @@ open class RigNode: SKNode {
 
     /// Draws the pose: every part where its slot shows it, tinted.
     public func render() {
+        if !partsTinted, pose.skeletonColor.tints { remakePartsTinted() }
+        if drawnOrder != pose.drawOrder { placeInDrawOrder() }
         for (index, byIndex) in parts.enumerated() {
             let showing = hiddenSlots.contains(index) ? nil : pose.attachmentIndex(slot: index)
             if let clip = clips[index] {
@@ -413,6 +440,23 @@ open class RigNode: SKNode {
         }
         for rider in riders { place(rider.node, at: pose.boneTransform(rider.bone), from: rider.rest) }
         didRender()
+    }
+
+    /// Stacks each slot's parts (and a clip's crop node) at its place in the
+    /// pose's draw order. What a clip holds stays the slots after it in the
+    /// setup order.
+    private func placeInDrawOrder() {
+        drawnOrder = pose.drawOrder
+        var place = Array(drawnOrder.indices)
+        for (at, slot) in drawnOrder.enumerated() { place[slot] = at }
+        for (slot, clip) in clips { clip.crop.zPosition = CGFloat(place[slot]) * slotZ }
+        for (slot, byIndex) in parts.enumerated() {
+            for part in byIndex.values {
+                // Within a crop node, z counts from the crop node's own.
+                let base = part.parent.flatMap { $0 === content ? nil : $0.zPosition } ?? 0
+                part.zPosition = CGFloat(place[slot]) * slotZ - base
+            }
+        }
     }
 
     /// Runs after every pose is drawn, for what a subclass draws on the rig.

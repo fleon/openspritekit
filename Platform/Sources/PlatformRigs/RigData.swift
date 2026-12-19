@@ -29,6 +29,9 @@ public nonisolated final class RigData: @unchecked Sendable {
         }
 
         public static let white = Color(r: 1, g: 1, b: 1, a: 1)
+
+        /// Whether it changes red, green or blue (its alpha aside).
+        public var tints: Bool { r != 1 || g != 1 || b != 1 }
     }
 
     public enum Inherit: Sendable {
@@ -175,6 +178,8 @@ public nonisolated final class RigData: @unchecked Sendable {
         public enum Kind: Sendable {
             case rotate, translate, translateX, translateY, scale, scaleX, scaleY, shear, shearX, shearY
             case rgba, rgb, alpha, attachment, deform
+            /// The slots' draw order (one per animation; `target` 0).
+            case drawOrder
         }
 
         /// A key's curve to the next: linear, stepped or an index into the samples.
@@ -199,6 +204,9 @@ public nonisolated final class RigData: @unchecked Sendable {
         public let curves: [Int]
         /// Per bezier and channel, spine-core 4.2's polyline: nine (time, value) pairs.
         public let samples: [CGFloat]
+        /// Draw order keys: from each key on, the slot drawn at each place
+        /// (DrawOrderTimeline's drawOrders), or nil for the setup order.
+        public var drawOrders: [[Int]?] = []
     }
 
     public struct Animation: Sendable {
@@ -510,17 +518,19 @@ public nonisolated final class RigData: @unchecked Sendable {
                     }
                 }
             }
+            if let keys = entry["drawOrder"] as? [[String: Any]], !keys.isEmpty {
+                timelines.append(Self.drawOrderTimeline(keys, slots: slotList.count, slotIndex: slotIndex))
+            }
             let duration = timelines.reduce(CGFloat(0)) { max($0, $1.times.last ?? 0) }
             animations[name] = Animation(name: name, duration: duration, timelines: timelines)
         }
         self.animations = animations
 
-        func tinted(_ color: Color) -> Bool { color.r != 1 || color.g != 1 || color.b != 1 }
-        tintsColor = slots.contains { tinted($0.color) }
+        tintsColor = slots.contains { $0.color.tints }
             || attachments.contains {
                 switch $0 {
-                case let .region(region): tinted(region.color)
-                case let .mesh(mesh): tinted(mesh.color)
+                case let .region(region): region.color.tints
+                case let .mesh(mesh): mesh.color.tints
                 default: false
                 }
             }
@@ -683,6 +693,42 @@ public nonisolated final class RigData: @unchecked Sendable {
             values: [], width: 0, channels: 0,
             names: keys.map { ($0["name"] as? String).flatMap { skin[$0] } },
             curves: [], samples: []
+        )
+    }
+
+    /// SkeletonJson's draw order keys: each moves the slots it names by
+    /// their offsets, the rest keeping their order around them.
+    private static func drawOrderTimeline(_ keys: [[String: Any]], slots count: Int, slotIndex: [String: Int]) -> Timeline {
+        let orders: [[Int]?] = keys.map { key in
+            guard let offsets = key["offsets"] as? [[String: Any]] else { return nil }
+            var order = Array(repeating: -1, count: count)
+            var unchanged: [Int] = []
+            var original = 0
+            for offset in offsets {
+                guard let slot = (offset["slot"] as? String).flatMap({ slotIndex[$0] }), slot >= original else { continue }
+                while original != slot {
+                    unchanged.append(original)
+                    original += 1
+                }
+                let place = original + Int(number(offset["offset"]))
+                if order.indices.contains(place) { order[place] = original }
+                original += 1
+            }
+            while original < count {
+                unchanged.append(original)
+                original += 1
+            }
+            for place in order.indices.reversed() where order[place] == -1 {
+                guard let slot = unchanged.popLast() else { return nil }
+                order[place] = slot
+            }
+            return order
+        }
+        return Timeline(
+            kind: .drawOrder, target: 0, attachment: -1,
+            times: keys.map { number($0["time"]) },
+            values: [], width: 0, channels: 0, names: [],
+            curves: [], samples: [], drawOrders: orders
         )
     }
 
