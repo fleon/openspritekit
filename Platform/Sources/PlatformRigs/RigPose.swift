@@ -145,6 +145,9 @@ public nonisolated final class RigPose {
     public var timeScale: CGFloat = 1
     /// The skeleton's colour, multiplied into every slot's.
     public var skeletonColor = RigData.Color.white
+    /// The slots in the order they draw (Skeleton.drawOrder): the setup
+    /// order until an animation's draw order keys move them.
+    public private(set) var drawOrder: [Int]
     /// Where the skeleton stands, in its units (Skeleton.x, y): what physics
     /// trails behind as it moves. Every position read back is relative to it.
     public var origin = CGPoint.zero
@@ -208,6 +211,7 @@ public nonisolated final class RigPose {
                 deformSizes[timeline.target] = max(deformSizes[timeline.target], timeline.width)
             }
         }
+        drawOrder = Array(data.slots.indices)
         slots = data.slots.enumerated().map { index, slot in
             SlotState(color: slot.color, attachment: slot.attachment, deform: Array(repeating: 0, count: deformSizes[index]))
         }
@@ -823,7 +827,7 @@ public nonisolated final class RigPose {
         entry.modes = entry.animation.timelines.enumerated().map { i, timeline in
             let added = ids[i].reduce(false) { claimed.insert($1).inserted || $0 }
             guard added else { return .subsequent }
-            guard let to, timeline.kind != .attachment, propertyIDs(to.animation).all.contains(where: ids[i].contains) else { return .first }
+            guard let to, timeline.kind != .attachment, timeline.kind != .drawOrder, propertyIDs(to.animation).all.contains(where: ids[i].contains) else { return .first }
             var next = to.mixingTo
             while let later = next {
                 if !propertyIDs(later.animation).all.isDisjoint(with: ids[i]) {
@@ -868,6 +872,7 @@ public nonisolated final class RigPose {
         case .alpha: kinds = [8]
         case .attachment: kinds = [10]
         case .deform: kinds = [11]
+        case .drawOrder: kinds = [12]
         }
         return kinds.map { $0 << 40 | (timeline.attachment + 1) << 20 | timeline.target }
     }
@@ -882,6 +887,8 @@ public nonisolated final class RigPose {
         case .attachment:
             // AnimationState applies these itself (`applyAttachmentTimeline`).
             break
+        case .drawOrder:
+            applyDrawOrder(timeline, time: time, blend: blend, out: out)
         case .deform:
             applyDeform(timeline, time: time, alpha: alpha, blend: blend)
         case .rgba, .rgb, .alpha:
@@ -889,6 +896,20 @@ public nonisolated final class RigPose {
         default:
             applyBone(timeline, time: time, alpha: alpha, blend: blend, out: out, rise: rise)
         }
+    }
+
+    /// DrawOrderTimeline.apply (4.2): the order from the last key, the setup
+    /// order before the first or while mixing out from the setup pose.
+    /// AnimationState's drawOrderThreshold is 0, so mixing out never keys it.
+    private func applyDrawOrder(_ timeline: RigData.Timeline, time: CGFloat, blend: Blend, out: Bool) {
+        let setup = out ? blend == .setup : time < timeline.times[0] && (blend == .setup || blend == .first)
+        if setup {
+            for i in drawOrder.indices { drawOrder[i] = i }
+            return
+        }
+        guard !out, time >= timeline.times[0] else { return }
+        let order = timeline.drawOrders[keyIndex(timeline.times, time)]
+        for i in drawOrder.indices { drawOrder[i] = order?[i] ?? i }
     }
 
     private func applyBone(_ timeline: RigData.Timeline, time: CGFloat, alpha: CGFloat, blend: Blend, out: Bool, rise: CGFloat) {

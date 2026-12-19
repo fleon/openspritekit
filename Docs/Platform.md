@@ -499,8 +499,8 @@ ships it needs a Spine license.
   width, height]` in pixels, y down, by image name). It reads bones in every
   inherit mode, shear, slot colours, the default skin's regions, meshes
   (weighted or not), clips and paths, IK, transform, path and physics
-  constraints, and bone, colour, two-colour (its light colour), attachment
-  and deform keys; a JSON's other top-level fields are kept in `extras`.
+  constraints, and bone, colour, two-colour (its light colour), attachment,
+  deform and draw order keys; a JSON's other top-level fields are kept in `extras`.
   `RigData.named(_:)` reads a rig once and keeps it; by default it reads
   `Rig<name>.json` and `.png` from the bundle, and a game that packs rigs
   its own way sets `RigData.loader`.
@@ -508,15 +508,18 @@ ships it needs a Spine license.
   cleared (`setAnimation`, `addAnimation(delay:)`, `clearTrack`), crossfades
   (`defaultMix`, `setMix(from:to:duration:)`, an entry's `mixDuration`),
   listeners (`onStart`, `onInterrupt`, `onEnd`, `onComplete`), `timeScale`,
-  `skeletonColor`, and `play(_:loop:rate:from:until:then:rise:mix:track:)`,
+  `skeletonColor`, the slots' `drawOrder`, and
+  `play(_:loop:rate:from:until:then:rise:mix:track:)`,
   which plays at a rate (backwards down to `until`), from a time, then hands
   over to another animation, and scales how high `riseBone` lifts. `origin`
   is where the skeleton stands: physics trails behind as it moves, and every
   position read back (`boneTransform`, `worldVertices`) is relative to it,
   with weighted vertices taken relative to it before weighting.
 - `RigNode` plays one: each mesh, and each region as its quad, draws as its
-  own triangles (`RigMeshNode`), tinted, in slot order; clips mask what they
-  hold. It ticks itself, trails physics behind its moves through the scene
+  own triangles (`RigMeshNode`), tinted, in the pose's draw order; clips
+  mask what they hold (the slots after them in the setup order). A rig
+  whose art never tints makes its meshes untinted, and makes them again
+  tinted the first time its `skeletonColor` does (a rig greyed out). It ticks itself, trails physics behind its moves through the scene
   (`feelsMoves`), holds still while hidden, carries nodes on bones
   (`carry(_:on:)`), and caches its parts as one texture while it stands
   still (`caching:`, or a subclass's `mayCache`). Subclass it for what a
