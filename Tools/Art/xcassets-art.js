@@ -43,7 +43,9 @@
 //   pages        Images whose longest side is over STANDALONE px get a page
 //                to themselves (`repeats`), so a tiling ground stays a whole
 //                texture that can be sampled with GL_REPEAT. So do sets
-//                marked OWN_PAGE, each at its own size: a page decodes whole
+//                marked OWN_PAGE, each at its own size but clamped, as an
+//                atlas image and SpriteKit's textures are (no `repeats`,
+//                unless it is over STANDALONE px too): a page decodes whole
 //                before any texture on it draws, in software on a GPU
 //                without ASTC (an emulator), so art that must show at once
 //                (a launch splash's logo) decodes in milliseconds alone
@@ -434,9 +436,10 @@ function load(asset) {
 /// fall on `align` boundaries whichever way up the page is read, and a
 /// compressed page can be cut block for block.
 ///
-/// Returns `{ pages: [{ width, height, solo, placed: [{ name, x, y, width, height, cell }] }] }`,
-/// `solo` naming the one image a standalone page holds and `cell` being
-/// `[x, y, width, height]`.
+/// Returns `{ pages: [{ width, height, solo, repeats, placed: [{ name, x, y, width, height, cell }] }] }`,
+/// `solo` naming the one image a standalone page holds, `repeats` saying it
+/// went alone for its size (so it may wrap, to tile) rather than only for
+/// `ownPage`, and `cell` being `[x, y, width, height]`.
 function pack(entries, { page = PAGE, gutter = GUTTER, standalone = STANDALONE, align = ALIGN } = {}) {
   const alone = [], packed = [];
   for (const entry of entries) {
@@ -487,6 +490,7 @@ function pack(entries, { page = PAGE, gutter = GUTTER, standalone = STANDALONE, 
       width: entry.width,
       height: entry.height,
       solo: entry.name,
+      repeats: Math.max(entry.width, entry.height) > standalone,
       placed: [{ name: entry.name, x: 0, y: 0, width: entry.width, height: entry.height }],
     });
   }
@@ -595,7 +599,7 @@ function buildIndex({ pages, assets }) {
       file: pageFile(page, index),
       width: page.width,
       height: page.height,
-      ...(page.solo ? { repeats: true } : {}),
+      ...(page.repeats ? { repeats: true } : {}),
       ...(page.compressed ? {
         format: 'astc',
         block: page.compressed.block,

@@ -261,9 +261,10 @@ the page. Pages are ASTC with mip levels where the GPU samples ASTC
 (`ASTCDecoder`) and uploaded as RGBA8; decoding there takes seconds a page
 on an emulator, so the frame on screen draws without a page still decoding
 rather than wait (a snapshot or film waits). Images over 512 px take a page of
-their own, so they can repeat, and so does any image a game marks for one
-(below), at its own size, so art that must show at once (a launch splash's
-logo) decodes in milliseconds rather than wait for a shared 2048 px page.
+their own, so they can repeat. Any image a game marks for one (below) takes
+one too, at its own size and clamped, so art that must show at once (a
+launch splash's logo) decodes in milliseconds rather than wait for a shared
+2048 px page.
 Packed images keep a 4 px gutter so filtering and block compression never
 reach a neighbour. Shaders sample level 0 only.
 
@@ -310,7 +311,9 @@ It reads a catalog as Xcode does:
   `"openspritekit-own-page": true` in its `properties` takes a page of its
   own however small, written as a big image's is: at the image's own size,
   ASTC with the block that keeps it as painted and mip levels down to 16 px
-  (GLES 3 samples and mips any size; ASTC pads the last blocks). Xcode keeps
+  (GLES 3 samples and mips any size; ASTC pads the last blocks). Unlike a
+  big image's page it isn't marked `repeats`, so it clamps at its edges as
+  it did in the atlas and does on Apple. Xcode keeps
   the key when the set is edited and actool ignores it, so nothing changes
   on Apple. Mark what a game draws before its art is loaded, such as its
   launch splash's logo: on a shared page it waits for the whole page to

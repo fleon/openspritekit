@@ -42,10 +42,11 @@ struct PackedArtTests {
         #expect(index.pages[wide.page].repeats)
         #expect(wide.textureRect == CGRect(x: 0, y: 0, width: 1, height: 1))
         // @3x, 9×6 px, marked `openspritekit-own-page`: a page of its own,
-        // at its own size.
+        // at its own size, that clamps as SpriteKit's textures do.
         let splash = try #require(index["Splash"])
         #expect(splash.size == CGSize(width: 3, height: 2))
         #expect(index.pages[splash.page].size == CGSize(width: 9, height: 6))
+        #expect(!index.pages[splash.page].repeats)
         #expect(splash.textureRect == CGRect(x: 0, y: 0, width: 1, height: 1))
 
         for name in index.names {
