@@ -50,9 +50,11 @@ public final class AssetIndex: Sendable {
         public let file: String
         /// In pixels.
         public let size: CGSize
-        /// Whether the page holds a single whole image rather than an atlas,
-        /// so it may be sampled with repeat wrapping and mipped — which the
-        /// tiling ground textures need and an atlas slice cannot have.
+        /// Whether the page holds a single whole image that may be sampled
+        /// with repeat wrapping, which the tiling ground textures (over
+        /// 512 px) need and an atlas slice cannot have. A small image a game
+        /// gave a page of its own (`openspritekit-own-page`) is whole too,
+        /// but clamps, as SpriteKit's textures do.
         public let repeats: Bool
         /// Whether the page ships as ASTC (a KTX file, `CompressedPage`)
         /// rather than a PNG.

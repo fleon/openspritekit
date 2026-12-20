@@ -47,7 +47,7 @@ try {
   });
 
   check('names: namespaces prefix, dots stay, catalogs merge', () => {
-    assert.deepStrictEqual(Object.keys(index.assets), ['Button', 'Icons/Star', 'Plain', 'SystemSymbols/clock.fill', 'Wide']);
+    assert.deepStrictEqual(Object.keys(index.assets), ['Button', 'Icons/Star', 'Plain', 'Splash', 'SystemSymbols/clock.fill', 'Wide']);
   });
 
   check('skipped and ignored sets are reported', () => {
@@ -94,6 +94,35 @@ try {
     assert.deepStrictEqual(wide.size, [300, 2]);
     assert.ok(fs.readFileSync(path.join(out, 'whole/Wide.png'))
       .equals(fs.readFileSync(path.join(FIXTURES, 'Fixture.xcassets/Wide.imageset/wide@2x.png'))));
+  });
+
+  check('a set marked openspritekit-own-page takes a page of its own at its size, clamped', () => {
+    const splash = index.assets.Splash;
+    // No `repeats`: the page clamps, as the set did in the atlas and does on Apple.
+    assert.deepStrictEqual(index.pages[splash.page], { file: 'whole/Splash.png', width: 9, height: 6 });
+    assert.deepStrictEqual(splash.rect, [0, 0, 9, 6]);
+    assert.deepStrictEqual(splash.size, [3, 2]);
+    assert.ok(fs.readFileSync(path.join(out, 'whole/Splash.png'))
+      .equals(fs.readFileSync(path.join(FIXTURES, 'Fixture.xcassets/Splash.imageset/splash@3x.png'))));
+    // Only the marked set: the atlas keeps the rest. A marked set over
+    // 512 px still repeats, as it would unmarked.
+    assert.deepStrictEqual(index.pages.map((p) => p.file), ['atlas-000.png', 'whole/Splash.png', 'whole/Wide.png']);
+    const { pages } = art.pack([
+      { name: 'A', width: 9, height: 6, ownPage: true }, { name: 'B', width: 9, height: 6 },
+      { name: 'C', width: 600, height: 4, ownPage: true },
+    ]);
+    assert.deepStrictEqual(pages.map((p) => [p.solo, p.width, p.height, p.repeats]),
+      [[null, 2048, 2048, undefined], ['A', 9, 6, false], ['C', 600, 4, true]]);
+  });
+
+  check('an own-page mark that is not true or false is an error', () => {
+    const catalog = path.join(work, 'Marked.xcassets');
+    fs.cpSync(path.join(FIXTURES, 'Fixture.xcassets/Splash.imageset'), path.join(catalog, 'Splash.imageset'), { recursive: true });
+    const contents = path.join(catalog, 'Splash.imageset/Contents.json');
+    const json = JSON.parse(fs.readFileSync(contents, 'utf8'));
+    json.properties[art.OWN_PAGE] = 'yes';
+    fs.writeFileSync(contents, JSON.stringify(json));
+    assert.throws(() => art.collect([catalog]), /Splash\.imageset\/Contents\.json: "openspritekit-own-page" is "yes", not true or false/);
   });
 
   check('a name two catalogs share is an error naming both', () => {

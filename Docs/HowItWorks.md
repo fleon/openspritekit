@@ -261,8 +261,12 @@ the page. Pages are ASTC with mip levels where the GPU samples ASTC
 (`ASTCDecoder`) and uploaded as RGBA8; decoding there takes seconds a page
 on an emulator, so the frame on screen draws without a page still decoding
 rather than wait (a snapshot or film waits). Images over 512 px take a page of
-their own, so they can repeat; packed images keep a 4 px gutter so filtering
-and block compression never reach a neighbour. Shaders sample level 0 only.
+their own, so they can repeat. Any image a game marks for one (below) takes
+one too, at its own size and clamped, so art that must show at once (a
+launch splash's logo) decodes in milliseconds rather than wait for a shared
+2048 px page.
+Packed images keep a 4 px gutter so filtering and block compression never
+reach a neighbour. Shaders sample level 0 only.
 
 ## Packing art from an asset catalog
 
@@ -303,6 +307,23 @@ It reads a catalog as Xcode does:
   packer, so a sliced image's packed pixels and size are the ones the app
   gets on Apple (checked against actool's own output). A centre that tiles
   on Apple stretches here, as SpriteKit's `centerRect` does; it is noted.
+- **A page of its own.** A set whose `Contents.json` has
+  `"openspritekit-own-page": true` in its `properties` takes a page of its
+  own however small, written as a big image's is: at the image's own size,
+  ASTC with the block that keeps it as painted and mip levels down to 16 px
+  (GLES 3 samples and mips any size; ASTC pads the last blocks). Unlike a
+  big image's page it isn't marked `repeats`, so it clamps at its edges as
+  it did in the atlas and does on Apple. Xcode keeps
+  the key when the set is edited and actool ignores it, so nothing changes
+  on Apple. Mark what a game draws before its art is loaded, such as its
+  launch splash's logo: on a shared page it waits for the whole page to
+  decode, which takes seconds where pages decode on the CPU.
+
+  ```json
+  { "images": [ { "filename": "logo@3x.png", "idiom": "universal", "scale": "3x" } ],
+    "info": { "author": "xcode", "version": 1 },
+    "properties": { "openspritekit-own-page": true } }
+  ```
 - **Left out, and said so.** PDF and SVG images, JPEGs and interlaced PNGs
   are skipped by name; colour sets, app icons, data sets and the other
   kinds of set are ignored by kind. `template-rendering-intent` and
@@ -359,6 +380,8 @@ the packer, the compressor and the encoder's pinned release. A run whose
 hash is there copies that pack instead of encoding again; the three most
 recently used are kept. Steps that write into a catalog first (sprite
 sheets, rigs, generated images) stay the game's, and run before it.
+Which images take a page of their own is said in the catalog (`"openspritekit-own-page"`,
+above), so it needs no setting here, and a change to it changes the hash.
 `node --test Tools/Art/pack.test.js` checks it.
 
 ## Text
