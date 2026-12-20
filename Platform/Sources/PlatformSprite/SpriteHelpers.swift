@@ -3,11 +3,19 @@ import SpriteKitShim
 
 /// What a game tells the sprite helpers about its art.
 public nonisolated enum SpriteArt {
-    /// The art's pixels per point, when its images aren't drawn at the
-    /// screen's own scale (art made for another engine's resolution): a
-    /// sprite then takes its texture's pixels at this scale as its size, and
-    /// `sliced` scales its caps with it. Nil: SpriteKit's own point size.
+    /// The images' points per scene point, when the scene isn't laid out in
+    /// the points the art is drawn in (art made for another engine's
+    /// resolution): a sprite then takes its texture's point size (a 1x
+    /// image's pixels, a 3x image's pixels over 3) at this scale as its
+    /// size, and `sliced` scales its caps with it. Nil: SpriteKit's own
+    /// point size.
     public nonisolated(unsafe) static var scale: CGFloat?
+
+    /// An image's size in scene points, for art at a scale of its own
+    /// (`scale`) whose whole pixels only round it (art resampled from
+    /// another density keeps the size it was laid out at); nil for an image
+    /// its pixels at `scale` measure.
+    public nonisolated(unsafe) static var size: (_ imageName: String) -> CGSize? = { _ in nil }
 
     /// An image's 9-slice cap insets, in the art's points, given its size in
     /// them (a generated slice table, say); nil for an image that doesn't
@@ -94,13 +102,13 @@ public func sprite(_ imageName: String, size: CGSize? = nil) -> SKSpriteNode {
     if let size {
         sprite.size = size
     } else if SpriteArt.scale != nil {
-        sprite.size = artSize(of: texture)
+        sprite.size = SpriteArt.size(imageName) ?? artSize(of: texture)
     }
     return sprite
 }
 
-/// A texture's size in points: its pixels at `SpriteArt.scale`, else
-/// SpriteKit's own size.
+/// A texture's size in scene points: its point size at `SpriteArt.scale`,
+/// else SpriteKit's own size.
 public func artSize(of texture: SKTexture) -> CGSize {
     let size = texture.size()
     guard let scale = SpriteArt.scale else { return size }
@@ -138,15 +146,21 @@ public func sliced(_ imageName: String, size: CGSize, scale: CGFloat = 1) -> SKS
     return node
 }
 
-/// `imageName`'s art as a texture `scale` times its point size.
-private func slicedTexture(_ imageName: String, scale: CGFloat) -> SKTexture {
+/// `imageName`'s art as a texture `scale` times its size in scene points,
+/// cached: the texture `sliced` 9-slices, for a sprite a game builds itself
+/// and slices with `slice(_:)`. Without `SpriteArt.scale`, `txtr(imageName)`.
+public func slicedTexture(_ imageName: String, scale: CGFloat = 1) -> SKTexture {
     let key = "\(imageName)@\(scale)"
     if let cached = TextureCache.state.withLock({ $0.scaled[key]?.texture }) { return cached }
-    guard let artScale = SpriteArt.scale, let image = UIImage(named: imageName)?.cgImage else { return txtr(imageName) }
+    guard let artScale = SpriteArt.scale, let named = UIImage(named: imageName), let image = named.cgImage,
+          named.size.width > 0 else { return txtr(imageName) }
+    // Its pixels per scene point, at the image's own scale (1x, 3x) and `SpriteArt.scale`.
+    let width = SpriteArt.size(imageName)?.width ?? named.size.width / artScale
+    let pixelsPerPoint = CGFloat(image.width) / (width * scale)
     #if SPRITEKIT_SHIM
-    let scaled = UIImage(cgImage: image, scale: artScale / scale)
+    let scaled = UIImage(cgImage: image, scale: pixelsPerPoint)
     #else
-    let scaled = UIImage(cgImage: image, scale: artScale / scale, orientation: .up)
+    let scaled = UIImage(cgImage: image, scale: pixelsPerPoint, orientation: .up)
     #endif
     let texture = SKTexture(image: scaled)
     texture.filteringMode = .linear
@@ -159,8 +173,8 @@ extension SKSpriteNode {
     /// (`SpriteArt.capInsets`).
     public func slice(_ imageName: String) {
         guard let texture else { return }
-        // The art's own point size, whatever scale the texture was made at.
-        let full = SpriteArt.scale == nil ? texture.size() : artSize(of: txtr(imageName))
+        // The art's own size in scene points, whatever scale the texture was made at.
+        let full = SpriteArt.scale == nil ? texture.size() : SpriteArt.size(imageName) ?? artSize(of: txtr(imageName))
         guard let caps = SpriteArt.capInsets(imageName, full), full.width > 0, full.height > 0 else { return }
         centerRect = rect(
             caps.left / full.width,

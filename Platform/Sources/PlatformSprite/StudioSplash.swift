@@ -88,8 +88,11 @@ func studioSplashScale(for size: CGSize) -> CGFloat {
 public final class StudioSplashScene: SKScene {
     /// Every size here is in points on an iPhone 16 Pro, scaled to the view.
     public struct Style {
-        /// The logo's image asset (`sprite(_:)`), at its own size.
+        /// The logo's image asset (`sprite(_:)`), at `logoSize`.
         public var logo: String
+        /// The logo's size, or nil for its own (`sprite(_:)`'s, which
+        /// `SpriteArt.scale` sets for a game whose art has a scale of its own).
+        public var logoSize: CGSize?
         /// The footer's lines, top to bottom.
         public var footer: [String]
         /// The footer's font, registered by the game (`FontRegistry`).
@@ -110,6 +113,7 @@ public final class StudioSplashScene: SKScene {
 
         public init(
             logo: String,
+            logoSize: CGSize? = nil,
             footer: [String],
             fontName: String,
             fontSize: CGFloat = 10,
@@ -122,6 +126,7 @@ public final class StudioSplashScene: SKScene {
             fadeDuration: TimeInterval = 1
         ) {
             self.logo = logo
+            self.logoSize = logoSize
             self.footer = footer
             self.fontName = fontName
             self.fontSize = fontSize
@@ -168,7 +173,7 @@ public final class StudioSplashScene: SKScene {
         anchorPoint = CGPoint(x: 0.5, y: 0.5)
         backgroundColor = style.backgroundColor
 
-        let logo = sprite(style.logo)
+        let logo = sprite(style.logo, size: style.logoSize)
         logo.zPosition = 1
         addChild(logo)
         logoNode = logo

@@ -167,8 +167,8 @@ decides, it hands in:
 - **Sprites** (`txtr`, `sprite`, `tinted`, `sliced`, `textures(in:)`,
   `forgetTextures(where:)`, `restingFrame(in:)`): a texture cache safe on
   any thread. `SpriteArt.capInsets` gives `sliced` its caps (a generated
-  slice table), `SpriteArt.scale` sizes art drawn at a scale of its own,
-  and `SpriteArt.whenForgetting` hooks a game's own caches of assets'
+  slice table), `SpriteArt.scale` sizes art drawn at a scale of its own
+  (`SpriteArt.size` gives the exact size of art resampled to it), and `SpriteArt.whenForgetting` hooks a game's own caches of assets'
   textures (lit shaders' normal maps) onto `forgetTextures`.
 - **Nodes and actions** (in `PlatformCore`): `addChild(_:z:at:)` sets a
   node's z-position (and position) as it adds it, and returns it.
