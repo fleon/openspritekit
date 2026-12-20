@@ -146,8 +146,10 @@ public func sliced(_ imageName: String, size: CGSize, scale: CGFloat = 1) -> SKS
     return node
 }
 
-/// `imageName`'s art as a texture `scale` times its size in scene points.
-private func slicedTexture(_ imageName: String, scale: CGFloat) -> SKTexture {
+/// `imageName`'s art as a texture `scale` times its size in scene points,
+/// cached: the texture `sliced` 9-slices, for a sprite a game builds itself
+/// and slices with `slice(_:)`. Without `SpriteArt.scale`, `txtr(imageName)`.
+public func slicedTexture(_ imageName: String, scale: CGFloat = 1) -> SKTexture {
     let key = "\(imageName)@\(scale)"
     if let cached = TextureCache.state.withLock({ $0.scaled[key]?.texture }) { return cached }
     guard let artScale = SpriteArt.scale, let named = UIImage(named: imageName), let image = named.cgImage,
