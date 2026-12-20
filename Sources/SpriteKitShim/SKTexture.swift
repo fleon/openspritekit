@@ -121,6 +121,12 @@ public final class SKTexture: @unchecked Sendable {
         declaredSize = size
     }
 
+    /// An empty texture, as SpriteKit's `SKTexture()`: no size, nothing
+    /// drawn. A game's stand-in where a texture it makes may not come.
+    public convenience init() {
+        self.init(color: .clear, size: .zero)
+    }
+
     /// A texture from an image, either kind `UIImage` can be.
     ///
     /// One the game **drew** (through `UIGraphicsImageRenderer`) carries its

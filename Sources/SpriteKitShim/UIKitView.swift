@@ -27,6 +27,24 @@ public enum UIInterfaceOrientation: Int, Sendable {
     public var isPortrait: Bool { self == .portrait || self == .portraitUpsideDown }
 }
 
+/// The orientations a view controller allows (`supportedInterfaceOrientations`).
+/// On Android the app's `spritekit_orientations` resources say which, so a
+/// game's own mask, worked out for its Apple view controller, is only read.
+public struct UIInterfaceOrientationMask: OptionSet, Sendable {
+    public let rawValue: UInt
+    public init(rawValue: UInt) { self.rawValue = rawValue }
+
+    // UIKit's bits: the bit at each of its orientations' raw values, where
+    // landscape left is 4 and right 3 (the device turned the other way).
+    public static let portrait = Self(rawValue: 1 << 1)
+    public static let portraitUpsideDown = Self(rawValue: 1 << 2)
+    public static let landscapeRight = Self(rawValue: 1 << 3)
+    public static let landscapeLeft = Self(rawValue: 1 << 4)
+    public static let landscape: Self = [.landscapeLeft, .landscapeRight]
+    public static let all: Self = [.portrait, .landscapeLeft, .landscapeRight, .portraitUpsideDown]
+    public static let allButUpsideDown: Self = [.portrait, .landscapeLeft, .landscapeRight]
+}
+
 extension UITraitCollection {
     /// A phone or a tablet, as the shell decides from the screen's
     /// smallest width (`UIDevice.current` says the same).

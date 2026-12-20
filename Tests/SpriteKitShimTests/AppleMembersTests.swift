@@ -23,6 +23,23 @@ private final class FrameOrderScene: SKScene {
 @Suite("Apple's members")
 @MainActor
 struct AppleMembersTests {
+    @Test("SKTexture() is empty, as SpriteKit's: no size")
+    func emptyTexture() {
+        #expect(SKTexture().size() == .zero)
+    }
+
+    @Test("UIInterfaceOrientationMask's groups hold UIKit's orientations")
+    func orientationMask() {
+        let mask = UIInterfaceOrientationMask.self
+        #expect(mask.landscape == [.landscapeLeft, .landscapeRight])
+        #expect(mask.all.contains(.portraitUpsideDown) && mask.all.contains(.landscape) && mask.all.contains(.portrait))
+        #expect(!mask.allButUpsideDown.contains(.portraitUpsideDown))
+        // UIKit's raw values (UIInterfaceOrientationMask, iOS 27 SDK).
+        #expect(mask.portrait.rawValue == 2 && mask.portraitUpsideDown.rawValue == 4)
+        #expect(mask.landscapeRight.rawValue == 8 && mask.landscapeLeft.rawValue == 16)
+        #expect(mask.landscape.rawValue == 24 && mask.all.rawValue == 30 && mask.allButUpsideDown.rawValue == 26)
+    }
+
     @Test("SKScene() is 1 × 1, and a subclass can override init() with its own size")
     func sceneInit() {
         #expect(SKScene().size == CGSize(width: 1, height: 1))
