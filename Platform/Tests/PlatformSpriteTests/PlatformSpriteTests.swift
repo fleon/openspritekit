@@ -38,6 +38,22 @@ struct TextureCacheTests {
         #expect(plain.centerRect == rect(0, 0, 1, 1))
     }
 
+    @Test func sizesArtByItsGivenSize() {
+        let saved = (SpriteArt.scale, SpriteArt.size, SpriteArt.capInsets)
+        defer { (SpriteArt.scale, SpriteArt.size, SpriteArt.capInsets) = saved }
+        SpriteArt.scale = 1.25
+        SpriteArt.size = { name in name == "Panel" ? sz(80, 40) : nil }
+        SpriteArt.capInsets = { name, size in
+            name == "Panel" && size == sz(80, 40) ? UIEdgeInsets(top: 5, left: 10, bottom: 5, right: 10) : nil
+        }
+        #expect(sprite("Panel").size == sz(80, 40))
+        #expect(sprite("Panel", size: sz(8, 4)).size == sz(8, 4))
+        // The texture's pixels don't measure it: the given size slices it.
+        let node = SKSpriteNode(texture: SKTexture(cgImage: bitmap(width: 99, height: 51, pixels: [UInt8](repeating: 255, count: 99 * 51 * 4))))
+        node.slice("Panel")
+        #expect(node.centerRect == rect(0.125, 0.125, 0.75, 0.75))
+    }
+
     @Test func gathersEachTextureOnce() {
         let texture = SKTexture(cgImage: bitmap(width: 2, height: 2, pixels: [UInt8](repeating: 0, count: 16)))
         let root = SKNode()
