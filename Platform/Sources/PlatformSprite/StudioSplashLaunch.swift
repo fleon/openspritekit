@@ -138,7 +138,10 @@ public final class StudioSplashLaunch: SceneLaunch {
     public let firstScene: FirstScene
     /// Whether the splash waits for its logo's texture before it shows, so
     /// a page decoded in software (an emulator with no ASTC) never shows
-    /// without its logo. The view shows its background meanwhile.
+    /// without its logo. The view shows its background meanwhile. Mark the
+    /// logo's image set `"openspritekit-own-page": true` too, so that page
+    /// is the logo alone and the wait is milliseconds rather than a shared
+    /// 2048 px page's seconds (`Docs/HowItWorks.md`, "A page of its own").
     public let preloadsLogo: Bool
     /// Called with the first scene as the crossfade into it starts.
     public var didHandOff: ((SKScene) -> Void)?

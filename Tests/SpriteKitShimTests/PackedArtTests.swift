@@ -23,7 +23,7 @@ struct PackedArtTests {
     @Test("Every image set loads under Xcode's name, a namespace folder's included")
     func names() throws {
         let index = try Self.index()
-        #expect(index.names == ["Button", "Icons/Star", "Plain", "SystemSymbols/clock.fill", "Wide"])
+        #expect(index.names == ["Button", "Icons/Star", "Plain", "Splash", "SystemSymbols/clock.fill", "Wide"])
         #expect(index.scale == 3)
     }
 
@@ -41,6 +41,12 @@ struct PackedArtTests {
         #expect(wide.size == CGSize(width: 300, height: 2))
         #expect(index.pages[wide.page].repeats)
         #expect(wide.textureRect == CGRect(x: 0, y: 0, width: 1, height: 1))
+        // @3x, 9×6 px, marked `openspritekit-own-page`: a page of its own,
+        // at its own size.
+        let splash = try #require(index["Splash"])
+        #expect(splash.size == CGSize(width: 3, height: 2))
+        #expect(index.pages[splash.page].size == CGSize(width: 9, height: 6))
+        #expect(splash.textureRect == CGRect(x: 0, y: 0, width: 1, height: 1))
 
         for name in index.names {
             let texture = SKTexture(imageNamed: name, in: index)
@@ -65,7 +71,7 @@ struct PackedArtTests {
     @Test("Every page is beside the index, at the size the index says")
     func pages() throws {
         let index = try Self.index()
-        #expect(index.pages.count == 2)
+        #expect(index.pages.count == 3)
         for page in index.pages.indices {
             let url = try #require(index.url(ofPage: page))
             let size = UIImage.pngSize(try Data(contentsOf: url))

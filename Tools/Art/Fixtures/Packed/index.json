@@ -9,6 +9,12 @@
    "height": 2048
   },
   {
+   "file": "whole/Splash.png",
+   "width": 9,
+   "height": 6,
+   "repeats": true
+  },
+  {
    "file": "whole/Wide.png",
    "width": 600,
    "height": 4,
@@ -63,6 +69,19 @@
     3
    ]
   },
+  "Splash": {
+   "page": 1,
+   "rect": [
+    0,
+    0,
+    9,
+    6
+   ],
+   "size": [
+    3,
+    2
+   ]
+  },
   "SystemSymbols/clock.fill": {
    "page": 0,
    "rect": [
@@ -77,7 +96,7 @@
    ]
   },
   "Wide": {
-   "page": 1,
+   "page": 2,
    "rect": [
     0,
     0,

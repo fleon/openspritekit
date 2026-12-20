@@ -28,6 +28,11 @@
 //                points. Like actool, the pixels between the end of the
 //                `center` and the far cap are cut out, so the packed image
 //                and its size are the ones the app gets on Apple.
+//   own page     A set whose Contents.json `properties` say
+//                `"openspritekit-own-page": true` (OWN_PAGE) takes a page of
+//                its own however small: see "pages" below. Xcode keeps the
+//                key as it is and actool ignores it, so it changes nothing
+//                on Apple.
 //   skipped      Vector images (PDF, SVG), JPEGs, interlaced PNGs and sets
 //                with no image are reported and left out; colour sets, app
 //                icons, data sets and the other kinds of set are reported and
@@ -37,8 +42,13 @@
 //
 //   pages        Images whose longest side is over STANDALONE px get a page
 //                to themselves (`repeats`), so a tiling ground stays a whole
-//                texture that can be sampled with GL_REPEAT. Everything else
-//                is packed into PAGE×PAGE pages, the size GLES 3.0
+//                texture that can be sampled with GL_REPEAT. So do sets
+//                marked OWN_PAGE, each at its own size: a page decodes whole
+//                before any texture on it draws, in software on a GPU
+//                without ASTC (an emulator), so art that must show at once
+//                (a launch splash's logo) decodes in milliseconds alone
+//                rather than seconds on a shared page. Everything else is
+//                packed into PAGE×PAGE pages, the size GLES 3.0
 //                guarantees, by a bottom-left skyline over a total order on
 //                name and size: the same catalogs always give the same pages
 //                at the same rects, byte for byte.
@@ -67,6 +77,9 @@ const PAGE = 2048;
 const GUTTER = 4;
 const ALIGN = 4;
 const STANDALONE = 512;
+// The image-set property (in its Contents.json's `properties`) that gives a
+// set a page of its own, however small.
+const OWN_PAGE = 'openspritekit-own-page';
 const INDEX_VERSION = 2;
 const ATLAS_LEVELS = 3;
 const MIP_FLOOR = 16;
@@ -324,10 +337,11 @@ const spanned = (spans) => spans.reduce((sum, [from, to]) => sum + to - from, 0)
 
 /// Every image set in `catalogs`, by asset name, and what was left out.
 ///
-/// Returns `{ assets: [{ name, file, scale, width, height, caps, cut, copy }], skipped: [{ name, reason }],
+/// Returns `{ assets: [{ name, file, scale, width, height, caps, cut, copy, ownPage }], skipped: [{ name, reason }],
 /// ignored: { kind: [path] }, notes: [string] }`. `width` and `height` are
 /// the packed pixels (after any cut); `copy` says the file may be written
-/// out byte for byte as a whole page.
+/// out byte for byte as a whole page; `ownPage` that the set asks for a
+/// page of its own (OWN_PAGE).
 function collect(catalogs) {
   const assets = new Map(), skipped = [], ignored = {}, notes = [];
   for (const catalog of catalogs) {
@@ -351,7 +365,12 @@ function collect(catalogs) {
         if (assets.has(name)) {
           throw new Error(`Two image sets are called ${name}: ${assets.get(name).where} and ${where}`);
         }
-        const options = renditions(readContents(here).images ?? []);
+        const contents = readContents(here);
+        const ownPage = contents.properties?.[OWN_PAGE] ?? false;
+        if (typeof ownPage !== 'boolean') {
+          throw new Error(`${path.join(where, 'Contents.json')}: "${OWN_PAGE}" is ${JSON.stringify(ownPage)}, not true or false`);
+        }
+        const options = renditions(contents.images ?? []);
         const found = options.find(({ image }) => /\.png$/i.test(image.filename) && fs.existsSync(path.join(here, image.filename)));
         if (!found) {
           const kinds = [...new Set(options.map(({ image }) => path.extname(image.filename).slice(1).toLowerCase() || 'no extension'))];
@@ -374,6 +393,7 @@ function collect(catalogs) {
           caps: slice?.caps ?? null,
           cut: slice?.cut ?? null,
           copy: !slice?.cut && header.depth === 8 && header.colour === 6,
+          ownPage,
         });
       }
     })(catalog, '');
@@ -402,10 +422,11 @@ function load(asset) {
 
 // ── Packing ──────────────────────────────────────────────────────────────
 
-/// Lays `entries` ({ name, width, height }) out over pages.
+/// Lays `entries` ({ name, width, height, ownPage }) out over pages.
 ///
-/// Pure and deterministic: the result depends only on the entries' names and
-/// sizes. Images over `standalone` px take a page of their own at 1:1; the
+/// Pure and deterministic: the result depends only on the entries' names,
+/// sizes and `ownPage`. Images over `standalone` px, and those whose
+/// `ownPage` is set, take a page of their own at 1:1; the
 /// rest go into `page`×`page` pages, tallest first, by a bottom-left
 /// skyline. Each packed image takes a cell of its own: `gutter` px on every
 /// side, rounded up to a multiple of `align` each way. The image sits
@@ -420,7 +441,7 @@ function pack(entries, { page = PAGE, gutter = GUTTER, standalone = STANDALONE, 
   const alone = [], packed = [];
   for (const entry of entries) {
     if (entry.width <= 0 || entry.height <= 0) throw new Error(`${entry.name}: ${entry.width}×${entry.height}`);
-    (Math.max(entry.width, entry.height) > standalone ? alone : packed).push(entry);
+    (entry.ownPage || Math.max(entry.width, entry.height) > standalone ? alone : packed).push(entry);
   }
   if (page % align) throw new Error(`a ${page} page is not a multiple of the ${align} px alignment`);
   const round = (n) => Math.ceil(n / align) * align;
@@ -686,7 +707,7 @@ function write({ catalogs, out, compress = true, log = console.log }) {
 
 module.exports = {
   write, collect, pack, buildIndex, decode, encode, chunk, blit, load, readHeader, slicing, renditions,
-  PAGE, GUTTER, ALIGN, STANDALONE, INDEX_VERSION, ATLAS_LEVELS, MIP_FLOOR,
+  PAGE, GUTTER, ALIGN, STANDALONE, OWN_PAGE, INDEX_VERSION, ATLAS_LEVELS, MIP_FLOOR,
 };
 
 if (require.main === module) {
