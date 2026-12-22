@@ -36,9 +36,10 @@ as it is: no engine to port to, no second codebase to keep in step.
     <td><img src="Docs/Games/sheeping-around.png" width="64" height="64" alt="Sheeping Around icon"></td>
     <td><b>Sheeping Around</b><br>Strategy Card Game<br><a href="https://apps.apple.com/app/id1369538992">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleonlabs.sheepingaround">Google Play</a></td>
   </tr>
+  <tr>
+    <td colspan="4" align="center">Shipped a game with OpenSpriteKit? Open a pull request to add it here.</td>
+  </tr>
 </table>
-
-Shipped a game with OpenSpriteKit? Open a pull request to add it here.
 
 I make SpriteKit games, and I wanted them everywhere players are without
 rewriting them in another engine. OpenSpriteKit is how I got there. It
