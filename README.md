@@ -44,6 +44,12 @@ as it is: no engine to port to, no second codebase to keep in step.
       <a href="https://play.google.com/store/apps/details?id=com.fleon.huerings">Google Play</a>
     </td>
     <td align="center" valign="top">
+      <img src="Docs/Games/curse-of-the-cards.png" width="80" height="80" alt="Curse of the Cards icon"><br>
+      <b>Curse&nbsp;of&nbsp;the&nbsp;Cards</b><br>
+      <a href="https://apps.apple.com/app/id1525614601">App Store</a><br>
+      <a href="https://play.google.com/store/apps/details?id=com.fleon.curseofthecards">Google Play</a>
+    </td>
+    <td align="center" valign="top">
       <img src="Docs/Games/sheeping-around.png" width="80" height="80" alt="Sheeping Around icon"><br>
       <b>Sheeping&nbsp;Around</b><br>
       <a href="https://apps.apple.com/app/id1369538992">App Store</a><br>
