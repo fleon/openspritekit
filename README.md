@@ -21,24 +21,18 @@ as it is: no engine to port to, no second codebase to keep in step.
   <tr>
     <td><img src="Docs/Games/switchlings.png" width="64" height="64" alt="Switchlings icon"></td>
     <td><b>Switchlings</b><br>Sokoban with a Swap<br><a href="https://apps.apple.com/app/id6818995219">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleon.switchlings">Google Play</a></td>
-  </tr>
-  <tr>
     <td><img src="Docs/Games/phantom-words.png" width="64" height="64" alt="Phantom Words icon"></td>
     <td><b>Phantom Words</b><br>Sliding Word Puzzle Game<br><a href="https://apps.apple.com/app/id6789995017">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleon.phantomwords">Google Play</a></td>
   </tr>
   <tr>
     <td><img src="Docs/Games/zyl.png" width="64" height="64" alt="Zyl icon"></td>
     <td><b>Zyl</b><br>A minimal puzzle<br><a href="https://apps.apple.com/app/id6759285712">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleon.zyl">Google Play</a></td>
-  </tr>
-  <tr>
     <td><img src="Docs/Games/hue-rings.png" width="64" height="64" alt="Hue Rings icon"></td>
     <td><b>Hue Rings</b><br>Beautifully minimal puzzles<br><a href="https://apps.apple.com/app/id6758245846">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleon.huerings">Google Play</a></td>
   </tr>
   <tr>
     <td><img src="Docs/Games/curse-of-the-cards.png" width="64" height="64" alt="Curse of the Cards icon"></td>
     <td><b>Curse of the Cards</b><br>Roguelike Dungeon Crawler<br><a href="https://apps.apple.com/app/id1525614601">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleon.curseofthecards">Google Play</a></td>
-  </tr>
-  <tr>
     <td><img src="Docs/Games/sheeping-around.png" width="64" height="64" alt="Sheeping Around icon"></td>
     <td><b>Sheeping Around</b><br>Strategy Card Game<br><a href="https://apps.apple.com/app/id1369538992">App Store</a> · <a href="https://play.google.com/store/apps/details?id=com.fleonlabs.sheepingaround">Google Play</a></td>
   </tr>
