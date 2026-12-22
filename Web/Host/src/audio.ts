@@ -20,6 +20,8 @@ interface Track {
 export class GameAudio {
     readonly context: AudioContext;
     private readonly output: GainNode;
+    /** Every sound plays through it, for their level; the soundtrack doesn't. */
+    private readonly sounds: GainNode;
     private readonly buffers = new Map<string, AudioBuffer>();
     private readonly decoding = new Map<string, Promise<AudioBuffer | null>>();
     private readonly voices = new Map<number, { source: AudioBufferSourceNode; gain: GainNode }>();
@@ -32,6 +34,8 @@ export class GameAudio {
         this.context = new AudioContext({ latencyHint: "interactive" });
         this.output = this.context.createGain();
         this.output.connect(this.context.destination);
+        this.sounds = this.context.createGain();
+        this.sounds.connect(this.output);
         const unlock = () => {
             this.unlocked = true;
             if (!this.suspendedByGame) void this.context.resume();
@@ -76,13 +80,18 @@ export class GameAudio {
         source.loop = loop;
         const gain = this.context.createGain();
         gain.gain.value = volume;
-        source.connect(gain).connect(this.output);
+        source.connect(gain).connect(this.sounds);
         source.start();
         if (!loop || !voice) {
             source.onended = () => gain.disconnect();
             return;
         }
         this.voices.set(voice, { source, gain });
+    }
+
+    /** Turns every sound to `level` times its own volume, those playing too. */
+    soundLevel(level: number): void {
+        ramp(this.sounds.gain, level, this.context.currentTime, 0);
     }
 
     stop(voice: number, fade: number): void {

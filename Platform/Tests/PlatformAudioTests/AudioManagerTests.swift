@@ -122,6 +122,19 @@ struct SoundTests {
         #expect(heard == ["Tap"])
     }
 
+    @Test func theLevelReachesTheBackendAndTheNextOne() {
+        let harness = Harness()
+        harness.backend.clear()
+        for level: Float in [0.4, 0.4, 3, -1] { harness.audio.soundLevel = level }
+        #expect(harness.backend.calls == [.soundLevel(0.4), .soundLevel(1), .soundLevel(0)])
+        #expect(harness.audio.soundLevel == 0)
+        harness.audio.soundLevel = 0.5
+        let next = RecordingAudioBackend()
+        harness.audio.use(next)
+        #expect(next.calls.first == .soundLevel(0.5), "before its sounds load")
+        #expect(next.calls.contains(.prepare(names: ["Tap"], poolSize: 3, volume: 0.8)))
+    }
+
     @Test func durationsFollowTheRateAndSkipIfPlayingWaitsForThem() {
         let harness = Harness()
         harness.backend.durations["Jingle"] = 2

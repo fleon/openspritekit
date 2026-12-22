@@ -245,6 +245,7 @@ async function start(options: BootOptions, loading: LoadingScreen): Promise<Game
                 if (command.op === "load") void audio.load(command.path);
                 else if (command.op === "play") audio.play(command.path, command.rate, command.volume, command.loop, command.voice);
                 else if (command.op === "stop") audio.stop(command.voice, command.fade);
+                else if (command.op === "soundLevel") audio.soundLevel(command.level);
                 else if (command.op === "music") audio.music(command.path, command.start, command.end, command.volume, command.fade);
                 else audio.suspend(command.suspended);
                 break;

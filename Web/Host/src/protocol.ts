@@ -44,6 +44,7 @@ export type AudioCommand =
     | { op: "load"; path: string }
     | { op: "play"; path: string; rate: number; volume: number; loop: boolean; voice: number }
     | { op: "stop"; voice: number; fade: number }
+    | { op: "soundLevel"; level: number }
     | { op: "music"; path: string | null; start: number; end: number; volume: number; fade: number }
     | { op: "suspend"; suspended: boolean };
 

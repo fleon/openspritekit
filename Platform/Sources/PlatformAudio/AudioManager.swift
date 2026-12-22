@@ -81,6 +81,7 @@ public final class AudioManager {
     /// into it and starts the track the game asked for meanwhile.
     public func use(_ backend: AudioBackend) {
         self.backend = backend
+        if soundLevel != 1 { backend.setSoundLevel(soundLevel) }
         let names = configuration.sounds.map(\.name) + prepared.subtracting(configuration.sounds.map(\.name)).sorted()
         prepared = []
         prepare(names)
@@ -130,6 +131,22 @@ public final class AudioManager {
     public func savedDataDidSync(_ keys: Set<String>) {
         if keys.contains(configuration.settings.soundKey), !soundEnabled { stopLoopingEffects() }
         if keys.contains(configuration.settings.musicKey) { updateMusic(fade: configuration.musicFadeDuration) }
+    }
+
+    /// How loud every sound is, from 0 to 1, on top of its own volume: for
+    /// a game with a volume slider, which saves it itself. It's heard at
+    /// once, in the sounds already playing too. The soundtrack keeps its
+    /// volume.
+    public static var soundLevel: Float {
+        get { shared.soundLevel }
+        set { shared.soundLevel = newValue }
+    }
+
+    public var soundLevel: Float = 1 {
+        didSet {
+            soundLevel = min(max(soundLevel, 0), 1)
+            if soundLevel != oldValue { backend.setSoundLevel(soundLevel) }
+        }
     }
 
     // MARK: Files
