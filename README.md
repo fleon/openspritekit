@@ -151,7 +151,7 @@ IDs, achievement IDs, constants), and the module does the rest.
 | `PlatformStore` | In-app purchases (StoreKit 2, Play Billing, or a web store's page): products, entitlements, restores, promoted purchases |
 | `PlatformGameCenter` | Sign-in, achievements and leaderboards that catch up from saved progress (GameKit, Play Games, or a web store's page) |
 | `PlatformSync` | Saved data synced across a player's devices (iCloud's key-value store, Play's Saved Games, or a web store's cloud), with sets that merge instead of overwrite |
-| `PlatformInput` | Focus for the Apple TV remote, gamepads and a desktop's pointer; a pressable control base that follows a tap and takes focus; keyboard and Menu handling |
+| `PlatformInput` | Focus for the Apple TV remote, gamepads and a desktop's pointer; a pressable control base that follows a tap and takes focus; keyboard and Menu handling; the Mac pointer's picture |
 | `PlatformDisplay` | Frame-rate and graphics settings, with an Auto mode that picks a render scale for the device |
 | `PlatformDevice` | Haptics, rating prompts at the right moment, play time |
 | `PlatformShare` | The share sheet, pasteboard, the App Store review page, feedback mail |

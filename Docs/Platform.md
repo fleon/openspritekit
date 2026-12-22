@@ -459,6 +459,16 @@ back arrive as Escape) and `MenuToggling` (a gamepad's Menu) are the scene
 protocols the controllers route to, and `TouchOrigin` (with
 `TouchOriginWindow`) remembers where the player last touched or pressed.
 
+`PlatformPointer` gives the pointer a picture on the Mac (Catalyst):
+`attach(to:)` once with the game's view, then `cursor`, a `PointerCursor`
+of a `UIImage` and its hot spot (from the top left, in points), or
+`.arrow`. The image draws at its own scale, so a 2x one is sharp on a
+Retina screen. It changes under a resting pointer too, and the system's
+arrow comes back while the pointer is outside the view or another app is in
+front. Make each cursor once and keep it: setting the one already up does
+nothing, so a scene may set it every frame. On iOS, tvOS, Android, Windows
+and the web both calls compile and do nothing yet.
+
 ## Display: frame rate and graphics (`PlatformDisplay`)
 
 `DisplaySettings` holds the player's frame rate (Auto, or one of
