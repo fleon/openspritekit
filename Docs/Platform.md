@@ -152,10 +152,12 @@ another crossfades in, nil fades out), `stopMusic`, `pauseMusic`,
 `AudioManager.isSoundEnabled` and `isMusicEnabled` are the settings'
 switches, saved under `settings.soundEnabled` and `settings.musicEnabled`
 unless the configuration says otherwise, and `savedDataDidSync(_:)` follows
-another device's. Only that switch silences the soundtrack: it mixes with
-other apps' audio, the player's own music included, which plays on (an
-ambient session on Apple platforms, no audio focus on Android). On Apple
-platforms the system still silences every app for a call, Siri or an alarm;
+another device's. `AudioManager.soundLevel`, from 0 to 1, turns every sound
+up or down on top of its own volume, those playing too, for a game with a
+volume slider; the game saves it. Only the music switch silences the
+soundtrack: it mixes with other apps' audio, the player's own music
+included, which plays on (an ambient session on Apple platforms, no audio
+focus on Android). On Apple platforms the system still silences every app for a call, Siri or an alarm;
 the soundtrack comes back as it ends, or at the latest as the app is next
 active. Whatever a backend can't do (a voice of
 its own, on a backend without them) falls back to playing the sound once.

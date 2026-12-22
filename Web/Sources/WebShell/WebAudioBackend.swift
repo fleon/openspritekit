@@ -13,14 +13,12 @@ import ShellCore
 /// A browser starts a page's audio only after the player first touches or
 /// presses a key: what's asked before then starts on that gesture.
 public final class WebAudioBackend: AudioBackend {
-    private var soundVolume: Float = 1
-    /// Each sound prepared, by name: the file it is.
-    private var prepared: [String: String] = [:]
+    /// Each sound prepared, by name: the file it is, and how loud.
+    private var prepared: [String: (path: String, volume: Float)] = [:]
 
     public init() {}
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {
-        soundVolume = volume
         var loaded = 0
         for name in names where prepared[name] == nil {
             guard let path = AudioPaths.decodedSoundCandidates(name).first(where: { FileManager.default.fileExists(atPath: $0) }) else {
@@ -28,21 +26,25 @@ public final class WebAudioBackend: AudioBackend {
                 continue
             }
             Self.withPath(path) { ska_web_audio_load($0, $1) }
-            prepared[name] = path
+            prepared[name] = (path, volume)
             loaded += 1
         }
         Log.info("audio: \(loaded) sounds")
     }
 
+    public func setSoundLevel(_ level: Float) {
+        ska_web_audio_sound_level(level)
+    }
+
     public func play(sound name: String, rate: Float) {
-        guard let path = prepared[name] else { return }
-        Self.withPath(path) { ska_web_audio_play($0, $1, rate, soundVolume, 0) }
+        guard let sound = prepared[name] else { return }
+        Self.withPath(sound.path) { ska_web_audio_play($0, $1, rate, sound.volume, 0) }
     }
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
-        guard let path = prepared[name] else { return nil }
+        guard let sound = prepared[name] else { return nil }
         var voice: Int32 = 0
-        Self.withPath(path) { voice = ska_web_audio_play($0, $1, rate, soundVolume, looping ? 1 : 0) }
+        Self.withPath(sound.path) { voice = ska_web_audio_play($0, $1, rate, sound.volume, looping ? 1 : 0) }
         return voice > 0 ? AudioVoice(id: Int(voice)) : nil
     }
 
@@ -51,7 +53,7 @@ public final class WebAudioBackend: AudioBackend {
     }
 
     public func duration(ofSound name: String) -> TimeInterval? {
-        guard let path = prepared[name] else { return nil }
+        guard let path = prepared[name]?.path else { return nil }
         var seconds: Double = -1
         Self.withPath(path) { seconds = ska_web_audio_duration($0, $1) }
         return seconds >= 0 ? seconds : nil

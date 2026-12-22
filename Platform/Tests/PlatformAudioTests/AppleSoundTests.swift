@@ -114,6 +114,28 @@ struct AppleSoundTests {
         #expect(!harness.log.wasOnMain.withLock { $0 })
     }
 
+    @Test func theSoundLevelTurnsEverySoundDownFromItsOwnVolume() async throws {
+        let harness = try Harness()
+        harness.backend.prepareSounds(["Tone"], poolSize: 2, volume: 0.6)
+        let voice = try #require(harness.backend.play(sound: "Tone", rate: 1, looping: true))
+        _ = try await harness.actions(1)
+        harness.backend.setSoundLevel(0.5)
+        harness.backend.play(sound: "Tone", rate: 1)
+        // The one playing already, as it stops; and one begun after.
+        harness.backend.stop(voice, over: 0)
+        _ = harness.backend.play(sound: "Tone", rate: 1, looping: false)
+        #expect(try await harness.actions(4).map(\.volume) == [0.6, 0.3, 0.3, 0.3])
+        harness.backend.setSoundLevel(1)
+        harness.backend.play(sound: "Tone", rate: 1)
+        #expect(try await harness.actions(5).last?.volume == 0.6)
+        // One prepared later has it from the start.
+        let other = try Harness()
+        other.backend.setSoundLevel(0.5)
+        other.backend.prepareSounds(["Tone"], poolSize: 1, volume: 0.6)
+        other.backend.play(sound: "Tone", rate: 1)
+        #expect(try await other.actions(1).map(\.volume) == [0.3])
+    }
+
     @Test func aStoppedVoiceFadesFirst() async throws {
         let harness = try Harness()
         harness.backend.prepareSounds(["Tone"], poolSize: 1, volume: 0.6)

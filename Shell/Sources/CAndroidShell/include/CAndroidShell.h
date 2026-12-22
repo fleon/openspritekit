@@ -222,6 +222,9 @@ SKA_WEB_IMPORT(audio_load) void ska_web_audio_load(const char *path, int length)
 SKA_WEB_IMPORT(audio_play) int ska_web_audio_play(const char *path, int length, float rate, float volume, int loop);
 /// Fades a voice out and lets it go.
 SKA_WEB_IMPORT(audio_stop) void ska_web_audio_stop(int voice, double fade);
+/// Turns every sound to `level` times its own volume, those playing too; the
+/// soundtrack keeps its.
+SKA_WEB_IMPORT(audio_sound_level) void ska_web_audio_sound_level(float level);
 /// A decoded sound's length in seconds, or -1 before it's known.
 SKA_WEB_IMPORT(audio_duration) double ska_web_audio_duration(const char *path, int length);
 /// Crossfades to a track (NULL fades the soundtrack out), repeating frames

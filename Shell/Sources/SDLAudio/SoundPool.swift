@@ -26,8 +26,9 @@ final class SoundPool {
     let duration: TimeInterval
     private var voices: [Voice] = []
     private var next = 0
+    private let volume: Float
 
-    init?(wav: Data, device: SDL_AudioDeviceID, voices count: Int, volume: Float) {
+    init?(wav: Data, device: SDL_AudioDeviceID, voices count: Int, volume: Float, level: Float) {
         var spec = SDL_AudioSpec()
         var buffer: UnsafeMutablePointer<UInt8>?
         var length: UInt32 = 0
@@ -36,6 +37,7 @@ final class SoundPool {
             return SDL_LoadWAV_IO(io, true, &spec, &buffer, &length)
         }
         guard loaded, let buffer, length > 0 else { return nil }
+        self.volume = volume
         pcm = Array(UnsafeBufferPointer(start: buffer, count: Int(length)))
         SDL_free(buffer)
         // SDL_AUDIO_BITSIZE: the format's low byte is its sample's bits.
@@ -46,7 +48,7 @@ final class SoundPool {
         var destination = SDL_AudioSpec(format: SKA_AUDIO_FORMAT, channels: spec.channels, freq: spec.freq)
         for _ in 0..<count {
             guard let stream = SDL_CreateAudioStream(&source, &destination) else { continue }
-            SDL_SetAudioStreamGain(stream, volume)
+            SDL_SetAudioStreamGain(stream, volume * level)
             SDL_BindAudioStream(device, stream)
             voices.append(Voice(stream: stream))
         }
@@ -70,7 +72,8 @@ final class SoundPool {
         }
     }
 
-    func setVolume(_ volume: Float) {
-        for voice in voices { SDL_SetAudioStreamGain(voice.stream, volume) }
+    /// `level` times its own volume, in what's playing too.
+    func setLevel(_ level: Float) {
+        for voice in voices { SDL_SetAudioStreamGain(voice.stream, volume * level) }
     }
 }

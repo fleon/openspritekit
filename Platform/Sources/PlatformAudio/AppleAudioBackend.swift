@@ -39,6 +39,7 @@ public final class AppleAudioBackend: AudioBackend {
     private var pools: [String: SoundPool] = [:]
     private var voices: [AudioVoice: SoundVoice] = [:]
     private var nextVoice = 0
+    private var soundLevel: Float = 1
 
     private let engine = AVAudioEngine()
     /// Player nodes for the soundtrack: the current track's and any still
@@ -130,12 +131,22 @@ public final class AppleAudioBackend: AudioBackend {
             let players = (0..<max(1, poolSize)).compactMap { _ in try? openPlayer(url) }
             guard let first = players.first else { continue }
             pools[name] = SoundPool(url: url, volume: volume, duration: first.duration, players: players)
+            let heard = volume * soundLevel
             soundQueue.async {
                 for player in players {
-                    player.volume = volume
+                    player.volume = heard
                     player.prepareToPlay()
                 }
             }
+        }
+    }
+
+    public func setSoundLevel(_ level: Float) {
+        soundLevel = level
+        let players = pools.values.flatMap { pool in pool.players.map { ($0, pool.volume * level) } }
+            + voices.values.map { ($0.player, $0.volume * level) }
+        soundQueue.async {
+            for (player, volume) in players { player.volume = volume }
         }
     }
 
@@ -170,9 +181,10 @@ public final class AppleAudioBackend: AudioBackend {
                 MainActor.assumeIsolated { _ = self?.voices.removeValue(forKey: voice) }
             }
         }
-        voices[voice] = SoundVoice(player: player, finisher: finisher)
+        voices[voice] = SoundVoice(player: player, volume: pool.volume, finisher: finisher)
+        let heard = pool.volume * soundLevel
         soundQueue.async {
-            player.volume = pool.volume
+            player.volume = heard
             player.numberOfLoops = looping ? -1 : 0
             Self.set(rate, on: player)
             player.delegate = finisher
@@ -394,10 +406,13 @@ nonisolated private final class SoundPool: @unchecked Sendable {
 /// A sound on a player of its own, and the delegate that hears its end.
 nonisolated private final class SoundVoice: @unchecked Sendable {
     let player: AVAudioPlayer
+    /// The sound's own, before the level of them all.
+    let volume: Float
     let finisher: VoiceFinisher
 
-    init(player: AVAudioPlayer, finisher: VoiceFinisher) {
+    init(player: AVAudioPlayer, volume: Float, finisher: VoiceFinisher) {
         self.player = player
+        self.volume = volume
         self.finisher = finisher
     }
 

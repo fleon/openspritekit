@@ -154,6 +154,7 @@ async function run(start: StartMessage, log: Log, pending: PageMessage[]): Promi
         audio_load: (path) => post({ type: "audio", command: { op: "load", path } }),
         audio_play: (path, rate, volume, loop, voice) => post({ type: "audio", command: { op: "play", path, rate, volume, loop: !!loop, voice } }),
         audio_stop: (voice, fade) => post({ type: "audio", command: { op: "stop", voice, fade } }),
+        audio_sound_level: (level) => post({ type: "audio", command: { op: "soundLevel", level } }),
         audio_duration: (path) => durations.get(path) ?? -1,
         audio_music: (path, start, end, volume, fade) => post({ type: "audio", command: { op: "music", path, start, end, volume, fade } }),
         audio_suspend: (suspended) => post({ type: "audio", command: { op: "suspend", suspended: !!suspended } }),

@@ -40,6 +40,11 @@ public protocol AudioBackend: AnyObject {
     /// without an extension.
     func prepareSounds(_ names: [String], poolSize: Int, volume: Float)
 
+    /// Turns every sound to `level` times the volume it was prepared with,
+    /// from 0 to 1: those prepared, those playing and those prepared later.
+    /// The soundtrack isn't a sound.
+    func setSoundLevel(_ level: Float)
+
     /// Plays one sound. `rate` is 1 as recorded; a game may vary it a
     /// little so repeats don't sound alike.
     func play(sound name: String, rate: Float)
@@ -93,6 +98,7 @@ public final class NullAudioBackend: AudioBackend {
     public init() {}
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {}
+    public func setSoundLevel(_ level: Float) {}
     public func play(sound name: String, rate: Float) {}
     public func playMusic(_ track: String?, loop: MusicLoop?, volume: Float, over fade: TimeInterval) {}
     public func suspend() {}
@@ -104,6 +110,7 @@ public final class NullAudioBackend: AudioBackend {
 public final class RecordingAudioBackend: AudioBackend {
     public enum Call: Equatable, Sendable {
         case prepare(names: [String], poolSize: Int, volume: Float)
+        case soundLevel(Float)
         case sound(name: String, rate: Float)
         case music(track: String?, loop: MusicLoop?, volume: Float, fade: TimeInterval)
         case voice(name: String, rate: Float, looping: Bool)
@@ -131,6 +138,10 @@ public final class RecordingAudioBackend: AudioBackend {
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {
         calls.append(.prepare(names: names, poolSize: poolSize, volume: volume))
+    }
+
+    public func setSoundLevel(_ level: Float) {
+        calls.append(.soundLevel(level))
     }
 
     public func play(sound name: String, rate: Float) {

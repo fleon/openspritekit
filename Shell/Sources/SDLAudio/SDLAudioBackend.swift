@@ -47,7 +47,7 @@ public final class SDLAudioBackend: AudioBackend {
     private let device: SDL_AudioDeviceID
     private var sounds: [String: SoundPool] = [:]
     private var mixer: MusicMixer?
-    private var soundVolume: Float = 1
+    private var soundLevel: Float = 1
     /// Closed for good (`shutdown`): every call after does nothing.
     private var isShutDown = false
 
@@ -98,14 +98,13 @@ public final class SDLAudioBackend: AudioBackend {
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {
         guard !isShutDown else { return }
-        soundVolume = volume
         var loaded = 0
         for name in names where sounds[name] == nil {
             guard let wav = AudioAssets.load(AudioAssets.sound(name)) else {
                 Log.error("no sound \(name) in the APK")
                 continue
             }
-            guard let pool = SoundPool(wav: wav, device: device, voices: poolSize, volume: volume) else {
+            guard let pool = SoundPool(wav: wav, device: device, voices: poolSize, volume: volume, level: soundLevel) else {
                 Log.error("sound \(name) would not load: \(String(cString: SDL_GetError()))")
                 continue
             }
@@ -113,6 +112,11 @@ public final class SDLAudioBackend: AudioBackend {
             loaded += 1
         }
         Log.info("audio: \(loaded) sounds, \(poolSize) voices each")
+    }
+
+    public func setSoundLevel(_ level: Float) {
+        soundLevel = level
+        for pool in sounds.values { pool.setLevel(level) }
     }
 
     public func duration(ofSound name: String) -> TimeInterval? {
