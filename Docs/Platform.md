@@ -119,7 +119,8 @@ before it is finished.
 
 One `AudioManager` plays a game's sound effects and soundtrack on every
 platform, over `AudioBackend`: on Apple platforms `AppleAudioBackend`
-(pools of `AVAudioPlayer`s for sounds; an `AVAudioEngine` streaming each
+(pools of `AVAudioPlayer`s for sounds, started off the main thread, which
+each start would hold for a frame; an `AVAudioEngine` streaming each
 track, its intro once and then its loop section seamlessly, crossfading
 tracks on player nodes of their own, and picking the soundtrack up again
 after an interruption, a route change or the background), on Android the
