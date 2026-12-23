@@ -7,7 +7,7 @@
 #
 # A pull request runs only the jobs whose files it changes (`changes`); a
 # push to main runs them all. `Checks passed` is the one check main requires:
-# it waits on the rest and passes when none failed, skipped ones included.
+# it waits on the rest and passes when each passed or was skipped.
 name: Checks
 
 on:
@@ -358,4 +358,6 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          ! jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$NEEDS" >/dev/null
+          # Named as what may pass, for GitHub has more ways to fail than it
+          # documents: a job no runner ever took is "abandoned".
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" >/dev/null
