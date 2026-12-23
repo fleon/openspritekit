@@ -97,6 +97,7 @@ nonisolated extension Shaders {
         Passed(words: ["port_position", "geometry_world_position", "geometry_view_direction"], varying: "vec3 v_position", code: "v_position = world.xyz;"),
         Passed(words: ["port_normal_frame", "geometry_normal", "geometry_tangent"], attribute: "layout(location = \(Location.normal.rawValue)) in vec3 a_normal;", varying: "vec3 v_normal", code: "v_normal = u_normal * a_normal;"),
         Passed(words: ["port_tangent_frame", "geometry_tangent", "geometry_bitangent"], attribute: "layout(location = \(Location.bitangent.rawValue)) in vec3 a_bitangent;", varying: "vec3 v_bitangent", code: "v_bitangent = mat3(u_world) * a_bitangent;"),
+        Passed(words: ["port_tangent"], attribute: "layout(location = \(Location.tangent.rawValue)) in vec3 a_tangent;", varying: "vec3 v_tangent", code: "v_tangent = mat3(u_world) * a_tangent;"),
         Passed(words: ["geometry_model_position"], varying: "vec3 v_model", code: "v_model = a_position;"),
         Passed(words: ["geometry_color"], attribute: "layout(location = \(Location.color.rawValue)) in vec4 a_color;", varying: "vec4 v_color", code: "v_color = a_color;"),
         Passed(words: ["geometry_uv0"], attribute: "layout(location = \(Location.uv0.rawValue)) in vec2 a_uv0;", varying: "vec2 v_uv0", code: "v_uv0 = a_uv0;"),
@@ -127,7 +128,7 @@ nonisolated extension Shaders {
         }
         if look.isCaster || look.shading == .unlit { return words }
         words.formUnion(["port_position", "port_normal_frame"])
-        if words.contains("surface_set_normal") { words.insert("port_tangent_frame") }
+        if words.contains("surface_set_normal") { words.formUnion(look.function == nil ? ["port_tangent_frame", "port_tangent"] : ["port_tangent_frame"]) }
         return words
     }
 
@@ -173,8 +174,8 @@ nonisolated extension Shaders {
         }
         if let function = look.function {
             // The game's comes last, so that no macro of its own reaches the
-            // port's, and with the port's names for Metal's that it lacks.
-            let names = metalNames.split(separator: "\n").filter { line in !function.macros.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
+            // port's, and with those of Metal's names that it doesn't give.
+            let names = metalNames.split(separator: "\n").filter { line in !function.ownNames.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
             text += accessors + "void \(function.name)();\n" + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
             return text + "\n" + names.joined(separator: "\n") + "\n#line 1\n" + function.source + "\n"
         }
@@ -288,7 +289,7 @@ nonisolated extension Shaders {
             \(start)
             \(call)
             vec3 G = port_unit(v_normal) * (gl_FrontFacing ? 1.0 : -1.0);
-            vec3 N = \(normalIsSet ? "port_unit(port_unit(cross(v_bitangent, v_normal)) * port_normal.x + port_unit(v_bitangent) * port_normal.y + G * port_normal.z)" : "G");
+            vec3 N = \(normalIsSet ? "port_unit(port_unit(\(look.function == nil ? "v_tangent" : "cross(v_bitangent, v_normal)")) * port_normal.x + port_unit(v_bitangent) * port_normal.y + G * port_normal.z)" : "G");
             vec3 base = port_base\(look.isBlended ? " * port_opacity" : "");
             vec3 light = port_lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
             o_color = vec4(light + port_emissive * port_opacity, \(alpha));

@@ -37,7 +37,7 @@ struct RealityFrameTests {
 
     @Test func sortsOnlyWhatDepthDecides() throws {
         let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1), ball = MeshResource.generateSphere(radius: 0.1)
-        var ghost = UnlitMaterial(color: .red)
+        var ghost = PhysicallyBasedMaterial()
         ghost.readsDepth = false
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer)
         _ = add(ball, SimpleMaterial(), at: SIMD3(0, 0, 1), to: renderer)
@@ -47,9 +47,22 @@ struct RealityFrameTests {
         let depths = try frame(renderer).draws.map { $0.depth.rounded() }
         // Before the ghost, the two boxes together and the nearer first; then
         // the ghost, and what came after it.
-        #expect(depths[3] == 11)
-        #expect(depths[4] == 7)
-        #expect(Array(depths[0..<3]) == [8, 10, 9] || Array(depths[0..<3]) == [9, 8, 10])
+        #expect(depths == [8, 10, 9, 11, 7])
+    }
+
+    /// One kind of material after another, whatever their places, as on Apple.
+    @Test func drawsKindsInOrder() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        let shader = CustomMaterial.SurfaceShader(named: "shown", in: try RuntimeLibrary(["void shown() {}"]))
+        var unlitCut = UnlitMaterial(color: .red), cut = PhysicallyBasedMaterial()
+        unlitCut.opacityThreshold = 0.1
+        cut.opacityThreshold = 0.1
+        let materials: [any Material] = [
+            unlitCut, try CustomMaterial(surfaceShader: shader, lightingModel: .unlit), cut, UnlitMaterial(color: .red),
+            PhysicallyBasedMaterial(), try CustomMaterial(surfaceShader: shader, lightingModel: .lit),
+        ]
+        for (index, material) in materials.enumerated() { _ = add(box, material, at: SIMD3(0, 0, Float(index % 3)), to: renderer) }
+        #expect(try frame(renderer).draws.map(\.surface.drawnKind) == [0, 1, 2, 3, 4, 5])
     }
 
     @Test func drawsWhatIsSeenThroughLast() throws {

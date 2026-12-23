@@ -8,6 +8,8 @@ nonisolated enum Shaders {
     /// mesh needs one vertex array for all.
     enum Location: UInt32 {
         case position = 0, normal, bitangent, color, uv0, uv1, uv2
+        /// After the four that a copy's place takes.
+        case tangent = 11
     }
 
     /// Texture units.
@@ -150,8 +152,10 @@ nonisolated enum Shaders {
         vec3 albedo = base * (1.0 - metallic);
         // What the specular part takes from the diffuse.
         vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
-        // Past a silhouette the normal leans away from the eye.
-        float NV = clamp(abs(dot(N, V)), 1e-3, 1.0);
+        // What leans away from the eye is seen as from its other side.
+        bool isTurned = dot(N, V) < 0.0;
+        if (isTurned) V -= 2.0 * dot(N, V) * N;
+        float NV = clamp(dot(N, V), 1e-3, 1.0);
         float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
         vec2 shine = texture(u_shine, vec2(NV, row)).rg;
         // Light that bounces between facets before it leaves.
@@ -174,11 +178,12 @@ nonisolated enum Shaders {
             float flatPart = 1.05 * (1.0 - pow(1.0 - NL, 5.0)) * (1.0 - pow(1.0 - NV, 5.0));
             vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
             // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
-            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1.
+            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
+            // is turned away has Hammon's shorter form of the masking.
             vec3 NxH = cross(N, H);
             float d = dot(NxH, NxH) + NH * NH * a2;
             float D = a2 / (PI * d * d);
-            float G = 0.5 / (NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
+            float G = 0.5 / (isTurned ? mix(2.0 * NL * NV, NL + NV, a) : NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
             vec3 F = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
             vec3 shining = D * G * F + bounced * texture(u_shine, vec2(NL, row)).r;
             sum += (diffuse + shining) * (NL * through) * u_lights[i * 2 + 1].rgb;

@@ -71,6 +71,15 @@ public struct SurfaceDescription: Equatable, Sendable {
     /// opaque, if its opacity is less than whole or the shader sets one.
     package var letsBackgroundThrough: Bool { !isBlended && (function.map { opacity < 1 || $0.setsOpacity } ?? false) }
 
+    /// Which are drawn before which, as measured of Apple's: the game's own lit
+    /// ones, plain lit ones, unlit ones, cut-outs, the game's own unlit ones
+    /// and unlit cut-outs.
+    var drawnKind: Int {
+        if function != nil { return shading == .lit ? 0 : 4 }
+        return shading == .lit ? (opacityThreshold == nil ? 1 : 3) : (opacityThreshold == nil ? 2 : 5)
+    }
+    static let drawnKinds = 6
+
     /// Whether nothing of it shows or casts.
     var isGone: Bool { function == nil && opacityThreshold != nil && opacity <= 0 }
 

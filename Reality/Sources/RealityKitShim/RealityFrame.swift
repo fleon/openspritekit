@@ -225,47 +225,71 @@ import SpriteKitShim
         return simd_float3x3(x / largest, y / largest, z / largest)
     }
 
-    /// Alike draws together, and the nearest first among them: what is
-    /// hidden then costs little, and the GL state changes least. Apple draws
-    /// in the order of the entities, which only shows where depth doesn't
-    /// decide: what ignores depth, or leaves none, keeps its place, and the
-    /// rest are sorted between such. What is seen through comes last, the
-    /// farthest first.
+    /// Apple's order: one kind of material after another, and in the order of
+    /// the entities among one kind, though in large scenes Apple mixes those
+    /// up. That shows where depth doesn't decide, so what ignores depth, or
+    /// leaves none, keeps its place. The rest are
+    /// sorted between such: alike ones together, for the GL state to change
+    /// least, and the nearest first among them, for what is hidden to cost
+    /// little. Those that differ stay in order of the first of each. What is
+    /// seen through comes last, the farthest first.
     private mutating func sort() {
-        func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
-        func key(_ draw: Draw) -> (state: Int, function: UInt, textures: UInt, mesh: UInt, depth: Float) {
-            let surface = draw.surface
-            let state = (surface.isCutOut ? 1 : 0) << 5 | Int(surface.shading.rawValue) << 4 | Int(surface.culling.rawValue) << 2 | (surface.isToneMapped ? 0 : 1)
-            return (state, number(surface.function), number(surface.textures), number(draw.mesh), draw.depth)
+        struct Look: Hashable {
+            var function: ObjectIdentifier?, textures: ObjectIdentifier?, mesh: ObjectIdentifier?, state = 0
         }
-        let keys = draws.map(key)
-        var order: [Int] = [], run: [Int] = []
+        struct Group {
+            /// The first draw of any with its shader and textures, then with
+            /// its mesh too, then of its own.
+            var first: (look: Int, mesh: Int, own: Int)
+            var draws: [Int]
+        }
+        var order: [Int] = []
         order.reserveCapacity(draws.count)
+        var groups: [Group] = [], known: [Look: Int] = [:], leads: [Look: Int] = [:]
+        func add(_ index: Int) {
+            let surface = draws[index].surface
+            var look = Look(
+                function: surface.function.map(ObjectIdentifier.init), textures: surface.textures.map(ObjectIdentifier.init), mesh: ObjectIdentifier(draws[index].mesh),
+                state: Int(surface.culling.rawValue) << 1 | (surface.isToneMapped ? 0 : 1)
+            )
+            if let group = known[look] { groups[group].draws.append(index); return }
+            known[look] = groups.count
+            func lead() -> Int {
+                let first = leads[look] ?? index
+                leads[look] = first
+                return first
+            }
+            look.state = -1
+            let mesh = lead()
+            look.mesh = nil
+            groups.append(Group(first: (lead(), mesh, index), draws: [index]))
+        }
         func endRun() {
-            run.sort { a, b in
-                let (x, y) = (keys[a], keys[b])
-                if x.state != y.state { return x.state < y.state }
-                if x.function != y.function { return x.function < y.function }
-                if x.textures != y.textures { return x.textures < y.textures }
-                if x.mesh != y.mesh { return x.mesh < y.mesh }
-                // The later of two in one place shows, as on Apple.
-                return x.depth != y.depth ? x.depth < y.depth : a < b
+            for group in groups.sorted(by: { $0.first < $1.first }) {
+                // The later of two in one place shows, however their depths
+                // were rounded: within a thousandth they are in order.
+                func depth(_ index: Int) -> Float { (draws[index].depth * 1024).rounded() }
+                order += group.draws.count == 1 ? group.draws : group.draws.sorted { depth($0) != depth($1) ? depth($0) < depth($1) : $0 < $1 }
             }
-            order += run
-            run.removeAll(keepingCapacity: true)
+            groups.removeAll(keepingCapacity: true)
+            known.removeAll(keepingCapacity: true)
+            leads.removeAll(keepingCapacity: true)
         }
-        var seenThrough: [Int] = []
+        var kinds = [[Int]](repeating: [], count: SurfaceDescription.drawnKinds), seenThrough: [Int] = []
         for index in draws.indices {
-            if draws[index].surface.isBlended {
-                seenThrough.append(index)
-            } else if draws[index].surface.writesDepth, draws[index].surface.readsDepth {
-                run.append(index)
-            } else {
-                endRun()
-                order.append(index)
-            }
+            if draws[index].surface.isBlended { seenThrough.append(index) } else { kinds[draws[index].surface.drawnKind].append(index) }
         }
-        endRun()
+        for kind in kinds {
+            for index in kind {
+                if draws[index].surface.writesDepth, draws[index].surface.readsDepth {
+                    add(index)
+                } else {
+                    endRun()
+                    order.append(index)
+                }
+            }
+            endRun()
+        }
         order += seenThrough.sorted { draws[$0].depth != draws[$1].depth ? draws[$0].depth > draws[$1].depth : $0 < $1 }
         draws = order.map { draws[$0] }
     }

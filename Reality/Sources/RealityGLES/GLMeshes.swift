@@ -48,7 +48,7 @@ final class GLMesh {
         }
         // A mesh without these has its positions read for them, as on Apple.
         if let position = attributes.first(where: { $0.semantic == .position }) {
-            for semantic in [LowLevelMesh.VertexSemantic.normal, .bitangent, .uv0, .uv1] where !attributes.contains(where: { $0.semantic == semantic }) {
+            for semantic in [LowLevelMesh.VertexSemantic.normal, .bitangent, .tangent, .uv0, .uv1] where !attributes.contains(where: { $0.semantic == semantic }) {
                 if let location = semantic.location { mine.read(position, of: mesh, at: location) }
             }
         }
@@ -68,18 +68,19 @@ final class GLMesh {
 }
 
 extension LowLevelMesh.VertexSemantic {
-    /// Where a shader reads it. Nil for what none does: Apple's doesn't read a
-    /// mesh's tangents either, and works them out from the other two.
+    /// Where a shader reads it. Nil for what none does. The game's own don't
+    /// read a mesh's tangents, on Apple either, but plain materials do.
     var location: GLuint? {
         let location: Shaders.Location? = switch self {
         case .position: .position
         case .normal: .normal
         case .bitangent: .bitangent
+        case .tangent: .tangent
         case .color: .color
         case .uv0: .uv0
         case .uv1: .uv1
         case .uv2: .uv2
-        case .tangent, .uv3, .uv4, .uv5, .uv6, .uv7, .unspecified: nil
+        case .uv3, .uv4, .uv5, .uv6, .uv7, .unspecified: nil
         }
         return location?.rawValue
     }

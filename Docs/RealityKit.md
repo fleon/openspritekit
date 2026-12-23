@@ -246,6 +246,9 @@ The port scales every light by 1 / 683 (lumens a watt) and computes:
   turns across a pixel, squared, up to 0.18 (Tokuyoshi and Kaplanyan's
   filter), which keeps small highlights from flickering. Everything above and
   below then uses that roughness, diffuse too.
+- **Turned away from the eye,** as a mirrored model's surfaces are and bumps
+  past a silhouette, a surface is lit as if seen from its other side: the view
+  is mirrored in it, and the masking is Hammon's shorter form of Smith's.
 - **Multiple scattering** between microfacets: Kulla and Conty's term. It
   matters on rough metal, where it is most of the light. Its two factors have
   no formula we found that fits, so they are a table
@@ -273,10 +276,17 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
 
 ### Order
 
-- **Depth:** entities draw in their order in the scene, each parent before its
-  children, and of two surfaces at the same depth the later one wins. A
-  material that doesn't read or write depth follows from that order. A
-  renderer's root that is removed is replaced by the last one.
+- **One kind after another:** first the game's own lit shaders, then plain lit
+  materials, unlit ones, lit cut-outs, the game's own unlit shaders and unlit
+  cut-outs. It shows where depth doesn't decide: something lit that leaves no
+  depth is painted over by any unlit floor behind it.
+- **Among one kind** entities draw in their order in the scene, each parent
+  before its children, and of two surfaces in one place the later one wins. On
+  Apple that is only so in small scenes: with more than some twenty parts of
+  several kinds its sort shuffles those of one kind. The port keeps them in
+  order, but for what it moves together because it shares a mesh and a
+  material. Don't rely on either: move one surface off the other.
+- **A renderer's root** that is removed is replaced by the last one.
 - **What is seen through** comes after everything else, the farthest first, by
   the middle of its box along the view. Of the plain materials only
   `SimpleMaterial` heeds its colour's alpha, which multiplies the colour before
@@ -318,9 +328,10 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   to 0…1, but for the emissive colour, which has no upper end.
 - **Its normal** is in the frame of the mesh's bitangent and normal, scaled to
   length 1. A mesh's own `tangent` is never read: it is the bitangent × the
-  normal. From behind only the normal turns round. A bump doesn't change how
+  normal. A plain material's normal map does read it, so the two differ where
+  a mesh's texture is mirrored. From behind only the normal turns round. A bump doesn't change how
   far the shadow's bias moves the surface.
-- **What a mesh lacks** isn't zero: a missing normal, bitangent, `uv0` or `uv1`
+- **What a mesh lacks** isn't zero: a missing normal, tangent, bitangent, `uv0` or `uv1`
   reads the vertex's position, a missing colour or `uv2` reads (0, 0, 0, 1).
 - **Its opacity** begins with the tint's alpha × the blending's scale, and the
   shader may set another. An opaque one under 1, by its tint or its shader,
@@ -504,7 +515,7 @@ Each step draws something, and has its parity scenes and its tests:
 ## Not matched
 
 - **A ball flattened to exactly nothing** is black here and lit by half on
-  Apple. A box is black on both: such a model has no normals.
+  Apple, and so is a flattened box that is turned. Such a model has no normals.
 - **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,
   `textureCoordinateTransform`, choosing the uvs of a plain material and
   swizzles on its slots. None of it compiles.
@@ -512,9 +523,9 @@ Each step draws something, and has its parity scenes and its tests:
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.
 - **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.
-- **Surfaces of two meshes in one place:** the later entity's shows on Apple.
-  The port draws mesh by mesh, so it may be the other's. Two entities with
-  one mesh do as Apple's do.
+- **Surfaces in one place,** three or more: the last entity's shows on Apple.
+  The port draws those that share a mesh and a material together, where the
+  first of them is, so one of those doesn't cover what came between.
 - **The shadow of a mirrored light** (a negative scale) differs, and Apple's own
   is odd: it blackens much of the floor.
 - **`Shadow.cascades`**, new in the 27 systems, isn't there yet.

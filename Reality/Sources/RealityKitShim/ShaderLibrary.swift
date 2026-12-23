@@ -81,8 +81,8 @@ public final class SurfaceFunction: Hashable, Sendable {
     package let source: String
     /// Every word of that, for what the function can ask for.
     package let words: Set<String>
-    /// What its file defines macros for.
-    package let macros: Set<String>
+    /// The names its file gives to macros and functions of its own.
+    package let ownNames: Set<String>
     package let samplers: [TextureSlot: SamplerSettings]
     // Asked for every draw, and so worked out once.
     /// Whether it may leave holes, in its shadow too.
@@ -92,11 +92,11 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// the time or the camera.
     package let readsMoment: Bool
 
-    private init(name: String, source: String, words: Set<String>, macros: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
+    private init(name: String, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
         self.source = source
         self.words = words
-        self.macros = macros
+        self.ownNames = ownNames
         self.samplers = samplers
         discards = words.contains("discard_fragment") || words.contains("discard")
         setsOpacity = words.contains("surface_set_opacity")
@@ -118,16 +118,16 @@ public final class SurfaceFunction: Hashable, Sendable {
         var source = source.replacingOccurrences(of: "\r\n", with: "\n")
         if source.first == "\u{FEFF}" { source.removeFirst() }
         let parts = Part.all(in: source)
-        let macros = Set(parts.flatMap(\.directives).compactMap(macro))
-        var functions: [SurfaceFunction] = [], samplers: [TextureSlot: SamplerSettings] = [:]
+        let ownNames = Set(parts.flatMap(\.directives).compactMap(macro) + parts.compactMap(\.name))
+        var functions: [SurfaceFunction] = [], met: [String: Bool] = [:], samplers: [TextureSlot: SamplerSettings] = [:]
         for part in parts {
             for line in part.directives {
                 if let (slot, settings) = try sampler(line) { samplers[slot] = settings }
             }
             guard let name = part.name, part.isSurface else { continue }
-            if let before = functions.last(where: { $0.name == name }) {
-                // Written once for each side of an `#if`, it is one.
-                guard part.isElse else { throw MTLLibraryError("there are two shaders named \(before.name)") }
+            if let isBeforeInIf = met.updateValue(part.isInIf, forKey: name) {
+                // Which of two is meant is for an `#if` round either to say.
+                guard part.isInIf || isBeforeInIf else { throw MTLLibraryError("there are two shaders named \(name)") }
                 continue
             }
             // From what any function may use, to all that comes to.
@@ -143,7 +143,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                 }
             }
             let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1) }.joined()
-            functions.append(SurfaceFunction(name: name, source: text, words: words, macros: macros, samplers: samplers))
+            functions.append(SurfaceFunction(name: name, source: text, words: words, ownNames: ownNames, samplers: samplers))
         }
         return known.withLock { known in
             if let functions = known[source] { return functions }
@@ -164,8 +164,8 @@ public final class SurfaceFunction: Hashable, Sendable {
         var directives: [String] = []
         /// Where in it they are.
         private var lines: [Range<String.Index>] = []
-        /// Whether it is on the far side of an `#else`.
-        var isElse = false
+        /// Whether an `#if` round it says if it is there.
+        var isInIf = false
 
         init(range: Range<String.Index>) { self.range = range }
 
@@ -192,33 +192,42 @@ public final class SurfaceFunction: Hashable, Sendable {
             var isBody = false
             // Where each `#if` not yet ended found it: the other side begins
             // from there too.
-            var branches: [(depth: Int, head: [Token.Kind], isBody: Bool, name: String?, isSurface: Bool, isElse: Bool)] = []
+            var branches: [(depth: Int, head: [Token.Kind], isBody: Bool, name: String?, isSurface: Bool)] = []
+            // How many are open inside an `#if 0`, itself included: what is in
+            // there need not even be GLSL.
+            var skipped = 0
             for token in Token.all(in: source) {
                 switch token.kind {
+                case .word where skipped > 0, .mark where skipped > 0: continue
                 case let .word(word): open.words.insert(word)
                 case let .directive(line):
                     open.directives.append(line)
                     open.lines.append(token.range)
                     let words = line.split { !Token.isInWord($0) }.map(String.init)
+                    if skipped > 0 {
+                        if words.first?.hasPrefix("if") == true { skipped += 1 }
+                        if words.first == "endif" { skipped -= 1 }
+                        if skipped > 1 || (skipped == 1 && words.first != "else" && words.first != "elif") { continue }
+                        skipped = 0
+                    } else if words == ["if", "0"] {
+                        skipped = 1
+                    }
                     open.words.formUnion(words)
                     switch words.first {
                     case "if", "ifdef", "ifndef":
-                        branches.append((depth, head, isBody, open.name, open.isSurface, open.isElse))
+                        branches.append((depth, head, isBody, open.name, open.isSurface))
                     case "else", "elif":
                         guard let branch = branches.last else { break }
                         (depth, head, isBody, open.name, open.isSurface) = (branch.depth, branch.head, branch.isBody, branch.name, branch.isSurface)
-                        open.isElse = true
-                    case "endif": open.isElse = branches.popLast()?.isElse ?? false
+                    case "endif": branches.removeLast(branches.isEmpty ? 0 : 1)
                     default: break
                     }
-                    let isElse = open.isElse
                     // Lines like it stand for themselves, between functions.
                     if depth == 0, head.isEmpty {
                         open.range = start..<token.range.upperBound
                         parts.append(open)
                         start = token.range.upperBound
                         open = Part(range: start..<start)
-                        open.isElse = isElse
                     }
                     continue
                 case let .mark(mark):
@@ -232,11 +241,10 @@ public final class SurfaceFunction: Hashable, Sendable {
                     if mark == "}" || mark == ")" || mark == "]" { depth = max(0, depth - 1) }
                     if depth == 0, mark == ";" || (mark == "}" && isBody) {
                         open.range = start..<token.range.upperBound
+                        open.isInIf = !branches.isEmpty
                         parts.append(open)
                         start = token.range.upperBound
-                        let isElse = open.isElse
                         open = Part(range: start..<start)
-                        open.isElse = isElse
                         head = []
                         isBody = false
                         continue

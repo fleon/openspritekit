@@ -109,13 +109,18 @@ struct MaterialTests {
         let library = try RuntimeLibrary([file])
         #expect(library.functionNames == ["first", "head", "last", "split", "twice"])
         let last = try #require(library.function(named: "last"))
-        #expect(last.samplers[.custom] == SamplerSettings(mipFilter: .notMipmapped) && last.macros == ["SMALL", "saturate"])
+        #expect(last.samplers[.custom] == SamplerSettings(mipFilter: .notMipmapped) && last.ownNames.isSuperset(of: ["SMALL", "saturate", "split"]))
         for name in library.functionNames {
             let source = try #require(library.function(named: name)).source
             #expect(!source.contains("#version") && source.components(separatedBy: "#if").count == source.components(separatedBy: "#endif").count)
             #expect(source.filter { $0 == "\n" }.count == file.filter { $0 == "\n" }.count)
         }
         #expect(throws: MTLLibraryError.self) { try RuntimeLibrary(["void a() {}\nvoid a() {}"]) }
+        // Old ones kept by, and one for each of two `#if`s.
+        for kept in ["#if 0\nvoid a() {}\n#endif\nvoid a() {}", "#ifdef X\nvoid a() {}\n#endif\n#ifndef X\nvoid a() {}\n#endif",
+                     "#if 0\nit's } broken {{ (\n#ifdef X\n#else\n#endif\n#else\nvoid a() {}\n#endif"] {
+            #expect(try RuntimeLibrary([kept]).functionNames == ["a"], "\(kept)")
+        }
     }
 
     @Test func aPragmaSaysHowATextureIsRead() throws {

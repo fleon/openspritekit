@@ -58,7 +58,7 @@ private func corners(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> SIMD4<F
 }
 
 extension ParityScene {
-    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings]
+    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings, frameOfBumps, kindsInOrder, sheetsInOrder]
 
     /// Each of a plain material's textures, on a ball and a square.
     static let textures = ParityScene(name: "textures", width: 320, height: 160) { renderer in
@@ -392,6 +392,89 @@ extension ParityScene {
                     let material = try ShaderPairs.material("slot", SIMD4(row == 0 ? 0 : 2, 0, 0, 0), lit: false) { $0.baseColor.texture = .init(resource); $0.roughness.texture = .init(resource) }
                     renderer.add(.generatePlane(width: 0.45, height: 1), [material], at: V3(Float(index * 4 + each) * 0.5 - 3.75, 0.7 - Float(row) * 1.4, 0))
                 }
+            }
+        }
+    }
+
+    /// What a plain material's normal map is turned by, and one of the game's
+    /// own shaders': the mesh's tangents, mirrored, missing or neither upright
+    /// nor of length 1, on sheets that are mirrored and stretched.
+    static let frameOfBumps = ParityScene(name: "frame-of-bumps", width: 384, height: 320) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0))
+        renderer.orthographic(from: V3(0, 0, 10), height: 5)
+        renderer.sun(from: V3(3, 2, 4), lux: 1500)
+        renderer.sun(from: V3(-2, 3, -4), lux: 1500)
+        let slope = try texture(2, 2) { x, y in SIMD4(0.8, x == 0 ? 0.7 : 0.3, 0.8, 1) }
+        var plain = surface(color(0.8, 0.8, 0.8), roughness: 0.4, metallic: 1)
+        plain.normal = .init(texture: .init(slope))
+        plain.faceCulling = .none
+        let own = try ShaderPairs.material("waves", SIMD4(0, 0, 0.5, 0.7)) { $0.faceCulling = .none }
+        let x = V3(1, 0, 0), y = V3(0, 1, 0)
+        let frames: [(V3?, V3?)] = [(x, y), (-x, y), (x, -y), (V3(2, 1.5, 0), y), (V3(1, 0, 0.8), V3(0.3, 0.2, 0)), (x, nil), (nil, y), (nil, nil)]
+        for (column, frame) in frames.enumerated() {
+            let mesh = try sheet(tangent: frame.0, bitangent: frame.1)
+            for (row, scale) in [V3(1, 1, 1), V3(-1, 1, 1), V3(1, 0.4, 1), V3(1, 1, -1)].enumerated() {
+                for (each, material) in ([plain, own] as [any Material]).enumerated() {
+                    let one = renderer.add(mesh, [material], at: V3((Float(column) - 3.5) * 0.7 + Float(each) * 0.28 - 0.14, 1.8 - Float(row) * 1.2, 0))
+                    one.transform = Transform(scale: scale * V3(0.13, 0.5, 0.5), rotation: simd_quatf(angle: 0.5, axis: V3(0.6, 0.8, 0)), translation: one.position)
+                }
+            }
+        }
+    }
+
+    /// Which of two shows where depth doesn't say: each kind of material over
+    /// each, added in both orders, nearer but leaving no depth, and in one
+    /// place. Among one kind Apple's order is anyone's guess in a scene of
+    /// more than some twenty parts, so none is over its own.
+    static let kindsInOrder = ParityScene(name: "kinds-in-order", width: 384, height: 256) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0))
+        renderer.orthographic(from: V3(0, 0, 10), height: 8)
+        renderer.sun(from: V3(1, 1, 3), lux: 2000)
+        @MainActor func kind(_ index: Int, _ tint: SKColor, leavesDepth: Bool) throws -> any Material {
+            switch index {
+            case 0, 4:
+                var own = try ShaderPairs.material("passed", lit: index == 0) { $0.baseColor.tint = tint; $0.emissiveColor.color = index == 0 ? .black : tint }
+                own.writesDepth = leavesDepth
+                return own
+            case 1, 3:
+                var plain = surface(tint, roughness: 0.8)
+                plain.opacityThreshold = index == 1 ? nil : 0.1
+                plain.writesDepth = leavesDepth
+                return plain
+            default:
+                var unlit = UnlitMaterial(color: tint)
+                unlit.opacityThreshold = index == 2 ? nil : 0.1
+                unlit.writesDepth = leavesDepth
+                return unlit
+            }
+        }
+        let square = MeshResource.generatePlane(width: 0.4, height: 0.4), wide = MeshResource.generatePlane(width: 0.6, height: 0.3)
+        let orange = color(0.9, 0.5, 0.2), blue = color(0.2, 0.4, 0.9)
+        for above in 0..<6 {
+            for below in 0..<6 where below != above {
+                for (each, place) in [V3(-5.6, -3.4, 0.5), V3(-1.8, -3.4, 0.5), V3(2, -3.4, 0), V3(-1.8, 0.2, 0)].enumerated() {
+                    let at = place + V3(Float(above) * 0.62, Float(below) * 0.55, 0), under = V3(at.x, at.y, 0)
+                    if each % 2 == 0 { renderer.add(square, [try kind(above, orange, leavesDepth: each >= 2)], at: at) }
+                    renderer.add(wide, [try kind(below, blue, leavesDepth: true)], at: under)
+                    if each % 2 == 1 { renderer.add(square, [try kind(above, orange, leavesDepth: each >= 2)], at: at) }
+                }
+            }
+        }
+    }
+
+    /// Sheets of one kind that overlap in one place: the later one shows.
+    static let sheetsInOrder = ParityScene(name: "sheets-in-order") { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0))
+        renderer.orthographic(from: V3(0, 0, 10), height: 3)
+        renderer.sun(from: V3(1, 1, 3), lux: 2000)
+        let square = MeshResource.generatePlane(width: 0.5, height: 0.5)
+        let tints = [color(0.9, 0.2, 0.2), color(0.2, 0.9, 0.2), color(0.2, 0.2, 0.9)]
+        for (column, order) in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].enumerated() {
+            for (step, tint) in order.enumerated() {
+                renderer.add(square, [surface(tints[tint], roughness: 0.8)], at: V3(Float(column % 3) - 1.1 + Float(step) * 0.12, Float(column / 3) * 1.2 - 0.7 + Float(step) * 0.12, 0))
             }
         }
     }
