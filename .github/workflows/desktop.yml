@@ -14,6 +14,7 @@ on:
       - 'Shell/**'
       - 'Text/**'
       - 'Desktop/**'
+      - 'Reality/**'
       - 'Platform/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
@@ -30,6 +31,7 @@ on:
       - 'Shell/**'
       - 'Text/**'
       - 'Desktop/**'
+      - 'Reality/**'
       - 'Platform/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
@@ -136,6 +138,26 @@ jobs:
           grep -q "programs build on the frame thread: ANGLE over Direct3D 11" "$GITHUB_WORKSPACE/out/demo.log"
           # A texture's region copied whole with GL's scissor on (`CopyRegionCheck`).
           grep -q "copy region check: all 16 pixels copied" "$GITHUB_WORKSPACE/out/demo.log"
+      # RealityKit's port behind the scene (`Reality/Demo`).
+      - name: 3D under SpriteKit
+        run: |
+          prefix="$VCPKG_ROOT_OUT/x64-windows"
+          PKG_CONFIG_PATH="$(cygpath -m "$PWD/Vendor/out/windows/lib/pkgconfig")" \
+            swift build --package-path Reality/Demo --product RealityDesktopDemo \
+              -Xcc -I"$prefix/include" -Xswiftc -L"$prefix/lib"
+          bin="$(swift build --package-path Reality/Demo --show-bin-path)"
+          cp "$prefix"/bin/*.dll "$bin/"
+          mkdir -p "$bin/fonts"
+          cp Text/Tests/Fixtures/Fonts/Montserrat.ttf "$bin/fonts/"
+          cd "$bin"
+          status=0
+          timeout 300 ./RealityDesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/reality.png" -QuitAfter 60 \
+            > "$GITHUB_WORKSPACE/out/reality.log" 2>&1 || status=$?
+          cat "$GITHUB_WORKSPACE/out/reality.log"
+          echo "exit status $status"
+          [ -s "$GITHUB_WORKSPACE/out/reality.png" ]
+          # What the port says of a shader or a target it can't have.
+          if grep -E "(RealityKit|Shaders): " "$GITHUB_WORKSPACE/out/reality.log"; then exit 1; fi
       # The soundtrack's decoder (Media Foundation), without an audio device.
       - name: Decode a music file
         run: |

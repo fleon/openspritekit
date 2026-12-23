@@ -57,7 +57,8 @@ Reality/               A package of its own, which only a 3D game depends on
   Parity/              Neutral scenes, drawn by both sides and compared;
                        Apple's pictures; the probes that measured Apple's
                        light; the benchmark.
-  Scripts/             parity.sh, on-device.sh, angle.sh.
+  Demo/                A SpriteKit scene over a 3D one, for each shell.
+  Scripts/             parity.sh, on-device.sh, demo-android.sh, angle.sh.
   RealityModules/      A package that owns the module name `RealityKit` off
                        Apple, as Modules/ does SpriteKit's.
 ```
@@ -101,6 +102,14 @@ a pixel and a linear, floating-point colour, and the window has none of these,
 nor should a 2D game pay for them. It also has a size of its own. Where there
 is a backdrop, `RenderScaleGovernor` drives that size and leaves the window at
 the screen's, so slow 3D never blurs the interface.
+
+`Reality/Demo` is all of this at its smallest, for Android, the web and
+Windows. Until `PlatformReality` is there, a game sets it up as the demo does:
+
+```swift
+view.allowsTransparency = true
+view.backdrop = RealityBackdrop(renderer, gl: RealityGLRenderer())
+```
 
 The pass is drawn upside down, so its first row is the top of the picture, as
 Metal's is. `screen_position`, `dfdy` and `CameraOutput.colorTextures` then
@@ -568,7 +577,7 @@ Each step draws something, and has its parity scenes and its tests:
 4. Shadows. *Built.*
 5. Textures and custom shaders in pairs. *Built.*
 6. Instancing, and alike draws sent together. *Built.*
-7. The backdrop under an `SKView`, on Android, the web and Windows.
+7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
 8. A whole scene of over a million triangles, on every platform.
 9. Skeletons, clips and blending.
 10. Picking, perspective, point lights, transparency, the rest of the subset.

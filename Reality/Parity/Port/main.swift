@@ -21,8 +21,16 @@ import Foundation
     } else if let folder = folders.first {
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
+        return try isPresented(port)
     }
     return true
+}
+
+/// Whether a picture reaches the screen as it was drawn.
+@MainActor func isPresented(_ port: Port) throws -> Bool {
+    let misplaced = try port.misplaced(.shapes)
+    print("\(misplaced == 0 ? "alike    " : "DIFFERENT") on the screen, behind an SKView: \(misplaced) pixels off")
+    return misplaced == 0
 }
 
 #if os(macOS)
@@ -45,6 +53,7 @@ import Foundation
         if result.outliers > 0 { print("          worst at \(result.worst.x),\(result.worst.y): Apple \(result.worst.apple), port \(result.worst.port)") }
         if let sheet = Picture.sheet(apple: apple, port: mine) { writePNG(sheet, to: sheets.appendingPathComponent("\(scene.name).png")) }
     }
+    if let port { isAlike = try isPresented(port) && isAlike }
     return isAlike
 }
 #endif

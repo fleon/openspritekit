@@ -15,6 +15,7 @@ on:
       - 'Shell/**'
       - 'Text/**'
       - 'Web/**'
+      - 'Reality/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
   # On main too, so its caches are there for every branch.
@@ -27,6 +28,7 @@ on:
       - 'Shell/**'
       - 'Text/**'
       - 'Web/**'
+      - 'Reality/**'
       - 'Vendor/build.sh'
       - 'Vendor/versions.sh'
   workflow_dispatch:
@@ -137,6 +139,18 @@ jobs:
             # A texture's region copied whole with GL's scissor on (`CopyRegionCheck`).
             grep -q "copy region check: all 16 pixels copied" "$out/console.log"
           done
+      # RealityKit's port behind the scene (`Reality/Demo`).
+      - name: 3D under SpriteKit
+        working-directory: openspritekit
+        run: |
+          Web/Scripts/build.sh --release --package-path Reality/Demo --product RealityWebDemo --out "$RUNNER_TEMP/reality"
+          status=0
+          node Web/Scripts/capture.mjs "$RUNNER_TEMP/reality" out/reality > out/reality.txt 2>&1 || status=$?
+          cat out/reality.txt out/reality/console.log
+          [ "$status" = 0 ]
+          [ -s out/reality/frame.png ]
+          # What the port says of a shader or a target it can't have.
+          if grep -E "(RealityKit|Shaders): " out/reality/console.log; then exit 1; fi
       - name: Size
         if: always()
         run: |

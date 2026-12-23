@@ -15,6 +15,11 @@ import Testing
         }
     }
 
+    /// What is behind an `SKView` reaches the screen as sRGB, the right way up.
+    @Test func aBackdropKeepsColoursAndPlaces() throws {
+        #expect(try #require(Port()).misplaced(.shapes) == 0)
+    }
+
     /// A game's shader that doesn't compile stands out, and takes nothing else
     /// with it.
     @Test func aBrokenShaderIsMagenta() throws {

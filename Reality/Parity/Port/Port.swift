@@ -71,4 +71,46 @@ import RealityKitShim
         }
         return Picture(width: scene.width, height: scene.height, values: try renderer.read(texture))
     }
+
+    /// How many of a scene's pixels a backdrop (`RealityBackdrop`) puts on a
+    /// screen in another colour, or another place, than sRGB has for them.
+    func misplaced(_ scene: ParityScene) throws -> Int {
+        let picture = try draw(scene)
+        let reality = try RealityRenderer()
+        try scene.build(reality)
+        let backdrop = RealityBackdrop(reality, gl: renderer)
+        backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
+
+        var screen: GLuint = 0, colour: GLuint = 0
+        glGenRenderbuffers(1, &colour)
+        glBindRenderbuffer(GLenum(GL_RENDERBUFFER), colour)
+        glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_RGBA8), GLsizei(scene.width), GLsizei(scene.height))
+        glGenFramebuffers(1, &screen)
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), screen)
+        glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_RENDERBUFFER), colour)
+        glViewport(0, 0, GLsizei(scene.width), GLsizei(scene.height))
+        backdrop.present()
+        var shown = [UInt8](repeating: 0, count: scene.width * scene.height * 4)
+        glReadPixels(0, 0, GLsizei(scene.width), GLsizei(scene.height), GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &shown)
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
+        glDeleteFramebuffers(1, &screen)
+        glDeleteRenderbuffers(1, &colour)
+
+        // Linear Display P3 to linear sRGB, a row a channel.
+        let toSRGB: [SIMD3<Float>] = [SIMD3(1.22494, -0.22494, 0), SIMD3(-0.0420569, 1.0420569, 0), SIMD3(-0.0196376, -0.0786361, 1.0982735)]
+        var count = 0
+        for y in 0..<scene.height {
+            for x in 0..<scene.width {
+                let from = (y * scene.width + x) * 4, to = ((scene.height - 1 - y) * scene.width + x) * 4
+                let light = SIMD3(picture.values[from], picture.values[from + 1], picture.values[from + 2])
+                let isAlike = (0..<3).allSatisfy { channel in
+                    let value = Double(min(max((light * toSRGB[channel]).sum(), 0), 1))
+                    let encoded = value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
+                    return abs(encoded * 255 - Double(shown[to + channel])) <= 1
+                }
+                if !isAlike { count += 1 }
+            }
+        }
+        return count
+    }
 }
