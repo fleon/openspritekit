@@ -68,10 +68,10 @@ open class SKView: UIView {
 
     /// Whether what is behind the view shows through where its scene is clear:
     /// here only its `backdrop` can be. False, that is black.
-    open var allowsTransparency = false
+    public final var allowsTransparency = false
 
     /// Drawn behind the scene while the view `allowsTransparency`.
-    public var backdrop: (any SKViewBackdrop)?
+    public final var backdrop: (any SKViewBackdrop)?
 
     open weak var delegate: (any SKViewDelegate)?
 
