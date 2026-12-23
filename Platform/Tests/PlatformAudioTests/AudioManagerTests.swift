@@ -135,6 +135,19 @@ struct SoundTests {
         #expect(next.calls.contains(.prepare(names: ["Tap"], poolSize: 3, volume: 0.8)))
     }
 
+    @Test func aPlayMayBeQuieterAndToOneSide() {
+        let harness = Harness()
+        harness.backend.clear()
+        harness.audio.play("Tap", volume: 0.5, pan: -0.25)
+        harness.audio.play("Tap", volume: 2, pan: -3)
+        harness.audio.play("Tap")
+        #expect(harness.backend.calls == [
+            .placedSound(name: "Tap", rate: 1, volume: 0.5, pan: -0.25),
+            .placedSound(name: "Tap", rate: 1, volume: 1, pan: -1),
+            .sound(name: "Tap", rate: 1),
+        ])
+    }
+
     @Test func durationsFollowTheRateAndSkipIfPlayingWaitsForThem() {
         let harness = Harness()
         harness.backend.durations["Jingle"] = 2

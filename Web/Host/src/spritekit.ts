@@ -21,7 +21,7 @@ const shapes: Record<string, Kind[]> = {
     text_input: ["number", "number", "number", "number", "number"],
     services_call: ["text", "text"],
     audio_load: ["text"],
-    audio_play: ["text", "number", "number", "number"],
+    audio_play: ["text", "number", "number", "number", "number"],
     audio_stop: ["number", "number"],
     audio_sound_level: ["number"],
     audio_duration: ["text"],
@@ -44,7 +44,7 @@ export interface GameCalls {
     services_call(name: string, json: string): void;
     audio_load(path: string): void;
     /** A looping sound plays on `voice`, the id `audio_play` returned. */
-    audio_play(path: string, rate: number, volume: number, loop: number, voice: number): void;
+    audio_play(path: string, rate: number, volume: number, pan: number, loop: number, voice: number): void;
     audio_stop(voice: number, fade: number): void;
     audio_sound_level(level: number): void;
     audio_duration(path: string): number;

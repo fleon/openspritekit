@@ -174,8 +174,13 @@ public final class AudioManager {
     /// plays, when the backend knows; nil when nothing played. A sound asked
     /// to `skipIfPlaying` doesn't play over its own last play. `variants`
     /// picks one of that many files at random (`AudioConfiguration.variantName`).
+    /// `volume`, from 0 to 1, turns this play down from the sound's own, and
+    /// `pan` moves it to the left (-1) or the right (1), as
+    /// `AVAudioPlayer.pan` does: for a sound from somewhere in a scene.
     @discardableResult
-    public func play(_ name: String, skipIfPlaying: Bool = false, variants count: Int? = nil) -> TimeInterval? {
+    public func play(
+        _ name: String, skipIfPlaying: Bool = false, variants count: Int? = nil, volume: Float = 1, pan: Float = 0
+    ) -> TimeInterval? {
         let file = resolve(name, variants: count)
         configuration.onSound?(file)
         guard soundEnabled else { return nil }
@@ -183,7 +188,11 @@ public final class AudioManager {
         if skipIfPlaying, let busy = busyUntil[file], now < busy { return nil }
         prepare([file], like: name)
         let rate = rate(of: file, like: name)
-        backend.play(sound: file, rate: rate)
+        if volume == 1, pan == 0 {
+            backend.play(sound: file, rate: rate)
+        } else {
+            backend.play(sound: file, rate: rate, volume: min(max(volume, 0), 1), pan: min(max(pan, -1), 1))
+        }
         guard let duration = backend.duration(ofSound: file) else { return nil }
         let heard = duration / TimeInterval(rate)
         busyUntil[file] = now + heard
@@ -191,8 +200,10 @@ public final class AudioManager {
     }
 
     @discardableResult
-    public func play<S: RawRepresentable>(_ sound: S, skipIfPlaying: Bool = false) -> TimeInterval? where S.RawValue == String {
-        play(sound.rawValue, skipIfPlaying: skipIfPlaying)
+    public func play<S: RawRepresentable>(
+        _ sound: S, skipIfPlaying: Bool = false, volume: Float = 1, pan: Float = 0
+    ) -> TimeInterval? where S.RawValue == String {
+        play(sound.rawValue, skipIfPlaying: skipIfPlaying, volume: volume, pan: pan)
     }
 
     /// Plays a sound on a voice of its own: once, calling `onFinish` as it

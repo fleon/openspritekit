@@ -67,8 +67,11 @@ export class GameAudio {
         return decoded;
     }
 
-    /** Plays a sound now (if it's decoded); a looping one on `voice`, the id the game stops it by. */
-    play(path: string, rate: number, volume: number, loop: boolean, voice: number): void {
+    /**
+     * Plays a sound now (if it's decoded), `pan` from -1 (left) to 1 (right);
+     * a looping one on `voice`, the id the game stops it by.
+     */
+    play(path: string, rate: number, volume: number, pan: number, loop: boolean, voice: number): void {
         const buffer = this.buffers.get(path);
         if (!buffer) {
             void this.load(path);
@@ -80,10 +83,12 @@ export class GameAudio {
         source.loop = loop;
         const gain = this.context.createGain();
         gain.gain.value = volume;
-        source.connect(gain).connect(this.sounds);
+        source.connect(gain);
+        const last = pan ? gain.connect(new StereoPannerNode(this.context, { pan })) : gain;
+        last.connect(this.sounds);
         source.start();
         if (!loop || !voice) {
-            source.onended = () => gain.disconnect();
+            source.onended = () => last.disconnect();
             return;
         }
         this.voices.set(voice, { source, gain });
