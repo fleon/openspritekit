@@ -128,6 +128,10 @@ let package = Package(
             path: "Tests/SpriteKitShimTests",
             swiftSettings: [v5, shimDefine, testIsolation]
         ),
+        // `Modules/`' own `simd` functions, which only a package that a Mac
+        // can't build has, held to Apple's.
+        .target(name: "SimdFunctions", path: "Modules/Sources/simd", exclude: ["simd.swift"], sources: ["Functions.swift"], swiftSettings: [v5]),
+        .testTarget(name: "SimdFunctionsTests", dependencies: ["SimdFunctions"], path: "Tests/SimdFunctionsTests", swiftSettings: [v5]),
         .testTarget(
             name: "GLESRendererTests",
             dependencies: ["GLESRenderer", "RuntimeTestSupport"],
