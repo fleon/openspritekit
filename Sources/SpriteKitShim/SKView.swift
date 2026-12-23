@@ -66,6 +66,13 @@ open class SKView: UIView {
     /// SpriteKit holds its last frame.
     public var isPaused: Bool = false
 
+    /// Whether what is behind the view shows through where its scene is clear:
+    /// here only its `backdrop` can be. False, that is black.
+    open var allowsTransparency = false
+
+    /// Drawn behind the scene while the view `allowsTransparency`.
+    public var backdrop: (any SKViewBackdrop)?
+
     open weak var delegate: (any SKViewDelegate)?
 
     /// Carried: the GLES renderer always draws on the frame thread, so a

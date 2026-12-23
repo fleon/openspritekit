@@ -72,6 +72,8 @@ final class GLPrograms {
         /// One with textures, or a shader of the game's own.
         case surface(SurfaceLook)
         case composite(isToneMapped: Bool)
+        /// From a picture to the screen.
+        case present
         /// How far from a light things are.
         case shadow(isInstanced: Bool)
     }
@@ -85,6 +87,7 @@ final class GLPrograms {
         case let .unlit(isToneMapped, isInstanced): try GLProgram(vertex: Shaders.vertex(isInstanced: isInstanced), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
+        case .present: try GLProgram(vertex: Shaders.presentVertex, fragment: Shaders.present)
         case let .shadow(isInstanced): try GLProgram(vertex: Shaders.shadowVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
         }
         built[kind] = program

@@ -13,8 +13,9 @@ import ucrt
 // Without these, a game expression mixing `SIMD2<Float>` arithmetic with
 // `sin(angle)` on a `Float` has no answer, and the type checker searches every
 // operator until it gives up ("unable to type-check this expression in
-// reasonable time").
-
+// reasonable time"). The web's library has the `Float` ones, as Darwin's does:
+// a second set would leave every such call ambiguous.
+#if !os(WASI)
 @_transparent public func sin(_ x: Float) -> Float { sinf(x) }
 @_transparent public func cos(_ x: Float) -> Float { cosf(x) }
 @_transparent public func tan(_ x: Float) -> Float { tanf(x) }
@@ -35,6 +36,7 @@ import ucrt
 @_transparent public func ceil(_ x: Float) -> Float { x.rounded(.up) }
 @_transparent public func round(_ x: Float) -> Float { x.rounded() }
 @_transparent public func trunc(_ x: Float) -> Float { x.rounded(.towardZero) }
+#endif
 
 // corelibs Foundation gives `CGFloat` the transcendental functions but not
 // the rounding ones, which Darwin's CoreGraphics overlay does. Without them a

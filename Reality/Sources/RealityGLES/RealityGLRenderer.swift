@@ -351,6 +351,23 @@ public final class RealityGLRenderer: RealityExecutor {
         glDisable(gl(GL_SCISSOR_TEST))
     }
 
+    /// Stretches what a texture holds over the whole of the viewport of
+    /// whatever is bound, encoded for a screen (`Shaders.present`), with its
+    /// first row at the top.
+    func present(_ texture: RuntimeTexture) {
+        prepare()
+        guard let picture = texture.backing as? GLTexture, !picture.object.isLost, let program = try? programs.program(.present) else { return }
+        glDisable(gl(GL_BLEND))
+        glUseProgram(program.object.name)
+        bind(picture.object, to: Shaders.layerUnit)
+        glBindVertexArray(emptyArray?.name ?? 0)
+        glDrawArrays(gl(GL_TRIANGLES), 0, 3)
+        bind(nil, to: Shaders.layerUnit)
+        glActiveTexture(gl(GL_TEXTURE0))
+        glBindVertexArray(0)
+        glUseProgram(0)
+    }
+
     // MARK: What it keeps
 
     /// How many frames a target that nothing draws into any more is kept.
