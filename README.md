@@ -260,6 +260,7 @@ whole build.
 | [Shared platform code](Docs/Platform.md) | Each toolkit module: Game Center, sharing, the store, audio, sprites and text, haptics, synced saved data, Android's wiring, input and focus, display settings, Spine rigs |
 | [Using it in a game](Docs/UsingInAGame.md) | The submodule, the game's platform package and controller, the `GameHost` contract, the build scripts, the toolchain |
 | [How it works](Docs/HowItWorks.md) | The repository's layout, the draw list, SpriteKit's measured behaviour, the renderer, art and its packing, text and fonts, UIKit around the scene, the platform layer (Play Billing, Play Games, Saved Games, leaderboards), the shell, and what isn't here |
+| [RealityKit off Apple](Docs/RealityKit.md) | The design of the 3D port, in progress: the subset, the layout, shaders in pairs, Apple's measured lighting and how the port is held to it |
 | [Tooling](Docs/Tooling.md) | Emulators, devices, the memory guard, and the Google Play, strings, asset names, soundtrack loops, prices, Game Center definitions, screen captures, releases and signing tools |
 | [Testing](Docs/Testing.md) | Recipes for devices, simulators and emulators: recording, profiling, SpriteKit's quirks on Apple's GPU |
 | [`Web/README.md`](Web/README.md) | The runtime in a browser: building a game for the web, the page, stores, threads, size |
