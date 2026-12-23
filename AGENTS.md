@@ -328,7 +328,8 @@ would want.
 - Game code: build for every Apple platform the game ships, and for Android.
 - Changes here: `swift test`, `swift test --package-path Platform`,
   `Scripts/check-android.sh arm64-v8a`, and `Platform/` built for iOS, tvOS
-  and Mac Catalyst.
+  and Mac Catalyst. In `Reality/`, also `swift test --package-path Reality`
+  and `Reality/Scripts/parity.sh`.
 - An optimization measures before and after on the same device and scenes,
   and its PR shows the numbers: draw calls per frame, node count and frame
   time, on a real phone or tablet (simulator and emulator frame times say

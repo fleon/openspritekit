@@ -1,0 +1,180 @@
+#if SPRITEKIT_SHIM
+// The shaders every material is built round. Light is worked out as measured
+// from Apple's (`Docs/RealityKit.md`, "Light").
+nonisolated enum Shaders {
+    /// Where a mesh's values are bound, the same in every program, so that a
+    /// mesh needs one vertex array for all.
+    enum Location: UInt32 {
+        case position = 0, normal, tangent, bitangent, color, uv0, uv1, uv2
+    }
+
+    /// Texture units.
+    static let shineUnit: Int32 = 0
+    static let toneUnit: Int32 = 1
+    static let layerUnit: Int32 = 2
+
+    static let frameBinding: UInt32 = 0
+    static let drawBinding: UInt32 = 1
+    static let maximumLights = 32
+
+    private static let header = """
+    #version 300 es
+    precision highp float;
+    precision highp int;
+    precision highp sampler2D;
+
+    """
+
+    private static let blocks = """
+    layout(std140) uniform Frame {
+        mat4 u_viewProjection;
+        vec4 u_camera;
+        ivec4 u_lightCount;
+        // The way to each, then its colour.
+        vec4 u_lights[\(maximumLights * 2)];
+    };
+    layout(std140) uniform Draw {
+        mat4 u_world;
+        mat3 u_normal;
+        // Base colour and roughness, emissive and metallic, specular and
+        // opacity.
+        vec4 u_base;
+        vec4 u_emissive;
+        vec4 u_finish;
+    };
+
+    """
+
+    static let vertex = header + blocks + """
+    layout(location = 0) in vec3 a_position;
+    layout(location = 1) in vec3 a_normal;
+    out vec3 v_position;
+    out vec3 v_normal;
+    void main() {
+        vec4 world = u_world * vec4(a_position, 1.0);
+        v_position = world.xyz;
+        v_normal = u_normal * a_normal;
+        gl_Position = u_viewProjection * world;
+    }
+    """
+
+    /// The tone curve and what undoes it, each a row of `u_tone`: the curve
+    /// over its input, by the input's logarithm.
+    private static let tone = """
+    uniform sampler2D u_tone;
+    vec3 toneLookup(vec3 x, float start, float end, float row) {
+        vec3 at = clamp((log2(max(x, vec3(1e-9))) - start) / (end - start), 0.0, 1.0);
+        at = (at * \(Float(LightTables.tone.count - 1)) + 0.5) / \(Float(LightTables.tone.count));
+        return vec3(texture(u_tone, vec2(at.r, row)).r, texture(u_tone, vec2(at.g, row)).r, texture(u_tone, vec2(at.b, row)).r);
+    }
+    vec3 toneMap(vec3 light) {
+        light = clamp(light, 0.0, exp2(\(LightTables.toneEnd)));
+        return light * toneLookup(light, \(LightTables.toneStart), \(LightTables.toneEnd), 0.25);
+    }
+    vec3 undoToneMap(vec3 value) {
+        value = clamp(value, 0.0, exp2(\(LightTables.untoneEnd)));
+        return value * toneLookup(value, \(LightTables.untoneStart), \(LightTables.untoneEnd), 0.75);
+    }
+
+    """
+
+    private static let lighting = """
+    uniform sampler2D u_shine;
+    vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 V) {
+        const float PI = 3.14159265;
+        roughness = clamp(roughness, 0.0, 1.0);
+        metallic = clamp(metallic, 0.0, 1.0);
+        float a = roughness * roughness;
+        // A normal that turns within a pixel makes the surface rougher, so
+        // that a small highlight doesn't flicker (Tokuyoshi and Kaplanyan's
+        // filter).
+        vec3 dx = dFdx(N), dy = dFdy(N);
+        float a2 = min(1.0, a * a + min(0.25 * (dot(dx, dx) + dot(dy, dy)), 0.18));
+        a = sqrt(a2);
+        roughness = sqrt(a);
+        vec3 F0 = mix(vec3(0.08 * specular), base, metallic);
+        vec3 albedo = base * (1.0 - metallic);
+        // What the specular part takes from the diffuse.
+        vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
+        // Past a silhouette the normal leans away from the eye.
+        float NV = clamp(abs(dot(N, V)), 1e-3, 1.0);
+        float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
+        vec2 shine = texture(u_shine, vec2(NV, row)).rg;
+        // Light that bounces between facets before it leaves.
+        vec3 mean = (20.0 * F0 + 1.0) / 21.0;
+        vec3 bounced = mean * mean * shine.g / (1.0 - mean * (1.0 - shine.g)) * shine.r / PI;
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < u_lightCount.x; i++) {
+            vec3 L = u_lights[i * 2].xyz;
+            float NL = dot(N, L);
+            if (NL <= 0.0) continue;
+            NL = min(NL, 1.0);
+            vec3 H = normalize(L + V);
+            float NH = clamp((NL + NV) / length(L + V), 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
+            // Hammon's diffuse, for GGX.
+            float facing = 0.5 + 0.5 * dot(L, V);
+            float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + NH) / NH);
+            float flatPart = 1.05 * (1.0 - pow(1.0 - NL, 5.0)) * (1.0 - pow(1.0 - NV, 5.0));
+            vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
+            // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
+            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1.
+            vec3 NxH = cross(N, H);
+            float d = dot(NxH, NxH) + NH * NH * a2;
+            float D = a2 / (PI * d * d);
+            float G = 0.5 / (NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
+            vec3 F = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
+            vec3 shining = D * G * F + bounced * texture(u_shine, vec2(NL, row)).r;
+            sum += (diffuse + shining) * NL * u_lights[i * 2 + 1].rgb;
+        }
+        return sum;
+    }
+
+    """
+
+    static let litFragment = header + blocks + lighting + """
+    in vec3 v_position;
+    in vec3 v_normal;
+    out vec4 o_color;
+    void main() {
+        // A flattened model's may be gone, and then no light falls on it.
+        float size = length(v_normal);
+        vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
+        if (!gl_FrontFacing) N = -N;
+        vec3 V = normalize(u_camera.xyz - v_position);
+        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, u_finish.y);
+    }
+    """
+
+    static func unlitFragment(isToneMapped: Bool) -> String {
+        header + blocks + (isToneMapped ? "" : tone) + """
+        out vec4 o_color;
+        void main() {
+            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "undoToneMap(u_base.rgb)"), 1.0);
+        }
+        """
+    }
+
+    /// One triangle over the whole viewport.
+    static let coverVertex = header + """
+    void main() {
+        gl_Position = vec4(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0, 0.0, 1.0);
+    }
+    """
+
+    /// Puts the drawn layer over the background, tone-mapped or not: the
+    /// curve is for what was drawn, never the background.
+    static func composite(isToneMapped: Bool) -> String {
+        header + tone + """
+        uniform sampler2D u_layer;
+        uniform ivec2 u_origin;
+        uniform vec4 u_background;
+        out vec4 o_color;
+        void main() {
+            vec4 layer = texelFetch(u_layer, ivec2(gl_FragCoord.xy) - u_origin, 0);
+            vec3 color = \(isToneMapped ? "toneMap(layer.rgb)" : "layer.rgb");
+            o_color = vec4(color + (1.0 - layer.a) * u_background.rgb, layer.a + (1.0 - layer.a) * u_background.a);
+        }
+        """
+    }
+}
+#endif

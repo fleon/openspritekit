@@ -85,6 +85,9 @@ fi
 sleep 5
 if ! adb shell pidof "$package" >/dev/null; then
     echo "the app stopped after its first scene" >&2
+    # The log kept above ends before it did.
+    adb logcat -d > logcat.txt || true
+    adb shell dumpsys activity exit-info "$package" >&2 || true
     tail -200 logcat.txt >&2
     exit 1
 fi

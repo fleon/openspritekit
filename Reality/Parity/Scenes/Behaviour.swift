@@ -1,0 +1,152 @@
+import Foundation
+#if SPRITEKIT_SHIM
+import RealityKitShim
+#else
+import AppKit
+import RealityKit
+import simd
+#endif
+
+/// Numbers both sides work out from the same calls: Apple's are kept in
+/// `Pictures/behaviour.json`, and the port's tests hold it to them.
+@MainActor enum Behaviour {
+    static func measure() throws -> [String: [Float]] {
+        var results: [String: [Float]] = [:]
+        func record(_ name: String, _ values: [Float]) { results[name] = values }
+        func vector(_ v: V3) -> [Float] { [v.x, v.y, v.z] }
+        func matrix(_ m: float4x4) -> [Float] { [m.columns.0, m.columns.1, m.columns.2, m.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] } }
+        /// A quaternion and its opposite are the same turn.
+        func turn(_ q: simd_quatf) -> [Float] {
+            let v = q.vector
+            let largest = [v.x, v.y, v.z, v.w].max { abs($0) < abs($1) } ?? 1
+            return [v.x, v.y, v.z, v.w].map { largest < 0 ? -$0 : $0 }
+        }
+        func transform(_ t: Transform) -> [Float] { vector(t.scale) + turn(t.rotation) + vector(t.translation) }
+        func box(_ b: BoundingBox) -> [Float] { b.isEmpty ? [] : vector(b.min) + vector(b.max) }
+
+        let tilt = simd_quatf(angle: 0.7, axis: V3(1, 2, 3) / Float(14).squareRoot())
+        let placed = Transform(scale: V3(1, 2, 3), rotation: tilt, translation: V3(4, 5, 6))
+        record("matrix", matrix(placed.matrix))
+        record("matrix and back", transform(Transform(matrix: placed.matrix)))
+        let sheared = placed.matrix * Transform(scale: V3(2, 0.5, 1), rotation: simd_quatf(angle: 1, axis: V3(0, 0, 1)), translation: V3(1, 0, -1)).matrix
+        record("sheared", transform(Transform(matrix: sheared)))
+        record("mirrored", transform(Transform(matrix: Transform(scale: V3(-1, 1, 1), rotation: tilt, translation: V3(4, 5, 6)).matrix)))
+        record("pitch yaw roll", turn(Transform(pitch: 0.3, yaw: 0.4, roll: 0.5).rotation))
+
+        // A child under two parents, the outer one stretched and turned.
+        let outer = Entity(), inner = Entity(), other = Entity()
+        outer.transform = placed
+        inner.transform = Transform(scale: V3(1.2, 0.8, 1), rotation: simd_quatf(angle: 1, axis: V3(0, 0, 1)), translation: V3(0.5, 1, 2))
+        other.transform = Transform(scale: V3(2, 2, 2), rotation: simd_quatf(angle: -0.6, axis: V3(0, 1, 0)), translation: V3(-1, 0, 3))
+        outer.addChild(inner)
+        let child = Entity()
+        child.transform = Transform(scale: V3(1, 1.5, 1), rotation: simd_quatf(angle: 0.2, axis: V3(1, 0, 0)), translation: V3(0.1, 0.2, 0.3))
+        inner.addChild(child)
+        for (name, reference) in [("world", nil), ("outer", outer), ("other", other)] as [(String, Entity?)] {
+            record("child in \(name)", matrix(child.transformMatrix(relativeTo: reference)))
+            record("child's scale in \(name)", vector(child.scale(relativeTo: reference)))
+            record("child's turn in \(name)", turn(child.orientation(relativeTo: reference)))
+            record("child's place in \(name)", vector(child.position(relativeTo: reference)))
+            record("a place to \(name)", vector(child.convert(position: V3(1, 2, 3), to: reference)))
+            record("a place from \(name)", vector(child.convert(position: V3(1, 2, 3), from: reference)))
+            record("a direction to \(name)", vector(child.convert(direction: V3(1, 2, 3), to: reference)))
+            record("a direction from \(name)", vector(child.convert(direction: V3(1, 2, 3), from: reference)))
+            record("a normal to \(name)", vector(child.convert(normal: V3(1, 2, 3), to: reference)))
+            record("a normal from \(name)", vector(child.convert(normal: V3(1, 2, 3), from: reference)))
+            record("a transform to \(name)", transform(child.convert(transform: placed, to: reference)))
+            record("a transform from \(name)", transform(child.convert(transform: placed, from: reference)))
+            let moved = child.clone(recursive: false)
+            inner.addChild(moved)
+            moved.setPosition(V3(1, 1, 1), relativeTo: reference)
+            record("place set in \(name)", transform(moved.transform))
+            moved.setOrientation(tilt, relativeTo: reference)
+            record("then its turn in \(name)", transform(moved.transform))
+            moved.setScale(V3(1, 2, 3), relativeTo: reference)
+            record("then its scale in \(name)", transform(moved.transform))
+            moved.setTransformMatrix(placed.matrix, relativeTo: reference)
+            record("matrix set in \(name)", transform(moved.transform))
+            moved.look(at: V3(1, 2, 3), from: V3(4, 6, 8), relativeTo: reference)
+            record("facing in \(name)", transform(moved.transform))
+            moved.removeFromParent()
+        }
+        let kept = child.clone(recursive: false)
+        other.addChild(kept)
+        kept.setParent(inner, preservingWorldTransform: true)
+        record("kept in the world", transform(kept.transform))
+        kept.removeFromParent(preservingWorldTransform: true)
+        record("kept on leaving", transform(kept.transform))
+
+        for (name, target, eye, forward) in [
+            ("facing", V3(1, 2, 3), V3(4, 6, 8), Entity.ForwardDirection.negativeZ), ("facing with its back", V3(1, 2, 3), V3(4, 6, 8), .positiveZ),
+            ("facing down", V3(0, 0, 0), V3(0, 10, 0), .negativeZ), ("facing up", V3(0, 20, 0), V3(0, 10, 0), .negativeZ),
+            ("facing nearly down", V3(0, 0, 0), V3(0.001, 10, 0), .negativeZ), ("facing itself", V3(0, 10, 0), V3(0, 10, 0), .negativeZ),
+        ] {
+            let watcher = Entity()
+            watcher.orientation = tilt
+            watcher.look(at: target, from: eye, relativeTo: nil, forward: forward)
+            record(name, turn(watcher.orientation))
+        }
+
+        // Bounds: of a mesh, through a parent, with a margin, and disabled.
+        let model = ModelEntity(mesh: .generateBox(width: 1, height: 2, depth: 3))
+        inner.addChild(model)
+        model.orientation = tilt
+        record("bounds in the world", box(model.visualBounds(relativeTo: nil)))
+        record("bounds of all", box(outer.visualBounds(relativeTo: other)))
+        record("bounds of one", box(outer.visualBounds(recursive: false, relativeTo: nil)))
+        model.model?.boundsMargin = 0.5
+        record("bounds with a margin", box(model.visualBounds(relativeTo: model)))
+        model.isEnabled = false
+        record("bounds disabled", box(outer.visualBounds(relativeTo: nil)))
+        record("bounds of the active", box(outer.visualBounds(relativeTo: nil, excludeInactive: true)))
+        let turned = BoundingBox(min: V3(-1, 0, 1), max: V3(2, 1, 1.5)).transformed(by: placed.matrix)
+        record("a box turned", box(turned) + vector(turned.center) + vector(turned.extents) + [turned.boundingRadius])
+
+        // Who holds an entity: one renderer or one parent, once.
+        let renderer = try RealityRenderer(), second = try RealityRenderer()
+        let crew = (0..<5).map { index in let entity = Entity(); entity.name = String(index); return entity }
+        func names(_ entities: some Sequence<Entity>) -> [Float] { entities.compactMap { Float($0.name) } }
+        for index in [0, 1, 0, 2, 3] { renderer.entities.append(crew[index]) }
+        record("roots, one added twice", names(renderer.entities))
+        crew[1].addChild(crew[0])
+        record("roots, one now a child", names(renderer.entities))
+        second.entities.append(crew[2])
+        record("roots, one now another renderer's", names(renderer.entities) + [-1] + names(second.entities))
+        renderer.entities.append(crew[0])
+        record("a child now a root", names(renderer.entities) + [-1] + names(crew[1].children))
+        for index in [2, 4] { renderer.entities.append(crew[index]) }
+        renderer.entities.remove(crew[3])
+        record("roots, one taken out", names(renderer.entities))
+        renderer.entities.remove(at: 0)
+        record("roots, the first taken out", names(renderer.entities))
+        renderer.entities.insert(crew[3], beforeIndex: 1)
+        record("roots, one put between", names(renderer.entities))
+        renderer.entities.removeAll { $0.name == "3" }
+        record("roots, some taken out", names(renderer.entities))
+        crew[1].removeChild(crew[0])
+        renderer.entities.removeAll()
+        renderer.entities.append(crew[2])
+        record("who is active", crew.map { $0.isActive ? 1 : 0 })
+        for index in [0, 2, 3, 0] { crew[1].addChild(crew[index]) }
+        record("children, one added twice", names(crew[1].children))
+        crew[1].children.insert(crew[4], beforeIndex: 1)
+        record("children, one put between", names(crew[1].children))
+        record("a copy's children", [true, false].map { Float(Pair().clone(recursive: $0).children.count) })
+        record("an empty box within", [BoundingBox(min: V3(0, 0, 0), max: V3(1, 1, 1)).contains(BoundingBox.empty) ? 1 : 0])
+
+        let place = LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0), other3 = LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: 0)
+        func isMade(_ vertices: Int, _ attributes: [LowLevelMesh.Attribute], _ indices: Int) -> Float {
+            (try? LowLevelMesh(descriptor: .init(vertexCapacity: vertices, vertexAttributes: attributes, vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: indices))) == nil ? 0 : 1
+        }
+        record("meshes that can be made", [isMade(3, [place], 3), isMade(0, [place], 3), isMade(3, [other3], 3), isMade(3, [place], 0)])
+        return results
+    }
+}
+
+/// An entity that comes with a child.
+private final class Pair: Entity {
+    required init() {
+        super.init()
+        addChild(Entity())
+    }
+}

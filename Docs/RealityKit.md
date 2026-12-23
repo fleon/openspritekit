@@ -5,13 +5,12 @@ runs on RealityKit itself. Everywhere else a port of the subset below stands
 in for it, with the same names and signatures, and draws through the runtime's
 OpenGL ES 3 family: ES 3 on Android, ANGLE on Windows, WebGL 2 on the web.
 
-This document says what the port covers, how it is laid out and how it is
-held to Apple's. It comes before the code: a part that isn't built yet says so
-under "Order of work". What it states about RealityKit was measured on
-macOS 27.2 (Apple M4 Max) through `RealityRenderer`, tone mapping off, into an
-`rgba16Float` texture. Nothing here comes from anywhere but Apple's public
-documentation, its public SDK interfaces and headers, published papers, and
-those measurements.
+This document says what the port covers, how it is laid out and how it is held
+to Apple's. It came before the code: "Order of work" says which parts are
+built. What it states about RealityKit was measured on macOS 27.2 (Apple M4
+Max) through `RealityRenderer`, tone mapping off, into an `rgba16Float`
+texture. Nothing here comes from anywhere but Apple's public documentation, its
+public SDK interfaces and headers, published papers, and those measurements.
 
 ## Rules
 
@@ -22,8 +21,8 @@ those measurements.
   no 2D target depends on, and one optional hook in the 2D renderer.
 - **ES 3.0 and WebGL 2 are the floor.** No compute, no storage buffers, no
   base instance. Anything optional is asked for and has a fallback.
-- **Measured, then pinned.** Every claim about Apple's behaviour has a probe
-  that measured it and a test that holds the port to it.
+- **Measured, then pinned.** What is built is held to Apple's own numbers and
+  pictures by a test, and `parity.sh --record` measures them again.
 
 ## The subset
 
@@ -54,10 +53,18 @@ Reality/               A package of its own, which only a 3D game depends on
     CRealityGL/        The GLES 3 headers, by platform; on a Mac, ANGLE's
                        functions looked up at run time (tests and parity).
     RealityGLES/       Every GL call: programs, meshes, shadow map, passes.
-  Tests/
-  Parity/              Neutral scenes, drawn by both sides and compared.
-Modules/Sources/RealityKit   Owns the module name off Apple.
+  Tests/               Host tests, against numbers and pictures of Apple's.
+  Parity/              Neutral scenes, drawn by both sides and compared;
+                       Apple's pictures; the probes that measured Apple's
+                       light; the benchmark.
+  Scripts/             parity.sh, on-device.sh, angle.sh.
+  RealityModules/      A package that owns the module name `RealityKit` off
+                       Apple, as Modules/ does SpriteKit's.
 ```
+
+Entities, components, vector and matrix maths, mesh descriptors and generated
+shapes all live in `RealityKitShim`. `simd` has no counterpart off Apple, so
+its matrices and quaternions are here too, by their own names.
 
 As in 2D, **a frame is a value**. `RealityRenderer.updateAndRender` runs the
 animations, walks the entities and makes a `RealityFrame`: camera, lights, and
@@ -71,7 +78,8 @@ The 3D and 2D renderers share the shell's GL context and thread. The 2D
 renderer gains one optional, a backdrop on its `SKView`, asked twice a frame:
 to draw its passes before the frame's target is bound, and to put its picture
 down once that target is cleared, colour and stencil, as it is now. The 2D
-renderer forgets its cached GL state after each. With no backdrop set it
+renderer forgets its cached GL state after each: the 3D one puts the modes it
+set back to GL's defaults, and leaves what it bound. With no backdrop set it
 costs one `nil` check a frame.
 
 A frame with 3D goes:
@@ -221,8 +229,16 @@ The port scales every light by 1 / 683 (lumens a watt) and computes:
 - **Specular:** GGX with *α* = roughness², Smith's height-correlated masking,
   Schlick's Fresnel, and F0 = 0.08 × specular mixed towards the base colour by
   metallic.
+- **Curved surfaces are rougher:** *α*² gains a quarter of how much the normal
+  turns across a pixel, squared, up to 0.18 (Tokuyoshi and Kaplanyan's
+  filter), which keeps small highlights from flickering. Everything above and
+  below then uses that roughness, diffuse too.
 - **Multiple scattering** between microfacets: Kulla and Conty's term. It
-  matters on rough metal, where it is most of the light.
+  matters on rough metal, where it is most of the light. Its two factors have
+  no formula we found that fits, so they are a table
+  (`Sources/RealityGLES/LightTables.swift`), measured by
+  `Parity/Probes/light.swift` and `tables.py`. With it the model is within 2%
+  at 98% of the pixels of 456 materials and angles.
 - **Point lights:** intensity / 4π / d², times (1 − (d/r)⁴)² for an
   attenuation radius *r*, and nothing beyond it. That is at the default
   `attenuationFalloffExponent` of 2; others are measured with the slice that
@@ -238,7 +254,26 @@ With specular 0 unless it says otherwise (a material's default is 0.5):
 | Rough white metal, light at 0°, 45° and 75° | | within 2% |
 | 10,000 lm at 4 m, radius 10 | 0.0245 | 0.0245 |
 
-There is no ambient light without an environment.
+There is no ambient light without an environment. Directional lights add up:
+32 of them all count, and the port takes that many.
+
+### Order
+
+- **Depth:** entities draw in their order in the scene, each parent before its
+  children, and of two surfaces at the same depth the later one wins. A
+  material that doesn't read or write depth follows from that order. A
+  renderer's root that is removed is replaced by the last one.
+- **What is seen through** comes after everything else, the farthest first, by
+  the middle of its box along the view. Of the plain materials only
+  `SimpleMaterial` heeds its colour's alpha, which multiplies the colour before
+  it is lit: what the surface reflects doesn't fade.
+- **Tone mapping** runs once a pixel's samples are resolved, on what was
+  drawn there, and the result goes over the background, which is never tone
+  mapped. `UnlitMaterial(applyPostProcessToneMap: false)` draws the *inverse*
+  of the curve, so it comes out as its own colour with tone mapping on and
+  brighter with it off (white is 2.01).
+- **The curve** has no formula we found either: a table of 128 steps, within
+  0.33% of Apple's. It is flat above an input of 4.84.
 
 ### Things that surprise
 
@@ -263,13 +298,21 @@ There is no ambient light without an environment.
   2 × `orthographicScale`. Their edge is five texels wide whatever the caster's
   height, weighted about 0.03, 0.25, 0.44, 0.25, 0.03. A depth bias of 0 puts
   the whole surface in its own shadow. Beyond `zFar` nothing casts.
-- **Colours:** an sRGB background or light colour is decoded, and all that
-  follows is linear. The output is encoded only if the target's format is an
-  sRGB one: `bgra8Unorm` gets linear values.
+- **Mirrored models** aren't turned back: a negative scale shows a model's
+  insides, as it does the port's.
+- **The camera's scale** changes nothing. Setting `activeCamera` to nil, or to
+  an entity with no camera, keeps the last one, and a camera that isn't in the
+  renderer's `entities`, or is disabled, leaves the texture as it was.
+- **Part of a texture:** with a viewport smaller than the texture, the rest is
+  cleared, even over `.outputTexture()`: to an alpha of 0 with tone mapping on
+  and of 1 with it off.
+- **Colours** are linear Display P3 throughout: an sRGB background, light or
+  material colour is decoded and converted. The background isn't multiplied by
+  its alpha, and the output's alpha is how much of the pixel was drawn on. The
+  output is encoded only if the target's format is an sRGB one: `bgra8Unorm`
+  gets linear values.
 - **Tone mapping is on by default** (`isToneMappingEnabled`): 1 comes out at
-  0.67, and 16 at 1.17. Everything above was measured with it off. The port
-  measures and matches that curve with its first slice, so a renderer left at
-  its defaults looks alike too.
+  0.67, and 16 at 1.17. Everything above was measured with it off.
 
 ## Parity
 
@@ -278,27 +321,33 @@ on a Mac from the same Swift source: with Apple's RealityKit, and with the port
 through ANGLE, the GLES that Chrome and the Windows build use. It compares the
 two as linear, floating-point pictures and fails outside the scene's tolerance.
 
-- **Shading** (flat areas): within 2% of Apple's value, or 0.004 where dark.
-  Known exceptions are listed in the scene with their size and reason.
-- **Edges and shadows:** a pixel may differ within one pixel of an edge or
-  one shadow texel of a shadow's; the share of pixels outside that is
-  limited for each scene.
+```bash
+Reality/Scripts/parity.sh                      # against the pictures kept here
+Reality/Scripts/parity.sh --record             # Apple's drawn again first
+Reality/Scripts/on-device.sh <serial> parity   # drawn on Android instead
+```
+
+- **Shading:** within 2% of Apple's value, or 0.004 where dark. A scene that
+  allows more says why.
+- **Edges:** a pixel off by more than that still passes if its value lies
+  between those of Apple's pixels around it, for samples fall differently
+  within a pixel. In every scene at most 0.1% of the pixels may fail both.
 - **Behaviour** (transforms, bounds, animation, picking): exact numbers from
   Apple in host tests, to float precision.
 
 Apple's pictures are kept as small fixtures, so CI checks the port on a
-machine whose GPU can't run RealityKit. The probes that measured the facts
-above are kept beside them and run again for a new version of the system.
+machine whose GPU can't run RealityKit. The probes behind the light and tone
+tables are kept beside them, to run again for a new version of the system.
 
 An emulator, a browser and Windows check that each platform draws the same
 picture as the Mac's ANGLE. Only a real phone says how fast.
 
 ## Speed on phones
 
-Unmeasured, and the largest unknown. The first slice that draws a lit mesh
-also brings a benchmark: triangles raised until a mid-range phone (Mali-G72
-MP3) leaves 60 and then 30 frames a second, at each render scale and sample
-count. Instances and skinned characters join it with their slices. The table
+Unmeasured, and the largest unknown. `Reality/Scripts/on-device.sh <serial>
+bench` raises triangles, and then models, until a phone leaves 60 and then 30
+frames a second, at each render size and sample count. Instances and skinned
+characters join it with their slices. A mid-range phone's (Mali-G72 MP3) table
 goes here.
 
 What the design already leans on:
@@ -306,16 +355,18 @@ What the design already leans on:
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
 - Skinning happens in the vertex shader, from a texture of joint matrices, one
   row a pose; nothing is skinned on the CPU.
-- Draws are sorted by program, material and mesh, opaque ones front to back.
+- Draws are sorted by the state they need, by mesh, and front to back; those
+  that ignore depth keep their place among the rest.
 - The shadow map is drawn again only when a caster or the light moved.
 
 ## Order of work
 
 Each step draws something, and has its parity scenes and its tests:
 
-1. This document.
-2. Metal's stand-ins as protocols, and copies done at `commit()`.
-3. The package, the harness and a lit mesh, with the phone benchmark.
+1. This document. *Built.*
+2. Metal's stand-ins as protocols, and copies done at `commit()`. *Built.*
+3. The package, the harness and a lit mesh, with the phone benchmark. *Built;
+   the phone's numbers are to come.*
 4. Shadows.
 5. Textures and custom shaders in pairs.
 6. Instancing.
@@ -327,4 +378,12 @@ Each step draws something, and has its parity scenes and its tests:
 
 ## Not matched
 
-Nothing yet. What the port can't match, by how much and why, is listed here.
+- **A ball flattened to exactly nothing** is black here and lit by half on
+  Apple. A box is black on both: such a model has no normals.
+- **A model with no material** is striped magenta on Apple, plain magenta
+  here.
+- **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.
+- **Surfaces of two meshes in one place:** the later entity's shows on Apple.
+  The port draws mesh by mesh, so it may be the other's. Two entities with
+  one mesh do as Apple's do.
+- **`MeshDescriptor`'s `.polygons`** isn't there yet.
