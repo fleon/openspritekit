@@ -283,9 +283,9 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
 - **Among one kind** entities draw in their order in the scene, each parent
   before its children, and of two surfaces in one place the later one wins. On
   Apple that is only so in small scenes: with more than some twenty parts of
-  several kinds its sort shuffles those of one kind. The port keeps them in
-  order, but for what it moves together because it shares a mesh and a
-  material. Don't rely on either: move one surface off the other.
+  several kinds its sort shuffles those of one kind. The port keeps up to 24 in
+  order, and of more it moves together what shares a mesh and a material.
+  Don't rely on either: move one surface off the other.
 - **A renderer's root** that is removed is replaced by the last one.
 - **What is seen through** comes after everything else, the farthest first, by
   the middle of its box along the view. Of the plain materials only
@@ -390,13 +390,43 @@ All measured through `DirectionalLightComponent.Shadow`:
   shine through everything.
 - **`DirectionalLight().shadow`** is never nil, but casts none until it is set.
 
-### Things that surprise
+### Instances
 
-- **Instancing has a ceiling:** an entity whose instances add up to
+- **Only what is lit by a game's own shader casts from each copy.** Every plain
+  material, cut out or not, casts once instead, from where the entity itself
+  stands: a forest of `PhysicallyBasedMaterial` trees has one tree's shadow, at
+  its entity's place. The port does the same. Use a `CustomMaterial` for copies
+  that cast.
+- **A copy stands** at its transform within its entity's, whatever that is:
+  turned, stretched, or mirrored, when it shows its insides like any mirrored
+  model. A shader's `model_to_world` and the rest are its own.
+- **By part:** `MeshInstancesComponent(mesh:modelID:instances:)` gives all the
+  parts of one model the same data, and throws if the mesh has more than one
+  and it isn't told which. A mesh from a `LowLevelMesh` has one model, `Model`,
+  of `Part0`, `Part1` and so on.
+- **Parts with none:** the ones before the last part that has some, or ever had,
+  aren't drawn, though a plain material still casts from the entity's place.
+  The ones after it are drawn and cast once, as if there were no component. An
+  empty `MeshInstancesComponent()` therefore changes nothing. What has no
+  material is always drawn once.
+- **A transform's last row** has to be 0, 0, 0, 1. Apple divides by it, and the
+  port doesn't read it.
+- **The count** can change up to the capacity; more is ignored. With a count of
+  0 the first is still drawn: take the component away to hide them all.
+  Transforms begin as zeros, which show nothing.
+- **In view or not** is asked of the box round all copies of a part, so far
+  copies belong in groups by place. `bounds`, in the entity's space, spares
+  working it out when many move, and is believed: what it says is out of view
+  isn't drawn. Its middle also says when a seen-through one's turn is; its
+  copies are drawn in their order, whichever is nearer.
+- **There is a ceiling:** an entity whose instances add up to
   10,000,000 indices or more draws nothing, with no error. It isn't the number
   of instances: 20,000 quads draw, and 167 copies of a 20,000-triangle mesh
   don't, where 166 do. Splitting the mesh into parts doesn't raise it. The
   port draws them, and says in a debug build that Apple wouldn't.
+
+### Things that surprise
+
 - **Instancing and skinning combine,** and every instance takes the entity's
   one pose. A crowd is thus a few posed entities with many instances each,
   which suits ES 3 just as well.
@@ -479,12 +509,31 @@ number is what a game gets for long.**
   4 ms.
 - **Each draw costs the CPU** 13 to 18 µs, most of it in the driver and
   whatever it draws: at 60 frames a second there is time for some 500 draws, at
-  30 for 1,500. Batching is not optional. Tried out, 1,000 models of
-  four parts each took 26 ms with alike parts sent together, and 75 without.
+  30 for 1,500. Batching is not optional.
 - **Choosing a material by instance** in the pixels' shader cost 16% more, so
   only instances of one material go together.
 
-Instances and skinned characters join the table with their slices.
+Many models, of four parts and 500 triangles each, at 1600 × 720 on the faster
+clock, in milliseconds a frame and the CPU's part of it. *Alike* ones are
+entities that share a mesh and its materials, which the port sends together;
+*instances* are one entity's:
+
+| Models | All different | Alike | Instances | Instances, in shadow |
+|---|---|---|---|---|
+| 100 | 10.0 (7.4) | 10.6 (4.2) | 10.6 (1.3) | 18.0 (1.1) |
+| 400 | 28.2 (27.9) | 18.2 (12.7) | 18.2 (1.8) | 31.2 (2.0) |
+| 1,000 | 75.7 (74.5) | 32.7 (22.8) | 32.6 (3.3) | 56.3 (3.4) |
+| 2,000 | 119.1 (115.7) | 56.5 (39.9) | 55.7 (5.2) | 96.5 (6.7) |
+| 4,000 | | 101.4 | 95.1 | |
+
+- **Small models cost the GPU** some 20 to 25 µs each, in view, and nearly as much in
+  a shadow map drawn that frame. 1,000 of these are 500,000 triangles, which
+  as hills would take 19 ms rather than 33: many small triangles are dearer
+  than few large ones.
+- **Entities cost the CPU** about 20 µs a model of four parts even when they are
+  alike, instances 1 to 2. What stands still in hundreds belongs in instances.
+
+Skinned characters join with their slice.
 
 What the design already leans on:
 
@@ -505,7 +554,7 @@ Each step draws something, and has its parity scenes and its tests:
 3. The package, the harness and a lit mesh, with the phone benchmark. *Built.*
 4. Shadows. *Built.*
 5. Textures and custom shaders in pairs. *Built.*
-6. Instancing, and alike draws sent together.
+6. Instancing, and alike draws sent together. *Built.*
 7. The backdrop under an `SKView`, on Android, the web and Windows.
 8. A whole scene of over a million triangles, on every platform.
 9. Skeletons, clips and blending.
@@ -514,6 +563,8 @@ Each step draws something, and has its parity scenes and its tests:
 
 ## Not matched
 
+- **Instances of the first part alone,** of a mesh with more than one model, are
+  taken for the other models' too on Apple. Here those are drawn once.
 - **A ball flattened to exactly nothing** is black here and lit by half on
   Apple, and so is a flattened box that is turned. Such a model has no normals.
 - **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,
@@ -523,9 +574,10 @@ Each step draws something, and has its parity scenes and its tests:
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.
 - **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.
-- **Surfaces in one place,** three or more: the last entity's shows on Apple.
-  The port draws those that share a mesh and a material together, where the
-  first of them is, so one of those doesn't cover what came between.
+- **Surfaces in one place,** in a scene of more than 24 parts that are all of
+  one kind: the last entity's shows on Apple. The port draws those that share a
+  mesh and a material together, where the first of them is, so one of those
+  doesn't cover what came between.
 - **The shadow of a mirrored light** (a negative scale) differs, and Apple's own
   is odd: it blackens much of the floor.
 - **`Shadow.cascades`**, new in the 27 systems, isn't there yet.

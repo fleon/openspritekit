@@ -8,7 +8,8 @@ nonisolated enum Shaders {
     /// mesh needs one vertex array for all.
     enum Location: UInt32 {
         case position = 0, normal, bitangent, color, uv0, uv1, uv2
-        /// After the four that a copy's place takes.
+        /// Where a copy stands. It takes four.
+        case instance
         case tangent = 11
     }
 
@@ -60,18 +61,40 @@ nonisolated enum Shaders {
 
     """
 
-    static let vertex = header + blocks + """
+    /// A vertex's place, normal and bitangent in its entity's space: the
+    /// mesh's own or, drawn many times at once, one copy's.
+    static func placing(isInstanced: Bool) -> String {
+        guard isInstanced else { return """
+        #define port_placed(p) vec4(p, 1.0)
+        #define port_turned(n) (n)
+        #define port_carried(b) (b)
+
+        """ }
+        return """
+        layout(location = \(Location.instance.rawValue)) in mat4x3 a_instance;
+        vec4 port_placed(vec3 p) { return vec4(a_instance * vec4(p, 1.0), 1.0); }
+        // By the inverse transposed, but for its size.
+        vec3 port_turned(vec3 n) {
+            vec3 x = a_instance[0], y = a_instance[1], z = a_instance[2], yz = cross(y, z);
+            return (yz * n.x + cross(z, x) * n.y + cross(x, y) * n.z) * sign(dot(x, yz));
+        }
+        vec3 port_carried(vec3 b) { return mat3(a_instance) * b; }
+
+        """
+    }
+
+    static func vertex(isInstanced: Bool) -> String { header + blocks + placing(isInstanced: isInstanced) + """
     layout(location = 0) in vec3 a_position;
     layout(location = 1) in vec3 a_normal;
     out vec3 v_position;
     out vec3 v_normal;
     void main() {
-        vec4 world = u_world * vec4(a_position, 1.0);
+        vec4 world = u_world * port_placed(a_position);
         v_position = world.xyz;
-        v_normal = u_normal * a_normal;
+        v_normal = u_normal * port_turned(a_normal);
         gl_Position = u_viewProjection * world;
     }
-    """
+    """ }
 
     /// The tone curve and what undoes it, each a row of `u_tone`: the curve
     /// over its input, by the input's logarithm.
@@ -213,11 +236,11 @@ nonisolated enum Shaders {
     }
     """
 
-    static let shadowVertex = header + """
+    static func shadowVertex(isInstanced: Bool) -> String { header + placing(isInstanced: isInstanced) + """
     layout(location = 0) in vec3 a_position;
     uniform mat4 u_place;
-    void main() { gl_Position = u_place * vec4(a_position, 1.0); }
-    """
+    void main() { gl_Position = u_place * port_placed(a_position); }
+    """ }
 
     static let shadowFragment = header + "void main() {}"
 

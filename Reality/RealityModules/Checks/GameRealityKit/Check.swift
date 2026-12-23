@@ -63,3 +63,26 @@ import UIKit
     plain.opacityThreshold = 0.5
     model.model?.materials = [own, plain, UnlitMaterial(texture: try TextureResource(from: checks))]
 }
+
+/// Off the main actor too.
+func placesOffMain(_ mesh: MeshResource, _ data: LowLevelInstanceData) throws -> MeshInstancesComponent { try MeshInstancesComponent(mesh: mesh, instances: data) }
+
+/// Many copies of a mesh.
+@MainActor func copiesAModel(_ model: ModelEntity, mesh: MeshResource, queue: any MTLCommandQueue) throws {
+    let data = try LowLevelInstanceData(instanceCount: 3, instanceCapacity: 64)
+    data.withMutableTransforms { (transforms: UnsafeMutableBufferPointer<float4x4>) in transforms[0] = Transform(translation: [1, 0, 0]).matrix }
+    data.replaceMutableTransforms { $0[1] = matrix_identity_float4x4 }
+    data.withTransforms { _ = $0.count }
+    data.instanceCount = min(data.instanceCapacity, 4)
+    if let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder() {
+        encoder.copy(from: data.read(using: commands), sourceOffset: 0, to: data.replace(using: commands), destinationOffset: 64, size: 64)
+        encoder.endEncoding()
+        commands.commit()
+    }
+    var instances = try MeshInstancesComponent(mesh: mesh, modelID: "Model", instances: data, bounds: BoundingBox(min: .zero, max: .one))
+    instances = try MeshInstancesComponent(mesh: mesh, instances: data)
+    if let index = mesh.meshPartIndex(modelID: "Model", partID: "Part0") { instances[partIndex: index] = .init(data: data) }
+    instances[partIndex: 1] = MeshInstancesComponent.Part(data: data, bounds: nil)
+    model.components.set(instances)
+    model.components.set(MeshInstancesComponent())
+}

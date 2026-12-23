@@ -158,7 +158,48 @@ import simd
             (try? LowLevelMesh(descriptor: .init(vertexCapacity: vertices, vertexAttributes: attributes, vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: indices))) == nil ? 0 : 1
         }
         record("meshes that can be made", [isMade(3, [place], 3), isMade(0, [place], 3), isMade(3, [other3], 3), isMade(3, [place], 0)])
+        try measureInstances(record, box)
         return results
+    }
+}
+
+extension Behaviour {
+    private static func measureInstances(_ record: (String, [Float]) -> Void, _ box: (BoundingBox) -> [Float]) throws {
+        func descriptor(_ name: String, _ faces: MeshDescriptor.Materials) -> MeshDescriptor {
+            var descriptor = MeshDescriptor(name: name)
+            descriptor.positions = .init([V3(0, 0, 0), V3(0, 0, 1), V3(1, 0, 1)])
+            descriptor.primitives = .triangles([0, 1, 2, 0, 1, 2])
+            descriptor.materials = faces
+            return descriptor
+        }
+        let two = try MeshResource.generate(from: [descriptor("a", .allFaces(0)), descriptor("a", .perFace([2, 1]))]), unnamed = try MeshResource.generate(from: [descriptor("", .perFace([1, 0]))])
+        let low = try LowLevelMesh(descriptor: .init(vertexCapacity: 3, vertexAttributes: [.init(semantic: .position, format: .float3, offset: 0)], vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: 6))
+        low.parts.replaceAll((0..<2).map { .init(indexOffset: $0 * 12, indexCount: 3, materialIndex: $0, bounds: BoundingBox(min: V3(0, 0, 0), max: V3(1, 1, 1))) })
+        let names = [("a", "a"), ("a[1]", "MeshPart"), ("a[1]", "MeshPart[1]"), ("a", "MeshPart"), ("MeshModel", "MeshPart"), ("MeshModel", "MeshPart[1]"), ("Model", "Part0"), ("Model", "Part1")]
+        for (name, mesh) in [("two models", two), ("one unnamed", unnamed), ("a low-level mesh", try MeshResource(from: low))] {
+            record("the parts of \(name)", names.map { Float(mesh.meshPartIndex(modelID: $0.0, partID: $0.1) ?? -1) })
+            for model in [nil, "a", "a[1]", "Model"] as [String?] {
+                let component = try? MeshInstancesComponent(mesh: mesh, modelID: model, instances: LowLevelInstanceData(instanceCount: 1))
+                record("instances of \(name)' \(model ?? "only")", component.map { component in (0..<4).map { component[partIndex: $0] == nil ? 0 : 1 } } ?? [])
+            }
+        }
+        let data = try LowLevelInstanceData(instanceCount: 2, instanceCapacity: 4)
+        var counts: [Float] = []
+        func note() { data.withTransforms { counts += [Float(data.instanceCount), Float(data.instanceCapacity), Float($0.count)] } }
+        note()
+        for count in [3, 0, 4, 9] { data.instanceCount = count; note() }
+        let over = try LowLevelInstanceData(instanceCount: 5, instanceCapacity: 2)
+        record("how many instances", counts + [Float(over.instanceCount), Float(over.instanceCapacity)])
+        data.instanceCount = 2
+        data.withMutableTransforms { transforms in for index in 0..<4 { transforms[index] = Transform(yaw: Float(index)).matrix; transforms[index].columns.3.x = Float(index * 3) } }
+        let ball = MeshResource.generateBox(size: 1), entity = ModelEntity(mesh: ball, materials: [])
+        entity.scale = V3(1, 2, 1)
+        entity.components.set(try MeshInstancesComponent(mesh: ball, instances: data))
+        record("a box round instances", box(entity.visualBounds(relativeTo: nil)))
+        entity.components.set(try MeshInstancesComponent(mesh: ball, instances: data, bounds: BoundingBox(min: V3(5, 5, 5), max: V3(6, 6, 6))))
+        record("the box given for them", box(entity.visualBounds(relativeTo: nil)))
+        entity.components.set(MeshInstancesComponent())
+        record("a box round none", box(entity.visualBounds(relativeTo: nil)))
     }
 }
 

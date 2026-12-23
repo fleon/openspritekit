@@ -4,19 +4,23 @@ import RealityKitShim
 import SpriteKitShim
 
 /// A run of a mesh's bytes on the GPU, sent again when they change.
-private final class GLBytes {
+final class GLBytes {
     let object = GLObject(.buffer)
     private var version: UInt64 = 0
+    private var sent = 0
 
-    /// Binds it, with the bytes as they now are.
-    static func bind(_ bytes: MeshBytes, to target: GLenum) {
+    /// Binds it, with the bytes as they now are, or the first so many.
+    @discardableResult static func bind(_ bytes: MeshBytes, to target: GLenum, first: Int? = nil) -> GLObject {
         let held = bytes.backing as? GLBytes
         let mine = held.flatMap { $0.object.isLost ? nil : $0 } ?? GLBytes()
         bytes.backing = mine
         glBindBuffer(target, mine.object.name)
-        guard mine.version != bytes.version else { return }
-        glBufferData(target, GLsizeiptr(bytes.count), bytes.bytes.baseAddress, gl(mine.version == 0 ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW))
+        let count = first ?? bytes.count
+        guard mine.version != bytes.version || mine.sent < count else { return mine.object }
+        glBufferData(target, GLsizeiptr(count), bytes.bytes.baseAddress, gl(mine.version == 0 ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW))
         mine.version = bytes.version
+        mine.sent = count
+        return mine.object
     }
 
     static func isCurrent(_ bytes: MeshBytes) -> Bool {
@@ -25,13 +29,38 @@ private final class GLBytes {
     }
 }
 
-/// A mesh's vertex array: its buffers, and how each value is read from them.
+/// Where a run of copies stands: a matrix each, from a place in a buffer on.
+struct GLInstances {
+    var buffer: GLObject
+    var offset = 0
+    var count: Int
+}
+
+extension GLInstances {
+    /// The game's own, as they now are.
+    @MainActor init(_ data: LowLevelInstanceData) {
+        self.init(buffer: GLBytes.bind(data.bytes, to: gl(GL_ARRAY_BUFFER), first: data.drawnCount * MemoryLayout<float4x4>.stride), count: data.drawnCount)
+    }
+}
+
+/// A mesh's vertex arrays: its buffers, and how each value is read from them.
+/// One is for drawing it once and one, made when first wanted, for many at
+/// once.
 final class GLMesh {
     private let array = GLObject(.vertexArray)
+    /// What the copies are read from now.
+    private var instances: GLInstances?
+
+    private final class Pair {
+        var once: GLMesh?
+        var many: GLMesh?
+    }
 
     /// Binds the mesh, ready to draw.
-    static func bind(_ mesh: LowLevelMesh) {
-        if let mine = mesh.backing as? GLMesh, !mine.array.isLost {
+    static func bind(_ mesh: LowLevelMesh, isInstanced: Bool) {
+        let pair = mesh.backing as? Pair ?? Pair()
+        mesh.backing = pair
+        if let mine = isInstanced ? pair.many : pair.once, !mine.array.isLost {
             glBindVertexArray(mine.array.name)
             // The array's own index buffer is bound with it, the others not.
             for bytes in mesh.vertexBuffers where !GLBytes.isCurrent(bytes) { GLBytes.bind(bytes, to: gl(GL_ARRAY_BUFFER)) }
@@ -39,7 +68,7 @@ final class GLMesh {
             return
         }
         let mine = GLMesh()
-        mesh.backing = mine
+        if isInstanced { pair.many = mine } else { pair.once = mine }
         glBindVertexArray(mine.array.name)
         let attributes = mesh.descriptor.vertexAttributes
         for attribute in attributes {
@@ -53,6 +82,23 @@ final class GLMesh {
             }
         }
         GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER))
+    }
+
+    /// Reads the copies' places from there on, the mesh being bound for them.
+    static func setInstances(_ instances: GLInstances, of mesh: LowLevelMesh) {
+        guard let mine = (mesh.backing as? Pair)?.many else { return }
+        if let held = mine.instances, held.buffer === instances.buffer, held.offset == instances.offset { return }
+        glBindBuffer(gl(GL_ARRAY_BUFFER), instances.buffer.name)
+        for column in 0..<4 {
+            let location = Shaders.Location.instance.rawValue + GLuint(column)
+            if mine.instances == nil {
+                glEnableVertexAttribArray(location)
+                glVertexAttribDivisor(location, 1)
+            }
+            // The last of a column's four numbers says nothing.
+            glVertexAttribPointer(location, 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
+        }
+        mine.instances = instances
     }
 
     private func read(_ attribute: LowLevelMesh.Attribute, of mesh: LowLevelMesh, at location: GLuint) {

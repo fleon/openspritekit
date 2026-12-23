@@ -9,6 +9,9 @@ public typealias float2x2 = simd_float2x2
 public typealias float3x3 = simd_float3x3
 public typealias float4x4 = simd_float4x4
 
+public var matrix_identity_float3x3: simd_float3x3 { simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)) }
+public var matrix_identity_float4x4: simd_float4x4 { simd_float4x4(1) }
+
 extension simd_float4x4 {
     public init(diagonal: SIMD4<Float>) {
         self.init(SIMD4(diagonal.x, 0, 0, 0), SIMD4(0, diagonal.y, 0, 0), SIMD4(0, 0, diagonal.z, 0), SIMD4(0, 0, 0, diagonal.w))

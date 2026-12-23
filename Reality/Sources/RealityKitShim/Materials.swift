@@ -83,6 +83,22 @@ public struct SurfaceDescription: Equatable, Sendable {
     /// Whether nothing of it shows or casts.
     var isGone: Bool { function == nil && opacityThreshold != nil && opacity <= 0 }
 
+    /// A number for its values, to sort alike ones together. Quicker than
+    /// Swift's own hash, which thousands of draws a frame would feel.
+    var valuesHash: UInt64 {
+        var hash: UInt64 = opacityThreshold.map { UInt64($0.bitPattern) + 1 } ?? 0
+        func add(_ x: Float, _ y: Float) { hash = (hash ^ (UInt64(x.bitPattern) << 32 | UInt64(y.bitPattern))) &* 0x9E37_79B9_7F4A_7C15; hash ^= hash >> 32 }
+        add(baseColor.x, baseColor.y)
+        add(baseColor.z, opacity)
+        add(emissive.x, emissive.y)
+        add(emissive.z, emissiveIntensity)
+        add(roughness, metallic)
+        add(specular, custom.x)
+        add(custom.y, custom.z)
+        add(custom.w, 0)
+        return hash
+    }
+
     public init() {}
 
     /// Sets how it hides what is behind it, for all but the game's own

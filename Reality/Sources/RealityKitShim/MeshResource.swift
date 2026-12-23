@@ -4,8 +4,30 @@ import SpriteKitShim
 /// A mesh the game shares between entities.
 @preconcurrency @MainActor public class MeshResource: Resource {
     /// Every mesh is one of these underneath, so the renderer has one kind.
-    let storage: LowLevelMesh
-    private let isLowLevel: Bool
+    nonisolated(unsafe) let storage: LowLevelMesh
+    private nonisolated let isLowLevel: Bool
+    /// What it was made of, by name: a model for each descriptor. Set while it
+    /// is made, and never after.
+    private nonisolated(unsafe) var made: [Model] = []
+
+    struct Model {
+        var id: String
+        var parts: [String]
+    }
+
+    nonisolated var models: [Model] {
+        isLowLevel ? [Model(id: "Model", parts: (0..<storage.partCount).map { "Part\($0)" })] : made
+    }
+
+    /// Which of all its parts that one is, for `MeshInstancesComponent`.
+    public func meshPartIndex(modelID: String, partID: String) -> Int? {
+        var first = 0
+        for model in models {
+            if model.id == modelID { return model.parts.firstIndex(of: partID).map { first + $0 } }
+            first += model.parts.count
+        }
+        return nil
+    }
 
     public init(from mesh: LowLevelMesh) throws {
         storage = mesh
@@ -21,7 +43,30 @@ import SpriteKitShim
     public var expectedMaterialCount: Int { (storage.parts.map(\.materialIndex).max() ?? -1) + 1 }
 
     public static func generate(from descriptors: [MeshDescriptor]) throws -> MeshResource {
-        try MeshResource(descriptors.flatMap { try MeshData.parts(of: $0) })
+        let parts = try descriptors.map { try MeshData.parts(of: $0) }
+        let mesh = try MeshResource(parts.flatMap { $0 })
+        mesh.made = zip(descriptors, parts).reduce(into: []) { models, made in
+            let (descriptor, parts) = made
+            let isOne = if case .allFaces = descriptor.materials { true } else { false }
+            let name = descriptor.name.isEmpty ? "MeshModel" : descriptor.name
+            models.append(Model(
+                id: unique(name, among: models.map(\.id)),
+                parts: isOne && !descriptor.name.isEmpty ? [name] : partNames(parts.count)
+            ))
+        }
+        return mesh
+    }
+
+    private static func partNames(_ count: Int) -> [String] {
+        (0..<count).reduce(into: []) { names, _ in names.append(unique("MeshPart", among: names)) }
+    }
+
+    /// The name, with a number if it is taken.
+    private static func unique(_ name: String, among taken: [String]) -> String {
+        guard taken.contains(name) else { return name }
+        var number = 1
+        while taken.contains("\(name)[\(number)]") { number += 1 }
+        return "\(name)[\(number)]"
     }
 
     public static func generateBox(size: Float, cornerRadius: Float = 0) -> MeshResource {
@@ -54,7 +99,9 @@ import SpriteKitShim
 
     private static func generated(_ parts: [MeshData]) -> MeshResource {
         do {
-            return try MeshResource(parts)
+            let mesh = try MeshResource(parts)
+            mesh.made = [Model(id: "MeshModel", parts: partNames(parts.count))]
+            return mesh
         } catch {
             preconditionFailure("a generated mesh is always one that can be made: \(error)")
         }
