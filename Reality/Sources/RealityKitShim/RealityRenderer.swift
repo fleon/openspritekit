@@ -134,12 +134,26 @@ public class RealityRenderer {
 
     @MainActor public init() throws {}
 
-    @MainActor public func update(_ deltaTime: TimeInterval) throws {}
+    /// All the time it was told has gone by.
+    private var time: TimeInterval = 0
+
+    @MainActor public func update(_ deltaTime: TimeInterval) throws { time += deltaTime }
+
+    /// What a queue waits for, or tells others, round a frame. Off Apple there
+    /// is one queue, where all that came before is done.
+    public struct MetalEventAction {
+        public let event: any MTLEvent
+        public let value: UInt64
+
+        public static func wait(for event: any MTLEvent, value: UInt64) -> MetalEventAction { MetalEventAction(event: event, value: value) }
+        public static func signal(_ event: any MTLEvent, value: UInt64) -> MetalEventAction { MetalEventAction(event: event, value: value) }
+    }
 
     @preconcurrency @MainActor public func updateAndRender(
         deltaTime: TimeInterval, cameraOutput: CameraOutput,
         whenScheduled: (@Sendable (RealityRenderer) -> Void)? = nil,
-        onComplete: (@Sendable (RealityRenderer) -> Void)? = nil
+        onComplete: (@Sendable (RealityRenderer) -> Void)? = nil,
+        actionsBeforeRender: [MetalEventAction] = [], actionsAfterRender: [MetalEventAction] = []
     ) throws {
         guard let executor = RealityExecution.executor else { throw RealityRendererError("nothing draws in 3D: no executor is registered") }
         try update(deltaTime)
@@ -160,7 +174,7 @@ public class RealityRenderer {
         if let activeCamera, activeCamera.hasCamera { lastCamera = activeCamera }
         // A camera has to be somewhere in the renderer's own hierarchy.
         guard let camera = lastCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
-        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, expectsShadows: hadShadowLights)
+        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, time: Float(time), expectsShadows: hadShadowLights)
         hadShadowLights = frame.hasShadowLights
         return frame
     }

@@ -15,6 +15,7 @@ public final class RealityGLRenderer: RealityExecutor {
     private var abilities = GLAbilities()
     private var isReady = false
     private let programs = GLPrograms()
+    private let textures = GLSurfaceTextures()
     private var targets: [GLTarget.Shape: GLTarget] = [:]
     private var layers: [GLTarget.Shape: GLTexture] = [:]
     private var shadows: GLShadows?
@@ -43,6 +44,7 @@ public final class RealityGLRenderer: RealityExecutor {
         targets = [:]
         layers = [:]
         shadows = nil
+        textures.contextLost()
     }
 
     /// The GL name of the texture behind one drawn into. 0 if nothing has
@@ -62,17 +64,21 @@ public final class RealityGLRenderer: RealityExecutor {
         let output = try GLTexture.behind(texture, abilities)
         let view = frame.viewport
         // The tone curve is for what is drawn and not the background, so then
-        // the two are put together after it.
+        // the two are put together after it. So are they if the background,
+        // and nothing else, shows through something.
         let isWhole = view.x == 0 && view.y == 0 && view.width == texture.width && view.height == texture.height
-        let needsLayer = frame.isToneMapped || frame.background == nil || !isWhole
+        let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.draws.contains { $0.surface.letsBackgroundThrough }
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         var target = target(shape)
         let layer = needsLayer ? layer(shape) : output
 
+        // First, as it binds what it sends.
+        textures.send(frame)
         setState()
-        try drawShadows(of: frame)
+        let stride = send(frame, needsLayer: needsLayer)
+        try drawShadows(of: frame, stride: stride)
         do {
             try target.begin(into: layer.object)
         } catch where target.resolvesInTiles {
@@ -83,10 +89,10 @@ public final class RealityGLRenderer: RealityExecutor {
             try target.begin(into: layer.object)
         }
         glViewport(0, 0, GLsizei(view.width), GLsizei(view.height))
-        let clear = needsLayer ? SIMD4<Float>() : frame.background ?? SIMD4()
+        let clear = needsLayer ? SIMD4<Float>(0, 0, 0, 1) : frame.background ?? SIMD4()
         glClearColor(clear.x, clear.y, clear.z, clear.w)
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT))
-        try draw(frame)
+        try draw(frame, stride: stride, needsLayer: needsLayer, hasSamples: shape.samples > 1)
         target.end()
         if needsLayer { try composite(layer, over: frame.background, isToneMapped: frame.isToneMapped, into: output, at: view, height: texture.height) }
     }
@@ -102,9 +108,11 @@ public final class RealityGLRenderer: RealityExecutor {
         glFrontFace(gl(GL_CCW))
         glDisable(gl(GL_BLEND))
         glBlendFunc(gl(GL_ONE), gl(GL_ZERO))
+        glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE))
         glDisable(gl(GL_SCISSOR_TEST))
         glUseProgram(0)
         glBindVertexArray(0)
+        textures.unbind()
         glActiveTexture(gl(GL_TEXTURE0))
         glBindFramebuffer(gl(GL_FRAMEBUFFER), 0)
     }
@@ -128,7 +136,7 @@ public final class RealityGLRenderer: RealityExecutor {
     }
 
     /// Its maps, ready to be read.
-    private func drawShadows(of frame: RealityFrame) throws {
+    private func drawShadows(of frame: RealityFrame, stride: Int) throws {
         guard !frame.shadows.isEmpty else {
             if let shadows, shadows.lastUsed + Self.keptFrames <= frames { self.shadows = nil }
             return
@@ -139,7 +147,10 @@ public final class RealityGLRenderer: RealityExecutor {
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
         glFrontFace(gl(GL_CCW))
-        try maps.draw(frame) { try programs.program(.shadow) }
+        try maps.draw(frame, with: { try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
+            textures.bind(surface, for: program, abilities)
+            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, block * stride, DrawBlock.size)
+        }
         glFrontFace(gl(GL_CW))
         maps.bind()
     }
@@ -150,18 +161,24 @@ public final class RealityGLRenderer: RealityExecutor {
         glBindSampler(GLuint(unit), 0)
     }
 
-    private func draw(_ frame: RealityFrame) throws {
+    /// What isn't seen through leaves an alpha of 1, or none in a layer: there
+    /// it is how much shows through (`Shaders.composite`).
+    private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool) throws {
         guard !frame.draws.isEmpty else { return }
-        let stride = send(frame), hasShadows = !frame.shadows.isEmpty
+        let hasShadows = !frame.shadows.isEmpty
         var program: GLProgram?, mesh: LowLevelMesh?
-        var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false
+        var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
         for (index, draw) in frame.draws.enumerated() {
             let surface = draw.surface
-            let wanted = try programs.program(surface.shading == .lit ? .lit(hasShadows: hasShadows) : .unlit(isToneMapped: surface.isToneMapped))
+            let wanted = try programs.program(
+                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples))
+                    : surface.shading == .lit ? .lit(hasShadows: hasShadows) : .unlit(isToneMapped: surface.isToneMapped)
+            )
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
             }
+            if !surface.isPlain { textures.bind(surface, for: wanted, abilities) }
             if draw.mesh !== mesh {
                 mesh = draw.mesh
                 GLMesh.bind(draw.mesh)
@@ -170,10 +187,17 @@ public final class RealityGLRenderer: RealityExecutor {
                 culling = surface.culling
                 surface.culling.set()
             }
-            if surface.opacity < 1, !blends {
+            if hasSamples, surface.isCutOut != cuts {
+                cuts = surface.isCutOut
+                // Its alpha picks its samples, and doesn't belong in them.
+                for ability in [GL_SAMPLE_ALPHA_TO_COVERAGE, GL_BLEND] { cuts ? glEnable(gl(ability)) : glDisable(gl(ability)) }
+                if cuts { glBlendFuncSeparate(gl(GL_ONE), gl(GL_ZERO), gl(GL_ZERO), gl(needsLayer ? GL_ZERO : GL_ONE)) }
+            }
+            if surface.isBlended, !blends {
                 // From here on: these come last.
                 blends = true
                 glEnable(gl(GL_BLEND))
+                glBlendFuncSeparate(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA), gl(needsLayer ? GL_ZERO : GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
             }
             if surface.readsDepth != reads {
                 reads = surface.readsDepth
@@ -188,27 +212,32 @@ public final class RealityGLRenderer: RealityExecutor {
         }
         // The next clear needs it on.
         glDepthMask(1)
-        if blends { glDisable(gl(GL_BLEND)) }
+        glDisable(gl(GL_BLEND))
+        glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE))
+        glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
     }
 
     /// The `Draw` block, as std140 lays it out.
     private enum DrawBlock {
-        static let size = 160
+        static let size = 176
     }
 
     /// Sends what the shaders read, and answers how far apart the draws'
     /// blocks are.
-    private func send(_ frame: RealityFrame) -> Int {
+    private func send(_ frame: RealityFrame, needsLayer: Bool) -> Int {
         var head: [SIMD4<Float>] = []
         // Upside down, so that the first row is the picture's top, as Metal's
         // is.
         let flip = float4x4(diagonal: SIMD4(1, -1, 1, 1)) * frame.viewProjection
-        head += [flip.columns.0, flip.columns.1, flip.columns.2, flip.columns.3, SIMD4(frame.cameraPosition, 1)]
+        // Apple's goes from 1 at the near plane to 0 at the far one.
+        let projection = float4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -0.5, 0), SIMD4(0, 0, 0.5, 1)) * frame.projection
+        for matrix in [flip, frame.view, projection, projection.inverse] { head += [matrix.columns.0, matrix.columns.1, matrix.columns.2, matrix.columns.3] }
+        head.append(SIMD4(frame.cameraPosition, frame.time))
         let lights = frame.lights.prefix(Shaders.maximumLights)
-        head.append(SIMD4(Float(bitPattern: UInt32(lights.count)), 0, 0, 0))
+        head.append(SIMD4(Float(bitPattern: UInt32(lights.count)), Float(bitPattern: needsLayer ? 0 : 1), Float(bitPattern: UInt32(clamping: frame.viewport.x)), Float(bitPattern: UInt32(clamping: frame.viewport.y))))
         for light in lights { head += [SIMD4(light.direction, Float(light.shadow ?? -1)), SIMD4(light.color, 0)] }
         // The block is bound whole, so it is sent whole.
-        let end = 6 + Shaders.maximumLights * 2
+        let end = 18 + Shaders.maximumLights * 2
         head += [SIMD4<Float>](repeating: SIMD4(), count: end + RealityFrame.maximumShadows * 5 - head.count)
         let half = Float(RealityFrame.shadowTexels) / 2, cover = Float(RealityFrame.shadowCover) / 2
         for (index, shadow) in frame.shadows.enumerated() {
@@ -223,19 +252,29 @@ public final class RealityGLRenderer: RealityExecutor {
 
         let alignment = abilities.uniformAlignment
         let stride = (DrawBlock.size + alignment - 1) / alignment * alignment
-        let size = stride * frame.draws.count
+        // After what is drawn, the casters whose own shaders find their holes,
+        // in order.
+        let holed = frame.shadows.flatMap { $0.casters.filter { $0.holes != nil } }
+        let size = stride * (frame.draws.count + holed.count)
         if drawBytes.count < size { drawBytes = [UInt8](repeating: 0, count: size) }
+        guard size > 0 else { return stride }
         drawBytes.withUnsafeMutableBytes { bytes in
-            for (index, draw) in frame.draws.enumerated() {
-                let placement = frame.placements[draw.placement], surface = draw.surface
-                let block = (bytes.baseAddress ?? UnsafeMutableRawPointer(bitPattern: 16)!).advanced(by: index * stride).assumingMemoryBound(to: SIMD4<Float>.self)
+            func write(_ placement: RealityFrame.Placement, _ surface: SurfaceDescription, at index: Int) {
+                guard let block = bytes.baseAddress?.advanced(by: index * stride).assumingMemoryBound(to: SIMD4<Float>.self) else { return }
                 (block[0], block[1], block[2], block[3]) = placement.world.columns
                 block[4] = SIMD4(placement.normal.columns.0, 0)
                 block[5] = SIMD4(placement.normal.columns.1, 0)
                 block[6] = SIMD4(placement.normal.columns.2, 0)
-                block[7] = SIMD4(surface.baseColor, surface.roughness)
-                block[8] = SIMD4(surface.emissive, surface.metallic)
-                block[9] = SIMD4(surface.specular, surface.opacity, 0, 0)
+                // A plain one's shader leaves the blending to this.
+                let fades = surface.isPlain && surface.isBlended
+                block[7] = SIMD4(surface.baseColor * (fades ? surface.opacity : 1), surface.roughness)
+                block[8] = SIMD4(surface.emissive * (fades ? surface.opacity : 1), surface.metallic)
+                block[9] = SIMD4(surface.specular, surface.isPlain && !surface.isBlended ? (needsLayer ? 0 : 1) : surface.opacity, surface.opacityThreshold ?? 0, surface.emissiveIntensity)
+                block[10] = surface.custom
+            }
+            for (index, draw) in frame.draws.enumerated() { write(frame.placements[draw.placement], draw.surface, at: index) }
+            for (index, caster) in holed.enumerated() {
+                if let surface = caster.holes { write(frame.placements[caster.placement], surface, at: frame.draws.count + index) }
             }
             glBindBuffer(gl(GL_UNIFORM_BUFFER), drawBuffer?.name ?? 0)
             glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr(size), bytes.baseAddress, gl(GL_STREAM_DRAW))

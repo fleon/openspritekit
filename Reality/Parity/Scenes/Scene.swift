@@ -24,8 +24,10 @@ typealias V3 = SIMD3<Float>
     /// How many pixels in a hundred may be off by more, away from edges.
     var outliers: Float = 0.1
     let build: (RealityRenderer) throws -> Void
+    /// What happens once it has been drawn, before the picture that counts.
+    var change: ((RealityRenderer) throws -> Void)?
 
-    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, flatFittedShadows, manyShadows]
+    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, flatFittedShadows, manyShadows] + materials
 }
 
 /// In sRGB, as every colour here is.

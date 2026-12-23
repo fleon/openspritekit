@@ -7,7 +7,7 @@ import PlatformServices
 /// thread, so its name waits for the next frame.
 nonisolated final class GLObject: @unchecked Sendable {
     enum Kind {
-        case buffer, texture, vertexArray, framebuffer, renderbuffer, program
+        case buffer, texture, vertexArray, framebuffer, renderbuffer, program, sampler
     }
 
     let kind: Kind
@@ -25,6 +25,7 @@ nonisolated final class GLObject: @unchecked Sendable {
         case .framebuffer: glGenFramebuffers(1, &name)
         case .renderbuffer: glGenRenderbuffers(1, &name)
         case .program: name = glCreateProgram()
+        case .sampler: glGenSamplers(1, &name)
         }
         self.kind = kind
         self.name = name
@@ -61,6 +62,7 @@ nonisolated final class GLObject: @unchecked Sendable {
             case .framebuffer: glDeleteFramebuffers(1, &name)
             case .renderbuffer: glDeleteRenderbuffers(1, &name)
             case .program: glDeleteProgram(name)
+            case .sampler: glDeleteSamplers(1, &name)
             }
         }
     }
@@ -79,6 +81,8 @@ nonisolated struct GLAbilities {
     var floatSamples = 1
     var byteSamples = 1
     var uniformAlignment = 256
+    /// The most looks a slanting surface's texture may take. 1 without them.
+    var anisotropy: Float = 1
     var renderer = ""
 
     init() {}
@@ -105,6 +109,7 @@ nonisolated struct GLAbilities {
         var alignment: GLint = 256
         glGetIntegerv(gl(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT), &alignment)
         abilities.uniformAlignment = max(16, Int(alignment))
+        if names.contains(where: { $0.hasSuffix("EXT_texture_filter_anisotropic") }) { glGetFloatv(GLenum(0x84FF), &abilities.anisotropy) }
         while glGetError() != gl(GL_NO_ERROR) {}
         return abilities
     }

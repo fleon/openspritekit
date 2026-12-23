@@ -41,28 +41,41 @@ final class GLMesh {
         let mine = GLMesh()
         mesh.backing = mine
         glBindVertexArray(mine.array.name)
-        for attribute in mesh.descriptor.vertexAttributes {
-            guard let location = attribute.semantic.location, let format = attribute.format.gl else { continue }
-            let layout = mesh.descriptor.vertexLayouts[attribute.layoutIndex]
-            GLBytes.bind(mesh.vertexBuffers[layout.bufferIndex], to: gl(GL_ARRAY_BUFFER))
-            glEnableVertexAttribArray(location)
-            glVertexAttribPointer(
-                location, format.size, gl(format.type), GLboolean(format.isNormalized ? 1 : 0),
-                GLsizei(layout.bufferStride), UnsafeRawPointer(bitPattern: layout.bufferOffset + attribute.offset)
-            )
+        let attributes = mesh.descriptor.vertexAttributes
+        for attribute in attributes {
+            guard let location = attribute.semantic.location else { continue }
+            mine.read(attribute, of: mesh, at: location)
+        }
+        // A mesh without these has its positions read for them, as on Apple.
+        if let position = attributes.first(where: { $0.semantic == .position }) {
+            for semantic in [LowLevelMesh.VertexSemantic.normal, .bitangent, .tangent, .uv0, .uv1] where !attributes.contains(where: { $0.semantic == semantic }) {
+                if let location = semantic.location { mine.read(position, of: mesh, at: location) }
+            }
         }
         GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER))
+    }
+
+    private func read(_ attribute: LowLevelMesh.Attribute, of mesh: LowLevelMesh, at location: GLuint) {
+        guard let format = attribute.format.gl else { return }
+        let layout = mesh.descriptor.vertexLayouts[attribute.layoutIndex]
+        GLBytes.bind(mesh.vertexBuffers[layout.bufferIndex], to: gl(GL_ARRAY_BUFFER))
+        glEnableVertexAttribArray(location)
+        glVertexAttribPointer(
+            location, format.size, gl(format.type), GLboolean(format.isNormalized ? 1 : 0),
+            GLsizei(layout.bufferStride), UnsafeRawPointer(bitPattern: layout.bufferOffset + attribute.offset)
+        )
     }
 }
 
 extension LowLevelMesh.VertexSemantic {
-    /// Where a shader reads it. Nil for what no shader of ours does.
+    /// Where a shader reads it. Nil for what none does. The game's own don't
+    /// read a mesh's tangents, on Apple either, but plain materials do.
     var location: GLuint? {
         let location: Shaders.Location? = switch self {
         case .position: .position
         case .normal: .normal
-        case .tangent: .tangent
         case .bitangent: .bitangent
+        case .tangent: .tangent
         case .color: .color
         case .uv0: .uv0
         case .uv1: .uv1

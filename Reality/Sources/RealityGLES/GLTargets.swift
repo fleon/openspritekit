@@ -60,7 +60,7 @@ nonisolated struct GLPixels: Hashable {
         case .rgba16Float: self = abilities.floatTargets ? .float : .encodedBytes
         case .rgba8Unorm, .bgra8Unorm: self = .bytes
         case .rgba8Unorm_srgb, .bgra8Unorm_srgb: self = .encodedBytes
-        case .invalid, .depth32Float_stencil8, .stencil8: return nil
+        case .r8Unorm, .rg8Unorm, .r16Float, .rg16Float, .invalid, .depth32Float_stencil8, .stencil8: return nil
         }
     }
 }

@@ -19,7 +19,7 @@ if [ "${1:-}" = --record ]; then
     # Outside the package, where `RealityKit` is Apple's.
     xcrun swiftc -O "$reality"/Parity/Scenes/*.swift "$reality"/Parity/Apple/*.swift -o "$sheets/apple"
     mkdir -p "$pictures"
-    "$sheets/apple" "$pictures"
+    SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" "$sheets/apple" "$pictures"
     rm "$sheets/apple"
 fi
 swift build --package-path "$reality" --product RealityParity

@@ -11,6 +11,8 @@ struct RealityGLError: Error, CustomStringConvertible {
 final class GLProgram {
     let object = GLObject(.program)
     private var places: [String: GLint] = [:]
+    /// The textures it reads, for a surface's.
+    private(set) var slots: [TextureSlot] = []
 
     init(vertex: String, fragment: String) throws {
         for (type, source) in [(GL_VERTEX_SHADER, vertex), (GL_FRAGMENT_SHADER, fragment)] {
@@ -39,6 +41,12 @@ final class GLProgram {
             let place = glGetUniformLocation(object.name, sampler)
             if place >= 0 { glUniform1i(place, unit) }
         }
+        for slot in TextureSlot.allCases {
+            let place = glGetUniformLocation(object.name, "textures_\(slot.name)")
+            guard place >= 0 else { continue }
+            glUniform1i(place, Shaders.unit(of: slot))
+            slots.append(slot)
+        }
     }
 
     func place(of uniform: String) -> GLint {
@@ -61,6 +69,8 @@ final class GLPrograms {
     enum Kind: Hashable {
         case lit(hasShadows: Bool)
         case unlit(isToneMapped: Bool)
+        /// One with textures, or a shader of the game's own.
+        case surface(SurfaceLook)
         case composite(isToneMapped: Bool)
         /// How far from a light things are.
         case shadow
@@ -73,11 +83,25 @@ final class GLPrograms {
         let program = switch kind {
         case let .lit(hasShadows): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.litFragment(hasShadows: hasShadows))
         case let .unlit(isToneMapped): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
+        case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
         case .shadow: try GLProgram(vertex: Shaders.shadowVertex, fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program
+    }
+
+    /// One of the game's own that doesn't compile, as only one phone's driver
+    /// may find, says so once and is drawn as if it had no material: the rest
+    /// of the picture is as it was.
+    private func surface(_ look: SurfaceLook) throws -> GLProgram {
+        do {
+            return try GLProgram(vertex: Shaders.surfaceVertex(look), fragment: Shaders.surfaceFragment(look))
+        } catch {
+            guard let function = look.function else { throw error }
+            print("Shaders: \(function.name): \(error)")
+            return look.isCaster ? try program(.shadow) : try GLProgram(vertex: Shaders.vertex, fragment: Shaders.missingFragment(isBlended: look.isBlended))
+        }
     }
 }
 #endif

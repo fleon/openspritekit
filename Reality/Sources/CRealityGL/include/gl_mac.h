@@ -63,10 +63,12 @@ typedef struct __GLsync *GLsync;
 #define GL_STENCIL_TEST 0x0B90
 #define GL_DEPTH_TEST 0x0B71
 #define GL_SCISSOR_TEST 0x0C11
+#define GL_SAMPLE_ALPHA_TO_COVERAGE 0x809E
 #define GL_NO_ERROR 0
 #define GL_CW 0x0900
 #define GL_CCW 0x0901
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_MAX_TEXTURE_SIZE 0x0D33
 #define GL_SAMPLES 0x80A9
 #define GL_BYTE 0x1400
 #define GL_UNSIGNED_BYTE 0x1401
@@ -86,12 +88,18 @@ typedef struct __GLsync *GLsync;
 #define GL_EXTENSIONS 0x1F03
 #define GL_NEAREST 0x2600
 #define GL_LINEAR 0x2601
+#define GL_NEAREST_MIPMAP_NEAREST 0x2700
+#define GL_LINEAR_MIPMAP_NEAREST 0x2701
+#define GL_NEAREST_MIPMAP_LINEAR 0x2702
+#define GL_LINEAR_MIPMAP_LINEAR 0x2703
 #define GL_TEXTURE_MAG_FILTER 0x2800
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
 #define GL_TEXTURE0 0x84C0
+#define GL_REPEAT 0x2901
 #define GL_CLAMP_TO_EDGE 0x812F
+#define GL_MIRRORED_REPEAT 0x8370
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_FRAMEBUFFER 0x8D40
 #define GL_RENDERBUFFER 0x8D41
@@ -114,6 +122,8 @@ typedef struct __GLsync *GLsync;
 #define GL_DRAW_FRAMEBUFFER 0x8CA9
 #define GL_HALF_FLOAT 0x140B
 #define GL_RG 0x8227
+#define GL_R8 0x8229
+#define GL_RG8 0x822B
 #define GL_R16F 0x822D
 #define GL_RG16F 0x822F
 #define GL_UNIFORM_BUFFER 0x8A11
@@ -132,6 +142,7 @@ typedef struct __GLsync *GLsync;
     F(void, glBindTexture, (GLenum target, GLuint texture), (target, texture)) \
     F(void, glBlendEquation, (GLenum mode), (mode)) \
     F(void, glBlendFunc, (GLenum sfactor, GLenum dfactor), (sfactor, dfactor)) \
+    F(void, glBlendFuncSeparate, (GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha), (sfactorRGB, dfactorRGB, sfactorAlpha, dfactorAlpha)) \
     F(void, glBufferData, (GLenum target, GLsizeiptr size, const void *data, GLenum usage), (target, size, data, usage)) \
     F(GLenum, glCheckFramebufferStatus, (GLenum target), (target)) \
     F(void, glClear, (GLbitfield mask), (mask)) \
@@ -163,6 +174,7 @@ typedef struct __GLsync *GLsync;
     F(void, glGenRenderbuffers, (GLsizei n, GLuint *renderbuffers), (n, renderbuffers)) \
     F(void, glGenTextures, (GLsizei n, GLuint *textures), (n, textures)) \
     F(GLenum, glGetError, (void), ()) \
+    F(void, glGetFloatv, (GLenum pname, GLfloat *data), (pname, data)) \
     F(void, glGetIntegerv, (GLenum pname, GLint *data), (pname, data)) \
     F(void, glGetProgramiv, (GLuint program, GLenum pname, GLint *params), (program, pname, params)) \
     F(void, glGetProgramInfoLog, (GLuint program, GLsizei bufSize, GLsizei *length, GLchar *infoLog), (program, bufSize, length, infoLog)) \
@@ -178,6 +190,7 @@ typedef struct __GLsync *GLsync;
     F(void, glShaderSource, (GLuint shader, GLsizei count, const GLchar *const*string, const GLint *length), (shader, count, string, length)) \
     F(void, glTexImage2D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels), (target, level, internalformat, width, height, border, format, type, pixels)) \
     F(void, glTexParameteri, (GLenum target, GLenum pname, GLint param), (target, pname, param)) \
+    F(void, glTexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels), (target, level, xoffset, yoffset, width, height, format, type, pixels)) \
     F(void, glUniform1i, (GLint location, GLint v0), (location, v0)) \
     F(void, glUniform2i, (GLint location, GLint v0, GLint v1), (location, v0, v1)) \
     F(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3), (location, v0, v1, v2, v3)) \
@@ -201,7 +214,11 @@ typedef struct __GLsync *GLsync;
     F(GLsync, glFenceSync, (GLenum condition, GLbitfield flags), (condition, flags)) \
     F(void, glDeleteSync, (GLsync sync), (sync)) \
     F(GLenum, glClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout), (sync, flags, timeout)) \
+    F(void, glGenSamplers, (GLsizei count, GLuint *samplers), (count, samplers)) \
+    F(void, glDeleteSamplers, (GLsizei count, const GLuint *samplers), (count, samplers)) \
     F(void, glBindSampler, (GLuint unit, GLuint sampler), (unit, sampler)) \
+    F(void, glSamplerParameteri, (GLuint sampler, GLenum pname, GLint param), (sampler, pname, param)) \
+    F(void, glSamplerParameterf, (GLuint sampler, GLenum pname, GLfloat param), (sampler, pname, param)) \
     F(void, glInvalidateFramebuffer, (GLenum target, GLsizei numAttachments, const GLenum *attachments), (target, numAttachments, attachments)) \
     F(void, glTexStorage2D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height), (target, levels, internalformat, width, height)) \
     F(void, glTexStorage3D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth), (target, levels, internalformat, width, height, depth)) \

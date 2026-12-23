@@ -7,7 +7,9 @@ nonisolated enum Shaders {
     /// Where a mesh's values are bound, the same in every program, so that a
     /// mesh needs one vertex array for all.
     enum Location: UInt32 {
-        case position = 0, normal, tangent, bitangent, color, uv0, uv1, uv2
+        case position = 0, normal, bitangent, color, uv0, uv1, uv2
+        /// After the four that a copy's place takes.
+        case tangent = 11
     }
 
     /// Texture units.
@@ -20,7 +22,7 @@ nonisolated enum Shaders {
     static let drawBinding: UInt32 = 1
     static let maximumLights = 32
 
-    private static let header = """
+    static let header = """
     #version 300 es
     precision highp float;
     precision highp int;
@@ -28,10 +30,17 @@ nonisolated enum Shaders {
 
     """
 
-    private static let blocks = """
+    static let blocks = """
     layout(std140) uniform Frame {
         mat4 u_viewProjection;
+        // For the game's shaders, as Apple's are.
+        mat4 u_view;
+        mat4 u_projection;
+        mat4 u_unprojection;
+        // Its place, and the time.
         vec4 u_camera;
+        // Then the alpha of what hides all behind it, and how far into the
+        // output the picture begins.
         ivec4 u_lightCount;
         // The way to each and its shadow map, or -1; then its colour.
         vec4 u_lights[\(maximumLights * 2)];
@@ -41,11 +50,12 @@ nonisolated enum Shaders {
     layout(std140) uniform Draw {
         mat4 u_world;
         mat3 u_normal;
-        // Base colour and roughness, emissive and metallic, specular and
-        // opacity.
+        // Base colour and roughness, emissive and metallic, then specular,
+        // opacity, the opacity's threshold and an emissive texture's strength.
         vec4 u_base;
         vec4 u_emissive;
         vec4 u_finish;
+        vec4 u_custom;
     };
 
     """
@@ -65,20 +75,20 @@ nonisolated enum Shaders {
 
     /// The tone curve and what undoes it, each a row of `u_tone`: the curve
     /// over its input, by the input's logarithm.
-    private static let tone = """
+    static let tone = """
     uniform sampler2D u_tone;
-    vec3 toneLookup(vec3 x, float start, float end, float row) {
+    vec3 port_toneAt(vec3 x, float start, float end, float row) {
         vec3 at = clamp((log2(max(x, vec3(1e-9))) - start) / (end - start), 0.0, 1.0);
         at = (at * \(Float(LightTables.tone.count - 1)) + 0.5) / \(Float(LightTables.tone.count));
         return vec3(texture(u_tone, vec2(at.r, row)).r, texture(u_tone, vec2(at.g, row)).r, texture(u_tone, vec2(at.b, row)).r);
     }
-    vec3 toneMap(vec3 light) {
+    vec3 port_tone(vec3 light) {
         light = clamp(light, 0.0, exp2(\(LightTables.toneEnd)));
-        return light * toneLookup(light, \(LightTables.toneStart), \(LightTables.toneEnd), 0.25);
+        return light * port_toneAt(light, \(LightTables.toneStart), \(LightTables.toneEnd), 0.25);
     }
-    vec3 undoToneMap(vec3 value) {
+    vec3 port_untone(vec3 value) {
         value = clamp(value, 0.0, exp2(\(LightTables.untoneEnd)));
-        return value * toneLookup(value, \(LightTables.untoneStart), \(LightTables.untoneEnd), 0.75);
+        return value * port_toneAt(value, \(LightTables.untoneStart), \(LightTables.untoneEnd), 0.75);
     }
 
     """
@@ -87,14 +97,14 @@ nonisolated enum Shaders {
     /// looks at the map, a texel apart, each between four texels, weighted
     /// towards the middle. The weights of the six by six texels under them come
     /// apart into three pairs each way, and the sampler takes a pair at once.
-    private static let shadow = """
+    static let shadow = """
     uniform highp sampler2DArrayShadow u_shadows;
-    float lightThrough(int map, vec3 N, float NL) {
+    float port_through(int map, vec3 G, float GL) {
         const float size = \(Float(RealityFrame.shadowTexels));
         const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
         const vec3 weights = vec3(0.033, 0.2458, 0.4424);
         // Off its own surface, and further at a slant.
-        vec3 from = v_position + N * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(NL, 0.3)));
+        vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
         vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
         // No shadows past what the map covers.
         if (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim)))) return 1.0;
@@ -123,9 +133,10 @@ nonisolated enum Shaders {
 
     """
 
-    private static func lighting(hasShadows: Bool) -> String { """
+    static func lighting(hasShadows: Bool) -> String { """
     uniform sampler2D u_shine;
-    vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 V) {
+    // G is the mesh's own normal, and N the one the surface has.
+    vec3 port_lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 G, vec3 V) {
         const float PI = 3.14159265;
         roughness = clamp(roughness, 0.0, 1.0);
         metallic = clamp(metallic, 0.0, 1.0);
@@ -141,8 +152,10 @@ nonisolated enum Shaders {
         vec3 albedo = base * (1.0 - metallic);
         // What the specular part takes from the diffuse.
         vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
-        // Past a silhouette the normal leans away from the eye.
-        float NV = clamp(abs(dot(N, V)), 1e-3, 1.0);
+        // What leans away from the eye is seen as from its other side.
+        bool isTurned = dot(N, V) < 0.0;
+        if (isTurned) V -= 2.0 * dot(N, V) * N;
+        float NV = clamp(dot(N, V), 1e-3, 1.0);
         float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
         vec2 shine = texture(u_shine, vec2(NV, row)).rg;
         // Light that bounces between facets before it leaves.
@@ -155,7 +168,7 @@ nonisolated enum Shaders {
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
             float through = 1.0;
-            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = lightThrough(int(u_lights[i * 2].w), N, NL);" : "")
+            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
             vec3 H = normalize(L + V);
             float NH = clamp((NL + NV) / length(L + V), 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
@@ -165,11 +178,12 @@ nonisolated enum Shaders {
             float flatPart = 1.05 * (1.0 - pow(1.0 - NL, 5.0)) * (1.0 - pow(1.0 - NV, 5.0));
             vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
             // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
-            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1.
+            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
+            // is turned away has Hammon's shorter form of the masking.
             vec3 NxH = cross(N, H);
             float d = dot(NxH, NxH) + NH * NH * a2;
             float D = a2 / (PI * d * d);
-            float G = 0.5 / (NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
+            float G = 0.5 / (isTurned ? mix(2.0 * NL * NV, NL + NV, a) : NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
             vec3 F = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
             vec3 shining = D * G * F + bounced * texture(u_shine, vec2(NL, row)).r;
             sum += (diffuse + shining) * (NL * through) * u_lights[i * 2 + 1].rgb;
@@ -195,7 +209,7 @@ nonisolated enum Shaders {
         vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
         if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(u_camera.xyz - v_position);
-        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, u_finish.y);
+        o_color = vec4(port_lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, u_finish.y);
     }
     """
 
@@ -211,7 +225,7 @@ nonisolated enum Shaders {
         header + blocks + (isToneMapped ? "" : tone) + """
         out vec4 o_color;
         void main() {
-            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "undoToneMap(u_base.rgb)"), 1.0);
+            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "port_untone(u_base.rgb)"), u_finish.y);
         }
         """
     }
@@ -224,7 +238,8 @@ nonisolated enum Shaders {
     """
 
     /// Puts the drawn layer over the background, tone-mapped or not: the
-    /// curve is for what was drawn, never the background.
+    /// curve is for what was drawn, never the background. The layer's alpha is
+    /// how much shows through it.
     static func composite(isToneMapped: Bool) -> String {
         header + tone + """
         uniform sampler2D u_layer;
@@ -233,8 +248,8 @@ nonisolated enum Shaders {
         out vec4 o_color;
         void main() {
             vec4 layer = texelFetch(u_layer, ivec2(gl_FragCoord.xy) - u_origin, 0);
-            vec3 color = \(isToneMapped ? "toneMap(layer.rgb)" : "layer.rgb");
-            o_color = vec4(color + (1.0 - layer.a) * u_background.rgb, layer.a + (1.0 - layer.a) * u_background.a);
+            vec3 color = \(isToneMapped ? "port_tone(layer.rgb)" : "layer.rgb");
+            o_color = vec4(color + layer.a * u_background.rgb, 1.0 - layer.a + layer.a * u_background.a);
         }
         """
     }
