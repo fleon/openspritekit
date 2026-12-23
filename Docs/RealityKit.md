@@ -555,6 +555,15 @@ so its share of a frame the GPU holds up says nothing):
   alike, and 23 with a shadow; instances 2 to 3. What stands still in hundreds
   belongs in instances.
 
+Behind an `SKView`, whose interface stays at the screen's 1080 × 2340
+(`Reality/Demo`, five shapes and 140 posts, shadows all over the screen):
+
+| Render scale | The 3D picture | A frame | Frames a second |
+|---|---|---|---|
+| 1 | 1080 × 2340 | 37.3 ms | 27 |
+| 0.7 | 756 × 1638 | 20.9 | 48 |
+| 0.5 | 540 × 1170 | 16.7 | 60 |
+
 Skinned characters join with their slice.
 
 What the design already leans on:
