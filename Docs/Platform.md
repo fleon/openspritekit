@@ -155,8 +155,8 @@ unless the configuration says otherwise, and `savedDataDidSync(_:)` follows
 another device's. `AudioManager.soundLevel`, from 0 to 1, turns every sound
 up or down on top of its own volume, those playing too, for a game with a
 volume slider; the game saves it. A play's own `volume` and `pan` (-1 left,
-1 right) are for a sound from somewhere in a scene; Android plays it in the
-middle. Only the music switch silences the
+1 right) are for a sound from somewhere in a scene; Android and the desktop
+shell play it in the middle. Only the music switch silences the
 soundtrack: it mixes with other apps' audio, the player's own music
 included, which plays on (an ambient session on Apple platforms, no audio
 focus on Android). On Apple platforms the system still silences every app for a call, Siri or an alarm;
