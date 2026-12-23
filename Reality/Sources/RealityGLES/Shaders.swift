@@ -1,4 +1,6 @@
 #if SPRITEKIT_SHIM
+import RealityKitShim
+
 // The shaders every material is built round. Light is worked out as measured
 // from Apple's (`Docs/RealityKit.md`, "Light").
 nonisolated enum Shaders {
@@ -12,6 +14,7 @@ nonisolated enum Shaders {
     static let shineUnit: Int32 = 0
     static let toneUnit: Int32 = 1
     static let layerUnit: Int32 = 2
+    static let shadowUnit: Int32 = 3
 
     static let frameBinding: UInt32 = 0
     static let drawBinding: UInt32 = 1
@@ -30,8 +33,10 @@ nonisolated enum Shaders {
         mat4 u_viewProjection;
         vec4 u_camera;
         ivec4 u_lightCount;
-        // The way to each, then its colour.
+        // The way to each and its shadow map, or -1; then its colour.
         vec4 u_lights[\(maximumLights * 2)];
+        mat4 u_shadowPlaces[\(RealityFrame.maximumShadows)];
+        vec4 u_shadowOffsets[\(RealityFrame.maximumShadows)];
     };
     layout(std140) uniform Draw {
         mat4 u_world;
@@ -78,7 +83,47 @@ nonisolated enum Shaders {
 
     """
 
-    private static let lighting = """
+    /// How much of a light gets through, as measured of Apple's: five by five
+    /// looks at the map, a texel apart, each between four texels, weighted
+    /// towards the middle. The weights of the six by six texels under them come
+    /// apart into three pairs each way, and the sampler takes a pair at once.
+    private static let shadow = """
+    uniform highp sampler2DArrayShadow u_shadows;
+    float lightThrough(int map, vec3 N, float NL) {
+        const float size = \(Float(RealityFrame.shadowTexels));
+        const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
+        const vec3 weights = vec3(0.033, 0.2458, 0.4424);
+        // Off its own surface, and further at a slant.
+        vec3 from = v_position + N * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(NL, 0.3)));
+        vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
+        // No shadows past what the map covers.
+        if (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim)))) return 1.0;
+        float depth = clamp(place.z, 0.0, 1.0);
+        vec2 texel = floor(place.xy - 0.5), f = place.xy - 0.5 - texel;
+        vec2 first = weights.x + weights.y * (1.0 - f), last = weights.x + weights.y * f;
+        float middle = weights.y + weights.z;
+        // Each pair's place, in texels from the first texel's middle.
+        vec2 x = vec2(first.x, last.x), y = vec2(first.y, last.y);
+        vec3 atX = vec3(-2.0 + (weights.x * f.x + weights.y * (1.0 - f.x)) / x.x, (weights.y * (1.0 - f.x) + weights.z * f.x) / middle, 2.0 + weights.x * f.x / x.y);
+        vec3 atY = vec3(-2.0 + (weights.x * f.y + weights.y * (1.0 - f.y)) / y.x, (weights.y * (1.0 - f.y) + weights.z * f.y) / middle, 2.0 + weights.x * f.y / y.y);
+        atX = (atX + texel.x + 0.5) / size;
+        atY = (atY + texel.y + 0.5) / size;
+        vec3 wide = vec3(x.x, middle, x.y), high = vec3(y.x, middle, y.y);
+        float layer = float(map), sum = 0.0;
+        for (int row = 0; row < 3; row++) {
+            vec3 lit = vec3(
+                texture(u_shadows, vec4(atX.x, atY[row], layer, depth)),
+                texture(u_shadows, vec4(atX.y, atY[row], layer, depth)),
+                texture(u_shadows, vec4(atX.z, atY[row], layer, depth))
+            );
+            sum += high[row] * dot(wide, lit);
+        }
+        return sum;
+    }
+
+    """
+
+    private static func lighting(hasShadows: Bool) -> String { """
     uniform sampler2D u_shine;
     vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 V) {
         const float PI = 3.14159265;
@@ -109,6 +154,9 @@ nonisolated enum Shaders {
             float NL = dot(N, L);
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
+            float through = 1.0;
+            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = lightThrough(int(u_lights[i * 2].w), N, NL);" : "")
+            if (through <= 0.0) continue;
             vec3 H = normalize(L + V);
             float NH = clamp((NL + NV) / length(L + V), 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
             // Hammon's diffuse, for GGX.
@@ -124,16 +172,22 @@ nonisolated enum Shaders {
             float G = 0.5 / (NL * sqrt(NV * NV * (1.0 - a2) + a2) + NV * sqrt(NL * NL * (1.0 - a2) + a2));
             vec3 F = F0 + (1.0 - F0) * pow(1.0 - VH, 5.0);
             vec3 shining = D * G * F + bounced * texture(u_shine, vec2(NL, row)).r;
-            sum += (diffuse + shining) * NL * u_lights[i * 2 + 1].rgb;
+            sum += (diffuse + shining) * (NL * through) * u_lights[i * 2 + 1].rgb;
         }
         return sum;
     }
 
-    """
+    """ }
 
-    static let litFragment = header + blocks + lighting + """
+    static func litFragment(hasShadows: Bool) -> String {
+        header + blocks + """
     in vec3 v_position;
     in vec3 v_normal;
+
+    """ + (hasShadows ? shadow : "") + lighting(hasShadows: hasShadows) + litMain
+    }
+
+    private static let litMain = """
     out vec4 o_color;
     void main() {
         // A flattened model's may be gone, and then no light falls on it.
@@ -144,6 +198,14 @@ nonisolated enum Shaders {
         o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, u_finish.y);
     }
     """
+
+    static let shadowVertex = header + """
+    layout(location = 0) in vec3 a_position;
+    uniform mat4 u_place;
+    void main() { gl_Position = u_place * vec4(a_position, 1.0); }
+    """
+
+    static let shadowFragment = header + "void main() {}"
 
     static func unlitFragment(isToneMapped: Bool) -> String {
         header + blocks + (isToneMapped ? "" : tone) + """

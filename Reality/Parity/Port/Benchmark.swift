@@ -16,11 +16,20 @@ import RealityKitShim
                 if time.average > 80 { break }
             }
         }
-        print("\n\(width) × \(height), 4 samples: models of 500 triangles")
-        for count in [100, 400, 1000, 2000, 4000] {
-            let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(count, renderer) }
-            print("  \(count): \(format(time))")
-            if time.average > 80 { break }
+        for shadow in [false, true] {
+            print("\n\(width) × \(height), 4 samples: models of 500 triangles\(shadow ? ", in shadow" : "")")
+            for count in [100, 400, 1000, 2000, 4000] {
+                let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(count, shadow: shadow, renderer) }
+                print("  \(count): \(format(time))")
+                if time.average > 80 { break }
+            }
+        }
+        print("\n\(width) × \(height), 4 samples: triangles in view, in shadow, still and with one thing moving")
+        for thousands in [100, 400] {
+            for moves in [false, true] {
+                let time = try measure(port, width: width, height: height, samples: 4, moves: moves) { renderer in try land(triangles: thousands * 1000, shadow: true, renderer) }
+                print("  \(thousands)k, \(moves ? "moving" : "still"): \(format(time))")
+            }
         }
     }
 
@@ -32,7 +41,7 @@ import RealityKitShim
 
     private static func format(_ time: Time) -> String { String(format: "%.1f ms, %.1f of them the CPU's", time.average, time.cpu) }
 
-    private static func measure(_ port: Port, width: Int, height: Int, samples: Int, _ build: (RealityRenderer) throws -> Void) throws -> Time {
+    private static func measure(_ port: Port, width: Int, height: Int, samples: Int, moves: Bool = false, _ build: (RealityRenderer) throws -> Void) throws -> Time {
         let texture = try port.texture(width: width, height: height)
         let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
         let renderer = try RealityRenderer()
@@ -41,6 +50,8 @@ import RealityKitShim
         try build(renderer)
         func frame() throws -> Double {
             let start = Date()
+            // The shadow map is drawn again when anything in it moved.
+            if moves { let last = renderer.entities[renderer.entities.count - 1]; last.position.y = last.position.y == 0 ? 1e-4 : 0 }
             try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: output)
             let spent = Date().timeIntervalSince(start)
             port.renderer.wait(framesBehind: 2)
@@ -62,9 +73,9 @@ import RealityKitShim
 
     /// Hills that fill the view, seen at a slant, in patches of 20,000
     /// triangles laid out as a game's would be: 24 bytes a vertex.
-    private static func land(triangles: Int, _ renderer: RealityRenderer) throws {
+    private static func land(triangles: Int, shadow: Bool = false, _ renderer: RealityRenderer) throws {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)
-        renderer.sun(from: V3(-3, 6, 2), lux: 3000)
+        renderer.sun(from: V3(-15, 30, 10), lux: 3000, shadow: shadow ? .init(shadowProjection: .fixed(zNear: 1, zFar: 80, orthographicScale: 50), depthBias: 1) : nil)
         let patches = max(1, triangles / 20000), across = Int(Double(patches).squareRoot().rounded(.up)), down = (patches + across - 1) / across
         let side = max(2, Int((Double(triangles) / Double(across * down) / 2).squareRoot()))
         let size = SIMD2<Float>(44, 28), material = surface(color(0.5, 0.6, 0.3), roughness: 0.8)
@@ -101,9 +112,9 @@ import RealityKitShim
     }
 
     /// Small models all over a floor, each an entity of its own.
-    private static func crowd(_ count: Int, _ renderer: RealityRenderer) {
+    private static func crowd(_ count: Int, shadow: Bool, _ renderer: RealityRenderer) {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)
-        renderer.sun(from: V3(-3, 6, 2), lux: 3000)
+        renderer.sun(from: V3(-15, 30, 10), lux: 3000, shadow: shadow ? .init(shadowProjection: .fixed(zNear: 1, zFar: 80, orthographicScale: 50), depthBias: 1) : nil)
         renderer.add(.generatePlane(width: 44, depth: 28), [surface(color(0.5, 0.6, 0.3), roughness: 0.8)])
         // A cone's 128 triangles, four to a model.
         let cone = MeshResource.generateCone(height: 0.4, radius: 0.12)

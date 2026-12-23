@@ -25,7 +25,7 @@ typealias V3 = SIMD3<Float>
     var outliers: Float = 0.1
     let build: (RealityRenderer) throws -> Void
 
-    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow]
+    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, manyShadows]
 }
 
 /// In sRGB, as every colour here is.
@@ -61,10 +61,11 @@ extension RealityRenderer {
         activeCamera = camera
     }
 
-    @MainActor func sun(from: V3, lux: Float, color: SKColor = .white) {
+    @MainActor func sun(from: V3, lux: Float, color: SKColor = .white, shadow: DirectionalLightComponent.Shadow? = nil) {
         let sun = DirectionalLight()
         sun.light = DirectionalLightComponent(color: color, intensity: lux)
         sun.look(at: V3(0, 0, 0), from: from, relativeTo: nil)
+        sun.shadow = shadow
         entities.append(sun)
     }
 

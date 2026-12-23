@@ -134,6 +134,25 @@ import simd
         record("a copy's children", [true, false].map { Float(Pair().clone(recursive: $0).children.count) })
         record("an empty box within", [BoundingBox(min: V3(0, 0, 0), max: V3(1, 1, 1)).contains(BoundingBox.empty) ? 1 : 0])
 
+        typealias Shadow = DirectionalLightComponent.Shadow
+        func shadow(_ shadow: Shadow) -> [Float] {
+            let sides: Float = switch shadow.cullModeOverride { case nil: 0; case .some(.none): 1; case .front: 2; case .back: 3; default: 4 }
+            return switch shadow.shadowProjection {
+            case let .fixed(near, far, scale): [shadow.depthBias, sides, near, far, scale]
+            case let .automatic(distance): [shadow.depthBias, sides, distance]
+            @unknown default: []
+            }
+        }
+        record("shadows as they come", [Shadow(), Shadow(maximumDistance: 7), Shadow(shadowProjection: .fixed(), depthBias: 2, cullMode: .front)].flatMap(shadow))
+        let sun = DirectionalLight()
+        func held() -> [Float] { [sun.shadow == nil ? 0 : 1, sun.components.has(Shadow.self) ? 1 : 0] }
+        var all = held()
+        for each in [Shadow(maximumDistance: 6), nil] {
+            sun.shadow = each
+            all += held()
+        }
+        record("a sun's shadow", all + [Shadow() == Shadow(maximumDistance: 5, depthBias: 1) ? 1 : 0, Shadow() == Shadow(maximumDistance: 6) ? 1 : 0])
+
         let place = LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0), other3 = LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: 0)
         func isMade(_ vertices: Int, _ attributes: [LowLevelMesh.Attribute], _ indices: Int) -> Float {
             (try? LowLevelMesh(descriptor: .init(vertexCapacity: vertices, vertexAttributes: attributes, vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: indices))) == nil ? 0 : 1

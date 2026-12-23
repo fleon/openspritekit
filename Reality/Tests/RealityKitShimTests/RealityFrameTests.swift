@@ -27,11 +27,12 @@ struct RealityFrameTests {
         for x in [Float(0), 1.2, 1.3, -3] { _ = add(box, SimpleMaterial(), at: SIMD3(x, 0, 0), to: renderer) }
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 11), to: renderer)
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer).isEnabled = false
-        #expect(try frame(renderer).placements.map(\.world.columns.3.x) == [0, 1.2])
+        let frame = try frame(renderer)
+        #expect(frame.draws.map { frame.placements[$0.placement].world.columns.3.x }.sorted() == [0, 1.2])
         // A wider picture sees more to its sides.
-        #expect(try frame(renderer, width: 200).draws.count == 3)
+        #expect(try self.frame(renderer, width: 200).draws.count == 3)
         renderer.entities[4].components[ModelComponent.self]?.boundsMargin = 2
-        #expect(try frame(renderer).draws.count == 3)
+        #expect(try self.frame(renderer).draws.count == 3)
     }
 
     @Test func sortsOnlyWhatDepthDecides() throws {
@@ -64,6 +65,67 @@ struct RealityFrameTests {
         #expect(try frame(renderer).draws.isEmpty)
         model.model?.mesh.storage.parts[0].bounds = .empty
         #expect(try frame(renderer).draws.count == 1)
+    }
+
+    private func sun(_ shadow: DirectionalLightComponent.Shadow?, from: SIMD3<Float>, in renderer: RealityRenderer) {
+        let sun = DirectionalLight()
+        sun.shadow = shadow
+        sun.look(at: SIMD3(0, 0, 0), from: from, relativeTo: nil)
+        renderer.entities.append(sun)
+    }
+
+    @Test func findsWhatCastsInTheLightsViewNotTheCameras() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        // Ten wide, from half a metre off the light to eight off it.
+        sun(.init(shadowProjection: .fixed(zNear: 0.5, zFar: 8, orthographicScale: 10), depthBias: 2), from: SIMD3(5, 0, 0), in: renderer)
+        for place in [SIMD3<Float>(0, 0, 0), SIMD3(3, 4.9, 0), SIMD3(3, 5.2, 0), SIMD3(4.9, 0, 0), SIMD3(-3.2, 0, 0)] { _ = add(box, SimpleMaterial(), at: place, to: renderer) }
+        _ = add(box, UnlitMaterial(color: .red), at: SIMD3(0, 0, 0), to: renderer)
+        _ = add(box, SimpleMaterial(color: SKColor(red: 1, green: 0, blue: 0, alpha: 0.5), isMetallic: false), at: SIMD3(0, 0, 0), to: renderer)
+        var film = PhysicallyBasedMaterial()
+        film.writesDepth = false
+        _ = add(box, film, at: SIMD3(0, 0, 0), to: renderer)
+        add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer).components.set(DynamicLightShadowComponent(castsShadow: false))
+        let frame = try frame(renderer), shadow = try #require(frame.shadows.first)
+        #expect(frame.lights.map(\.shadow) == [0])
+        #expect(shadow.casters.map { frame.placements[$0.placement].world.columns.3.xyz } == [SIMD3(0, 0, 0), SIMD3(3, 4.9, 0)])
+        #expect(shadow.casters.allSatisfy { $0.culling == .back })
+        #expect(abs(shadow.offset - 2 * 10 / 1019) < 1e-6)
+        // Halfway between the ends, and at the edge.
+        let middle = shadow.projection * SIMD4<Float>(0.75, 5, 0, 1)
+        #expect(abs(middle.z) < 1e-5 && abs(abs(middle.y) - 1) < 1e-5 && abs(middle.x) < 1e-5)
+    }
+
+    @Test func givesTheFirstEightLightsAShadow() throws {
+        let renderer = try renderer()
+        sun(nil, from: SIMD3(0, 5, 0), in: renderer)
+        for index in 0..<10 { sun(.init(shadowProjection: .fixed(), depthBias: 1, cullMode: .front), from: SIMD3(Float(index), 5, 1), in: renderer) }
+        #expect(try frame(renderer).lights.map(\.shadow) == [nil, 0, 1, 2, 3, 4, 5, 6, 7, nil, nil])
+    }
+
+    @Test func fitsAShadowToAPerspectiveView() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        sun(.init(), from: SIMD3(0, 5, 0), in: renderer)
+        // Far above what is seen, and still in the light's way.
+        _ = add(box, SimpleMaterial(), at: SIMD3(0, 300, 8), to: renderer)
+        // None for an orthographic camera, as on Apple.
+        #expect(try frame(renderer).shadows.isEmpty)
+        let camera = try #require(renderer.activeCamera)
+        camera.components.remove(OrthographicCameraComponent.self)
+        camera.components.set(PerspectiveCameraComponent(near: 0.01, far: 100, fieldOfViewInDegrees: 60))
+        let shadow = try #require(try frame(renderer).shadows.first), side = 2 * 5 * Float(3).squareRoot() / 3
+        let width = (side * side * 2 + 4.99 * 4.99).squareRoot()
+        #expect(shadow.casters.count == 1)
+        #expect(abs(shadow.offset - width / 1019) < 1e-5)
+        let caster = shadow.projection * SIMD4<Float>(0, 300, 8, 1)
+        #expect(caster.z > -1 && caster.z < 1)
+        // It moves with the camera by whole texels.
+        func place() throws -> Float { try #require(try frame(renderer).shadows.first).projection.columns.3.x * 1019 / 2 }
+        let first = try place()
+        for step in 1...7 {
+            camera.position.x = Float(step) * 0.0013
+            let moved = try place() - first
+            #expect(abs(moved - moved.rounded()) < 2e-3)
+        }
     }
 
     @Test func givesARendererBackItsRoots() throws {
