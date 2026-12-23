@@ -13,7 +13,7 @@ import Foundation
 /// once the buffer is committed (`MetalExecution`), through the same
 /// batcher, programs and texture cache it draws the screen with.
 open class SKRenderer {
-    public let device: MTLDevice
+    public let device: any MTLDevice
     open var scene: SKScene?
     /// Always true in effect: the draw list orders the whole scene by z.
     open var ignoresSiblingOrder = false
@@ -24,7 +24,7 @@ open class SKRenderer {
     /// What shaders take as `u_time` when this scene is drawn.
     private var time: TimeInterval = 0
 
-    public init(device: MTLDevice) {
+    public init(device: any MTLDevice) {
         self.device = device
     }
 
@@ -46,8 +46,8 @@ open class SKRenderer {
 
     /// Records drawing the scene as it stands into the pass's colour
     /// attachment, at `viewport` (in the attachment's pixels).
-    open func render(withViewport viewport: CGRect, commandBuffer: MTLCommandBuffer, renderPassDescriptor: MTLRenderPassDescriptor) {
-        guard let scene else { return }
+    open func render(withViewport viewport: CGRect, commandBuffer: any MTLCommandBuffer, renderPassDescriptor: MTLRenderPassDescriptor) {
+        guard let scene, let commandBuffer = commandBuffer as? RuntimeCommandBuffer else { return }
         let color = renderPassDescriptor.colorAttachments[0]
         let (list, size, anchor, mode) = mainActorUnchecked { (DrawList(scene: scene, ignoresSiblingOrder: ignoresSiblingOrder), scene.size, scene.anchorPoint, scene.scaleMode) }
         commandBuffer.record(RecordedRenderPass(
@@ -57,7 +57,7 @@ open class SKRenderer {
             anchorPoint: anchor,
             scaleMode: mode,
             time: time,
-            color: color?.texture,
+            color: color?.texture as? RuntimeTexture,
             loadAction: color?.loadAction ?? .dontCare,
             clearColor: color?.clearColor ?? MTLClearColor(),
             hasStencil: renderPassDescriptor.stencilAttachment?.texture != nil

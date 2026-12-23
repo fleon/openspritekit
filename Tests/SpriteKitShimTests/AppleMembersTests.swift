@@ -49,7 +49,7 @@ struct AppleMembersTests {
     @Test("A frame's callbacks come in SpriteKit's order")
     func frameCallbacks() {
         let scene = FrameOrderScene(size: CGSize(width: 10, height: 10))
-        let renderer = SKRenderer(device: MTLDevice())
+        let renderer = SKRenderer(device: RuntimeDevice())
         renderer.scene = scene
         renderer.update(atTime: 1)
         #expect(scene.log == ["update", "actions", "constraints", "finish"])
@@ -74,7 +74,7 @@ struct AppleMembersTests {
     @Test("SKAction.scaleX(to:y:duration:) scales both axes")
     func scaleXY() {
         let scene = SKScene(size: CGSize(width: 10, height: 10))
-        let renderer = SKRenderer(device: MTLDevice())
+        let renderer = SKRenderer(device: RuntimeDevice())
         renderer.scene = scene
         let node = SKNode()
         scene.addChild(node)

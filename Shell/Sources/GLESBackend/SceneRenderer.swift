@@ -1315,7 +1315,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
 
     // MARK: SKRenderer
 
-    public func enqueue(_ commandBuffer: MTLCommandBuffer) {
+    public func enqueue(_ commandBuffer: RuntimeCommandBuffer) {
         films.push(commandBuffer)
     }
 
@@ -1352,7 +1352,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
             let pixels: CVPixelBuffer
         }
 
-        let commands: MTLCommandBuffer
+        let commands: RuntimeCommandBuffer
         let passes: [Pass]
     }
 

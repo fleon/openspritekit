@@ -25,7 +25,7 @@ private func frame(_ renderer: SKRenderer, _ clock: inout TimeInterval) {
 @MainActor
 private func makeScene() -> (Scene, () -> Void) {
     let scene = Scene(size: CGSize(width: 100, height: 100))
-    let renderer = SKRenderer(device: MTLDevice())
+    let renderer = SKRenderer(device: RuntimeDevice())
     renderer.scene = scene
     var clock: TimeInterval = 100
     renderer.update(atTime: clock)

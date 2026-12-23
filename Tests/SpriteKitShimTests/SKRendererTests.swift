@@ -10,10 +10,10 @@ import Testing
 /// Completes each buffer at once, filling every colour attachment that has
 /// a pixel buffer with one value so a test can see the pass reached it.
 private final class FillingExecutor: MetalCommandExecutor {
-    var buffers: [MTLCommandBuffer] = []
+    var buffers: [RuntimeCommandBuffer] = []
     var asynchronous = false
 
-    func enqueue(_ commandBuffer: MTLCommandBuffer) {
+    func enqueue(_ commandBuffer: RuntimeCommandBuffer) {
         buffers.append(commandBuffer)
         let work = {
             for pass in commandBuffer.passes {
@@ -100,7 +100,7 @@ struct SKRendererTests {
         commands.waitUntilCompleted()
 
         #expect(commands.status == .completed)
-        let recorded = try #require(commands.passes.first)
+        let recorded = try #require((commands as? RuntimeCommandBuffer)?.passes.first)
         #expect(recorded.sceneSize == scene.size)
         #expect(recorded.scaleMode == .fill)
         #expect(recorded.time == 5)
@@ -143,6 +143,58 @@ struct SKRendererTests {
         commands.waitUntilCompleted()
         #expect(commands.status == .error)
         #expect(commands.error != nil)
+    }
+
+    @Test("A buffer that only copies is done at commit, in order, and never reaches the executor")
+    func copies() throws {
+        let executor = FillingExecutor()
+        MetalExecution.executor = executor
+        defer { MetalExecution.executor = nil }
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let commands = try #require(device.makeCommandQueue()?.makeCommandBuffer() as? RuntimeCommandBuffer)
+        var done: [String] = []
+        commands.record { done.append("first") }
+        commands.record { done.append("second") }
+        commands.addCompletedHandler { _ in done.append("handler") }
+        #expect(done.isEmpty)
+        commands.commit()
+        #expect(done == ["first", "second", "handler"])
+        #expect(commands.status == .completed)
+        #expect(commands.error == nil)
+        commands.waitUntilCompleted()
+        #expect(executor.buffers.isEmpty)
+    }
+
+    @Test("Copies run at commit in a buffer that draws too, which then waits for the executor")
+    func copiesBeforePasses() throws {
+        let executor = FillingExecutor()
+        executor.asynchronous = true
+        MetalExecution.executor = executor
+        defer { MetalExecution.executor = nil }
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let renderer = SKRenderer(device: device)
+        renderer.scene = SKScene(size: CGSize(width: 10, height: 10))
+        let commands = try #require(device.makeCommandQueue()?.makeCommandBuffer() as? RuntimeCommandBuffer)
+        var copied = false
+        renderer.render(withViewport: CGRect(x: 0, y: 0, width: 10, height: 10), commandBuffer: commands, renderPassDescriptor: MTLRenderPassDescriptor())
+        commands.record { copied = true }
+        commands.commit()
+        #expect(copied)
+        #expect(commands.status == .committed)
+        commands.waitUntilCompleted()
+        #expect(commands.status == .completed)
+        #expect(executor.buffers.count == 1)
+    }
+
+    @Test("Metal's names are protocols, as Apple's signatures spell them")
+    func protocols() throws {
+        let executor = FillingExecutor()
+        MetalExecution.executor = executor
+        defer { MetalExecution.executor = nil }
+        let device: any MTLDevice = try #require(MTLCreateSystemDefaultDevice())
+        let texture: (any MTLTexture)? = device.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 3, height: 2, mipmapped: false))
+        #expect(texture?.width == 3)
+        #expect(texture?.pixelFormat == .rgba8Unorm)
     }
 
     @Test("A pool hands out a buffer again once nobody holds it")
