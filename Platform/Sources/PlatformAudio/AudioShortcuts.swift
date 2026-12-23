@@ -7,13 +7,17 @@ import Foundation
 /// Plays a sound by name or by a `String` enum's case
 /// (`AudioManager.play`): how long it plays, or nil when sound is off.
 @discardableResult
-public func playSound(_ name: String, skipIfPlaying: Bool = false, variants count: Int? = nil) -> TimeInterval? {
-    AudioManager.shared.play(name, skipIfPlaying: skipIfPlaying, variants: count)
+public func playSound(
+    _ name: String, skipIfPlaying: Bool = false, variants count: Int? = nil, volume: Float = 1, pan: Float = 0
+) -> TimeInterval? {
+    AudioManager.shared.play(name, skipIfPlaying: skipIfPlaying, variants: count, volume: volume, pan: pan)
 }
 
 @discardableResult
-public func playSound<S: RawRepresentable>(_ sound: S, skipIfPlaying: Bool = false) -> TimeInterval? where S.RawValue == String {
-    AudioManager.shared.play(sound, skipIfPlaying: skipIfPlaying)
+public func playSound<S: RawRepresentable>(
+    _ sound: S, skipIfPlaying: Bool = false, volume: Float = 1, pan: Float = 0
+) -> TimeInterval? where S.RawValue == String {
+    AudioManager.shared.play(sound, skipIfPlaying: skipIfPlaying, volume: volume, pan: pan)
 }
 
 /// Plays a track (`AudioManager.playMusic`): the one already playing keeps

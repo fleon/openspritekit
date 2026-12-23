@@ -124,7 +124,13 @@ public final class SDLAudioBackend: AudioBackend {
     }
 
     public func play(sound name: String, rate: Float) {
-        sounds[name]?.play(rate: rate)
+        play(sound: name, rate: rate, volume: 1, pan: 0)
+    }
+
+    /// In the middle whatever its `pan`: a voice's stream has a gain, but
+    /// no place.
+    public func play(sound name: String, rate: Float, volume: Float, pan: Float) {
+        sounds[name]?.play(rate: rate, share: volume)
     }
 
     public func playMusic(_ track: String?, loop: MusicLoop?, volume: Float, over fade: TimeInterval) {

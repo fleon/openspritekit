@@ -37,14 +37,18 @@ public final class WebAudioBackend: AudioBackend {
     }
 
     public func play(sound name: String, rate: Float) {
+        play(sound: name, rate: rate, volume: 1, pan: 0)
+    }
+
+    public func play(sound name: String, rate: Float, volume: Float, pan: Float) {
         guard let sound = prepared[name] else { return }
-        Self.withPath(sound.path) { ska_web_audio_play($0, $1, rate, sound.volume, 0) }
+        Self.withPath(sound.path) { _ = ska_web_audio_play($0, $1, rate, sound.volume * volume, pan, 0) }
     }
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
         guard let sound = prepared[name] else { return nil }
         var voice: Int32 = 0
-        Self.withPath(sound.path) { voice = ska_web_audio_play($0, $1, rate, sound.volume, looping ? 1 : 0) }
+        Self.withPath(sound.path) { voice = ska_web_audio_play($0, $1, rate, sound.volume, 0, looping ? 1 : 0) }
         return voice > 0 ? AudioVoice(id: Int(voice)) : nil
     }
 

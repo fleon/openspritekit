@@ -143,7 +143,7 @@ public final class AppleAudioBackend: AudioBackend {
 
     public func setSoundLevel(_ level: Float) {
         soundLevel = level
-        let players = pools.values.flatMap { pool in pool.players.map { ($0, pool.volume * level) } }
+        let players = pools.values.flatMap { pool in zip(pool.players, pool.shares).map { ($0, pool.volume * $1 * level) } }
             + voices.values.map { ($0.player, $0.volume * level) }
         soundQueue.async {
             for (player, volume) in players { player.volume = volume }
@@ -155,8 +155,14 @@ public final class AppleAudioBackend: AudioBackend {
     }
 
     public func play(sound name: String, rate: Float) {
+        play(sound: name, rate: rate, volume: 1, pan: 0)
+    }
+
+    public func play(sound name: String, rate: Float, volume: Float, pan: Float) {
         guard let pool = pools[name] else { return }
         let turn = pool.nextTurn()
+        let heard = pool.volume * volume * soundLevel
+        pool.shares[turn.index] = volume
         soundQueue.async {
             // A later play has taken this player since: it would cut this
             // one off as it started. So however far the queue is behind,
@@ -165,6 +171,9 @@ public final class AppleAudioBackend: AudioBackend {
             let player = pool.players[turn.index]
             player.currentTime = 0
             Self.set(rate, on: player)
+            // It still has the volume and place of its last play.
+            if player.volume != heard { player.volume = heard }
+            if player.pan != pan { player.pan = pan }
             player.play()
         }
     }
@@ -366,7 +375,7 @@ public final class AppleAudioBackend: AudioBackend {
 }
 
 /// A sound's players, taken in turn. The main thread hands out the turns;
-/// the players are the sound queue's.
+/// the players are the sound queue's, and `shares` the main thread's.
 nonisolated private final class SoundPool: @unchecked Sendable {
     /// One play: the player it takes, and its number among that player's.
     struct Turn {
@@ -378,6 +387,8 @@ nonisolated private final class SoundPool: @unchecked Sendable {
     let volume: Float
     let duration: TimeInterval
     let players: [AVAudioPlayer]
+    /// How loud each player's last play is, of the sound's own volume.
+    var shares: [Float]
     private let turns: Locked<(next: Int, taken: [Int])>
 
     init(url: URL, volume: Float, duration: TimeInterval, players: [AVAudioPlayer]) {
@@ -385,6 +396,7 @@ nonisolated private final class SoundPool: @unchecked Sendable {
         self.volume = volume
         self.duration = duration
         self.players = players
+        shares = Array(repeating: 1, count: players.count)
         turns = Locked((0, Array(repeating: 0, count: players.count)))
     }
 

@@ -15,6 +15,8 @@ import ShellCore
 final class SoundPool {
     private final class Voice {
         let stream: OpaquePointer
+        /// How loud its last play is, of the sound's own volume.
+        var share: Float = 1
 
         init(stream: OpaquePointer) {
             self.stream = stream
@@ -27,6 +29,7 @@ final class SoundPool {
     private var voices: [Voice] = []
     private var next = 0
     private let volume: Float
+    private var level: Float
 
     init?(wav: Data, device: SDL_AudioDeviceID, voices count: Int, volume: Float, level: Float) {
         var spec = SDL_AudioSpec()
@@ -38,6 +41,7 @@ final class SoundPool {
         }
         guard loaded, let buffer, length > 0 else { return nil }
         self.volume = volume
+        self.level = level
         pcm = Array(UnsafeBufferPointer(start: buffer, count: Int(length)))
         SDL_free(buffer)
         // SDL_AUDIO_BITSIZE: the format's low byte is its sample's bits.
@@ -59,13 +63,16 @@ final class SoundPool {
         for voice in voices { SDL_DestroyAudioStream(voice.stream) }
     }
 
-    /// Plays on the next voice round the pool, at `rate` (1 as recorded).
-    func play(rate: Float) {
+    /// Plays on the next voice round the pool, at `rate` (1 as recorded) and
+    /// `share` of its own volume.
+    func play(rate: Float, share: Float) {
         guard !voices.isEmpty else { return }
         let voice = voices[next]
         next = (next + 1) % voices.count
         SDL_ClearAudioStream(voice.stream)
         SDL_SetAudioStreamFrequencyRatio(voice.stream, rate)
+        voice.share = share
+        SDL_SetAudioStreamGain(voice.stream, volume * share * level)
         pcm.withUnsafeBytes { raw in
             guard let base = raw.baseAddress else { return }
             SDL_PutAudioStreamData(voice.stream, base, Int32(raw.count))
@@ -74,6 +81,7 @@ final class SoundPool {
 
     /// `level` times its own volume, in what's playing too.
     func setLevel(_ level: Float) {
-        for voice in voices { SDL_SetAudioStreamGain(voice.stream, volume * level) }
+        self.level = level
+        for voice in voices { SDL_SetAudioStreamGain(voice.stream, volume * voice.share * level) }
     }
 }

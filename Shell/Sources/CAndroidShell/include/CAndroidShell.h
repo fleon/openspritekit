@@ -219,7 +219,7 @@ SKA_WEB_IMPORT(services_call) void ska_web_services_call(const char *name, int n
 SKA_WEB_IMPORT(audio_load) void ska_web_audio_load(const char *path, int length);
 /// Plays a sound; looping (`loop` 1) on a voice of its own, whose id it
 /// returns (0 when it gave none).
-SKA_WEB_IMPORT(audio_play) int ska_web_audio_play(const char *path, int length, float rate, float volume, int loop);
+SKA_WEB_IMPORT(audio_play) int ska_web_audio_play(const char *path, int length, float rate, float volume, float pan, int loop);
 /// Fades a voice out and lets it go.
 SKA_WEB_IMPORT(audio_stop) void ska_web_audio_stop(int voice, double fade);
 /// Turns every sound to `level` times its own volume, those playing too; the

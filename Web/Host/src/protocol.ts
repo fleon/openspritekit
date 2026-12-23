@@ -42,7 +42,7 @@ export type PageMessage =
 /** What the game asks of the page's sound (`audio.ts`). */
 export type AudioCommand =
     | { op: "load"; path: string }
-    | { op: "play"; path: string; rate: number; volume: number; loop: boolean; voice: number }
+    | { op: "play"; path: string; rate: number; volume: number; pan: number; loop: boolean; voice: number }
     | { op: "stop"; voice: number; fade: number }
     | { op: "soundLevel"; level: number }
     | { op: "music"; path: string | null; start: number; end: number; volume: number; fade: number }

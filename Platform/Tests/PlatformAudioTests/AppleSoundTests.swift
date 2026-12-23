@@ -16,6 +16,7 @@ nonisolated private final class PlayerLog: Sendable {
         var volume: Float
         var rate: Float
         var loops: Int
+        var pan: Float = 0
     }
     let entries = Locked<[Entry]>([])
     let wasOnMain = Locked(false)
@@ -26,7 +27,7 @@ nonisolated private final class PlayerLog: Sendable {
     func note(_ action: Action, _ player: SpyPlayer) {
         if Thread.isMainThread { wasOnMain.withLock { $0 = true } }
         entries.withLock {
-            $0.append(Entry(player: player.number, action: action, volume: player.volume, rate: player.rate, loops: player.numberOfLoops))
+            $0.append(Entry(player: player.number, action: action, volume: player.volume, rate: player.rate, loops: player.numberOfLoops, pan: player.pan))
         }
         // Not for ever: on the main thread it would wait for the test itself.
         let limit = Date(timeIntervalSinceNow: 2)
@@ -134,6 +135,24 @@ struct AppleSoundTests {
         other.backend.prepareSounds(["Tone"], poolSize: 1, volume: 0.6)
         other.backend.play(sound: "Tone", rate: 1)
         #expect(try await other.actions(1).map(\.volume) == [0.3])
+    }
+
+    @Test func aPlayMayBeQuieterAndToOneSide() async throws {
+        let harness = try Harness()
+        harness.backend.prepareSounds(["Tone"], poolSize: 1, volume: 0.6)
+        harness.backend.play(sound: "Tone", rate: 1, volume: 0.5, pan: -0.25)
+        _ = try await harness.actions(1)
+        harness.backend.setSoundLevel(0.5)
+        harness.backend.play(sound: "Tone", rate: 1, volume: 0.5, pan: 1)
+        _ = try await harness.actions(2)
+        harness.backend.setSoundLevel(1)
+        // The next play on the same player is as loud as ever, in the middle.
+        harness.backend.play(sound: "Tone", rate: 1)
+        #expect(try await harness.actions(3) == [
+            .init(player: 0, action: .play, volume: 0.3, rate: 1, loops: 0, pan: -0.25),
+            .init(player: 0, action: .play, volume: 0.15, rate: 1, loops: 0, pan: 1),
+            .init(player: 0, action: .play, volume: 0.6, rate: 1, loops: 0),
+        ])
     }
 
     @Test func aStoppedVoiceFadesFirst() async throws {

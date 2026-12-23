@@ -49,6 +49,11 @@ public protocol AudioBackend: AnyObject {
     /// little so repeats don't sound alike.
     func play(sound name: String, rate: Float)
 
+    /// Plays one sound at `volume` times the one it was prepared with, from
+    /// 0 to 1, and `pan` to the side: -1 is all on the left, 0 the middle
+    /// and 1 all on the right. The sound's next play is as loud as ever.
+    func play(sound name: String, rate: Float, volume: Float, pan: Float)
+
     /// Crossfades to `track`, or fades the soundtrack out for nil. Asking for
     /// the track already playing must keep it going rather than restart it.
     func playMusic(_ track: String?, loop: MusicLoop?, volume: Float, over fade: TimeInterval)
@@ -82,6 +87,11 @@ public struct AudioVoice: Hashable, Sendable {
 }
 
 public extension AudioBackend {
+    /// For a backend that can't place a sound: as loud as any, in the middle.
+    func play(sound name: String, rate: Float, volume: Float, pan: Float) {
+        play(sound: name, rate: rate)
+    }
+
     func duration(ofSound name: String) -> TimeInterval? { nil }
 
     func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
@@ -112,6 +122,8 @@ public final class RecordingAudioBackend: AudioBackend {
         case prepare(names: [String], poolSize: Int, volume: Float)
         case soundLevel(Float)
         case sound(name: String, rate: Float)
+        /// One not at its full volume in the middle.
+        case placedSound(name: String, rate: Float, volume: Float, pan: Float)
         case music(track: String?, loop: MusicLoop?, volume: Float, fade: TimeInterval)
         case voice(name: String, rate: Float, looping: Bool)
         case stop(AudioVoice, fade: TimeInterval)
@@ -146,6 +158,10 @@ public final class RecordingAudioBackend: AudioBackend {
 
     public func play(sound name: String, rate: Float) {
         calls.append(.sound(name: name, rate: rate))
+    }
+
+    public func play(sound name: String, rate: Float, volume: Float, pan: Float) {
+        calls.append(.placedSound(name: name, rate: rate, volume: volume, pan: pan))
     }
 
     public func playMusic(_ track: String?, loop: MusicLoop?, volume: Float, over fade: TimeInterval) {
