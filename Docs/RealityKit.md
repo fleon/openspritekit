@@ -78,7 +78,8 @@ The 3D and 2D renderers share the shell's GL context and thread. The 2D
 renderer gains one optional, a backdrop on its `SKView`, asked twice a frame:
 to draw its passes before the frame's target is bound, and to put its picture
 down once that target is cleared, colour and stencil, as it is now. The 2D
-renderer forgets its cached GL state after each. With no backdrop set it
+renderer forgets its cached GL state after each: the 3D one puts the modes it
+set back to GL's defaults, and leaves what it bound. With no backdrop set it
 costs one `nil` check a frame.
 
 A frame with 3D goes:

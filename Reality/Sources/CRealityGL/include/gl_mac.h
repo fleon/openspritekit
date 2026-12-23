@@ -46,6 +46,7 @@ typedef struct __GLsync *GLsync;
 #define GL_LINE_STRIP 0x0003
 #define GL_TRIANGLES 0x0004
 #define GL_TRIANGLE_STRIP 0x0005
+#define GL_ZERO 0
 #define GL_ONE 1
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_FUNC_ADD 0x8006
@@ -64,6 +65,7 @@ typedef struct __GLsync *GLsync;
 #define GL_SCISSOR_TEST 0x0C11
 #define GL_NO_ERROR 0
 #define GL_CW 0x0900
+#define GL_CCW 0x0901
 #define GL_UNPACK_ALIGNMENT 0x0CF5
 #define GL_SAMPLES 0x80A9
 #define GL_BYTE 0x1400
@@ -77,6 +79,7 @@ typedef struct __GLsync *GLsync;
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_VERTEX_SHADER 0x8B31
 #define GL_LINK_STATUS 0x8B82
+#define GL_LESS 0x0201
 #define GL_LEQUAL 0x0203
 #define GL_ALWAYS 0x0207
 #define GL_RENDERER 0x1F01

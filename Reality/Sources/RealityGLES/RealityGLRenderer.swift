@@ -5,8 +5,12 @@ import RealityKitShim
 import SpriteKitShim
 
 /// Draws `RealityFrame`s with GLES 3, on the thread and in the context it is
-/// called on. It binds what it needs each frame and leaves its state behind:
-/// a renderer it shares the context with sets its own again.
+/// called on.
+///
+/// After a frame, what it switched on is off again and every mode it set is
+/// GL's default (`restoreState`). What it bound is not: a renderer that shares
+/// the context and remembers its own program, vertex array, textures, buffers,
+/// blend or clear colour has to forget them and set them again.
 public final class RealityGLRenderer: RealityExecutor {
     private var abilities = GLAbilities()
     private var isReady = false
@@ -52,6 +56,7 @@ public final class RealityGLRenderer: RealityExecutor {
         prepare()
         GLObject.deleteDropped()
         frames += 1
+        defer { restoreState() }
         let output = try GLTexture.behind(texture, abilities)
         let view = frame.viewport
         // The tone curve is for what is drawn and not the background, so then
@@ -81,7 +86,23 @@ public final class RealityGLRenderer: RealityExecutor {
         try draw(frame)
         target.end()
         if needsLayer { try composite(layer, over: frame.background, isToneMapped: frame.isToneMapped, into: output, at: view, height: texture.height) }
+    }
+
+    /// GL's defaults for all that a frame changes, whether or not it was
+    /// drawn to its end.
+    private func restoreState() {
+        glDisable(gl(GL_DEPTH_TEST))
+        glDepthFunc(gl(GL_LESS))
+        glDepthMask(1)
+        glDisable(gl(GL_CULL_FACE))
+        glCullFace(gl(GL_BACK))
+        glFrontFace(gl(GL_CCW))
+        glDisable(gl(GL_BLEND))
+        glBlendFunc(gl(GL_ONE), gl(GL_ZERO))
+        glDisable(gl(GL_SCISSOR_TEST))
+        glUseProgram(0)
         glBindVertexArray(0)
+        glActiveTexture(gl(GL_TEXTURE0))
         glBindFramebuffer(gl(GL_FRAMEBUFFER), 0)
     }
 
