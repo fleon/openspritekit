@@ -52,6 +52,7 @@ import UIKit
     own.baseColor = .init(tint: .white, texture: .init(try TextureResource(from: checks)))
     own.blending = .transparent(opacity: .init(floatLiteral: 0.5))
     own.faceCulling = .none
+    if own.blending == .opaque || ramp === checks { own.blending = .transparent(opacity: own.blending == .transparent(opacity: 1.0) ? 0.5 : 1.0) }
 
     let sampler = MTLSamplerDescriptor()
     sampler.magFilter = .nearest

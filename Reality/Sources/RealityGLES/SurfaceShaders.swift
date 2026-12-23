@@ -172,49 +172,51 @@ nonisolated extension Shaders {
             if isLit { text += lighting(hasShadows: look.hasShadows) }
         }
         if let function = look.function {
-            text += metalNames + accessors + "#line 1\n" + function.source + "\n#line 1\n"
-        } else {
-            text += texturedSurface(look)
+            // The game's comes last, so that no macro of its own reaches the
+            // port's, and with the port's names for Metal's that it lacks.
+            let names = metalNames.split(separator: "\n").filter { line in !function.macros.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
+            text += accessors + "void \(function.name)();\n" + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
+            return text + "\n" + names.joined(separator: "\n") + "\n#line 1\n" + function.source + "\n"
         }
-        return text + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
+        return text + texturedSurface(look) + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
     }
 
     private static let accessors = """
     float uniforms_time() { return u_camera.w; }
-    float4 uniforms_custom_parameter() { return u_custom; }
-    float4x4 uniforms_model_to_world() { return u_world; }
-    float4x4 uniforms_model_to_view() { return u_view * u_world; }
-    float4x4 uniforms_world_to_view() { return u_view; }
-    float4x4 uniforms_view_to_projection() { return u_projection; }
-    float4x4 uniforms_projection_to_view() { return u_unprojection; }
-    float3 material_constants_base_color_tint() { return u_base.rgb; }
+    vec4 uniforms_custom_parameter() { return u_custom; }
+    mat4 uniforms_model_to_world() { return u_world; }
+    mat4 uniforms_model_to_view() { return u_view * u_world; }
+    mat4 uniforms_world_to_view() { return u_view; }
+    mat4 uniforms_view_to_projection() { return u_projection; }
+    mat4 uniforms_projection_to_view() { return u_unprojection; }
+    vec3 material_constants_base_color_tint() { return u_base.rgb; }
     float material_constants_roughness_scale() { return u_base.a; }
-    float3 material_constants_emissive_color() { return u_emissive.rgb; }
+    vec3 material_constants_emissive_color() { return u_emissive.rgb; }
     float material_constants_metallic_scale() { return u_emissive.a; }
     float material_constants_specular_scale() { return u_finish.x; }
     float material_constants_opacity_scale() { return u_finish.y; }
     float material_constants_opacity_threshold() { return u_finish.z; }
-    // From the picture's top left, and 1 at the near plane.
-    float4 geometry_screen_position() { return float4(gl_FragCoord.xy, 1.0 - gl_FragCoord.z, 1.0); }
-    half3 surface_base_color() { return port_base; }
-    void surface_set_base_color(half3 value) { port_base = saturate(value); }
-    half3 surface_emissive_color() { return port_emissive; }
-    void surface_set_emissive_color(half3 value) { port_emissive = max(value, half3(0.0)); }
-    float3 surface_normal() { return port_normal; }
-    void surface_set_normal(float3 value) { port_normal = port_unit(value); }
-    half surface_roughness() { return port_roughness; }
-    void surface_set_roughness(half value) { port_roughness = saturate(value); }
-    half surface_metallic() { return port_metallic; }
-    void surface_set_metallic(half value) { port_metallic = saturate(value); }
-    half surface_specular() { return port_specular; }
-    void surface_set_specular(half value) { port_specular = saturate(value); }
-    half surface_ambient_occlusion() { return port_occlusion; }
-    void surface_set_ambient_occlusion(half value) { port_occlusion = saturate(value); }
-    half surface_opacity() { return port_opacity; }
-    void surface_set_opacity(half value) { port_opacity = saturate(value); }
-    half3 unpack_normal(half2 value) { half2 xy = value * 2.0 - 1.0; return half3(xy, sqrt(1.0 - saturate(dot(xy, xy)))); }
-    half3 unpack_normal(half3 value) { return value * 2.0 - 1.0; }
-    half3 unpack_normal(half3 value, half intensity) { half2 xy = (value.xy * 2.0 - 1.0) * intensity; return half3(xy, sqrt(1.0 - saturate(dot(xy, xy)))); }
+    // From the output's top left, and 1 at the near plane.
+    vec4 geometry_screen_position() { return vec4(gl_FragCoord.xy + vec2(u_lightCount.zw), 1.0 - gl_FragCoord.z, 1.0); }
+    vec3 surface_base_color() { return port_base; }
+    void surface_set_base_color(vec3 value) { port_base = clamp(value, 0.0, 1.0); }
+    vec3 surface_emissive_color() { return port_emissive; }
+    void surface_set_emissive_color(vec3 value) { port_emissive = max(value, vec3(0.0)); }
+    vec3 surface_normal() { return port_normal; }
+    void surface_set_normal(vec3 value) { port_normal = port_unit(value); }
+    float surface_roughness() { return port_roughness; }
+    void surface_set_roughness(float value) { port_roughness = clamp(value, 0.0, 1.0); }
+    float surface_metallic() { return port_metallic; }
+    void surface_set_metallic(float value) { port_metallic = clamp(value, 0.0, 1.0); }
+    float surface_specular() { return port_specular; }
+    void surface_set_specular(float value) { port_specular = clamp(value, 0.0, 1.0); }
+    float surface_ambient_occlusion() { return port_occlusion; }
+    void surface_set_ambient_occlusion(float value) { port_occlusion = clamp(value, 0.0, 1.0); }
+    float surface_opacity() { return port_opacity; }
+    void surface_set_opacity(float value) { port_opacity = clamp(value, 0.0, 1.0); }
+    vec3 unpack_normal(vec2 value) { vec2 xy = value * 2.0 - 1.0; return vec3(xy, sqrt(1.0 - clamp(dot(xy, xy), 0.0, 1.0))); }
+    vec3 unpack_normal(vec3 value) { return value * 2.0 - 1.0; }
+    vec3 unpack_normal(vec3 value, float intensity) { vec2 xy = (value.xy * 2.0 - 1.0) * intensity; return vec3(xy, sqrt(1.0 - clamp(dot(xy, xy), 0.0, 1.0))); }
 
     """
 
@@ -255,15 +257,22 @@ nonisolated extension Shaders {
 
     """ }
 
+    /// For a surface whose own shader doesn't compile: what a part with no
+    /// material shows.
+    static func missingFragment(isBlended: Bool) -> String { header + blocks + """
+    out vec4 o_color;
+    void main() { o_color = vec4(1.0, 0.0, 1.0, \(isBlended ? "1.0" : "float(u_lightCount.y)")); }
+    """ }
+
     private static func surfaceMain(_ look: SurfaceLook, normalIsSet: Bool) -> String {
         let call = look.function.map { "\($0.name)();" } ?? "port_surface();"
-        if look.isCaster { return "void main() { \(call) }\n" }
-        let start = look.function != nil && look.isBlended ? "port_opacity = clamp(u_finish.y, 0.0, 1.0);" : ""
+        let start = look.function != nil ? "port_opacity = u_finish.y;" : ""
+        if look.isCaster { return "void main() { \(start) \(call) }\n" }
         // A cut-out's says which samples it is in, and isn't kept.
         let alpha = look.isBlended ? "port_opacity" : look.letsBackgroundThrough ? "1.0 - port_opacity" : look.hasSamples ? "port_covered" : "float(u_lightCount.y)"
         guard look.shading == .lit else {
             // The game's own shows what it emits, a plain one its colour.
-            let color = look.function != nil ? "port_emissive" : look.isToneMapped ? "port_base" : "undoToneMap(port_base)"
+            let color = look.function != nil ? "port_emissive" : look.isToneMapped ? "port_base" : "port_untone(port_base)"
             return """
             out vec4 o_color;
             void main() {
@@ -281,7 +290,7 @@ nonisolated extension Shaders {
             vec3 G = port_unit(v_normal) * (gl_FrontFacing ? 1.0 : -1.0);
             vec3 N = \(normalIsSet ? "port_unit(port_unit(cross(v_bitangent, v_normal)) * port_normal.x + port_unit(v_bitangent) * port_normal.y + G * port_normal.z)" : "G");
             vec3 base = port_base\(look.isBlended ? " * port_opacity" : "");
-            vec3 light = lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
+            vec3 light = port_lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
             o_color = vec4(light + port_emissive * port_opacity, \(alpha));
         }
         """

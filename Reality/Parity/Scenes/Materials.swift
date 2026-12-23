@@ -58,7 +58,7 @@ private func corners(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> SIMD4<F
 }
 
 extension ParityScene {
-    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled]
+    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings]
 
     /// Each of a plain material's textures, on a ball and a square.
     static let textures = ParityScene(name: "textures", width: 320, height: 160) { renderer in
@@ -326,6 +326,86 @@ extension ParityScene {
         }
     }
 
+    /// What a shader's opacity begins with: the tint's alpha times the
+    /// blending's, blended or not, and in its shadow; and what is left of
+    /// another material's.
+    static let opacities = ParityScene(name: "opacities", width: 384, height: 224) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        renderer.orthographic(from: V3(0, 7, 5), height: 5)
+        renderer.sun(from: V3(-2, 7, 2), lux: 1200, shadow: Shadow(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+        renderer.add(.generatePlane(width: 10, depth: 1.4), [surface(color(0.8, 0.8, 0.75), roughness: 0.9)], at: V3(0, 0, -1.6))
+        let square = MeshResource.generatePlane(width: 0.8, depth: 0.8)
+        var column = 0, row = 0
+        @MainActor func put(_ material: CustomMaterial) {
+            renderer.add(square, [material], at: V3(Float(column) * 1.05 - 3.7, 0.5, Float(row) * 1.3 - 1.7))
+            column += 1
+        }
+        let blendings: [CustomMaterial.Blending] = [.opaque, .transparent(opacity: 0.5)]
+        for name in ["passed", "hiding"] {
+            for alpha in [1, 0.4] {
+                for blending in blendings {
+                    put(try ShaderPairs.material(name) { $0.baseColor.tint = color(0.3, 0.8, 0.5, alpha); $0.roughness = 0.4; $0.blending = blending })
+                }
+            }
+        }
+        (column, row) = (0, 1)
+        for reading in [Float(19), 20] {
+            for alpha in [1, 0.4] {
+                for blending in blendings {
+                    put(try ShaderPairs.material("reading", SIMD4(reading, 0, 0, 0), lit: false) { $0.baseColor.tint = color(1, 1, 1, alpha); $0.blending = blending })
+                }
+            }
+        }
+        (column, row) = (0, 2)
+        var others: [any Material] = [SimpleMaterial(color: color(0.9, 0.4, 0.2, 0.5), roughness: 0.4, isMetallic: false), SimpleMaterial(color: color(0.9, 0.4, 0.2), roughness: 0.3, isMetallic: true)]
+        for (alpha, opacity, threshold) in [(1, 0.4, nil), (0.5, 0.4, nil), (0.5, nil, nil), (0.6, 0.4, 0.2)] as [(Double, Float?, Float?)] {
+            var material = surface(color(0.3, 0.8, 0.5, alpha), roughness: 0.4)
+            material.emissiveColor = .init(color: color(0.2, 0.1, 0.4))
+            material.emissiveIntensity = 3
+            if let opacity { material.blending = .transparent(opacity: .init(scale: opacity)) }
+            material.opacityThreshold = threshold
+            others.append(material)
+        }
+        var unlit = UnlitMaterial(color: color(0.8, 0.3, 0.2, 0.7))
+        unlit.blending = .transparent(opacity: 0.5)
+        others.append(unlit)
+        for other in others { put(try CustomMaterial(from: other, surfaceShader: .init(named: "passed", in: ShaderPairs.library))) }
+    }
+
+    /// Channels that change places, colours with alpha too, of each kind of
+    /// format, in a slot that decodes them and one that doesn't.
+    static let swizzles = ParityScene(name: "swizzles", width: 256, height: 96) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0))
+        renderer.orthographic(from: V3(0, 0, 10), height: 3)
+        let ways: [MTLTextureSwizzleChannels] = [
+            .init(red: .alpha, green: .alpha, blue: .alpha, alpha: .one), .init(red: .red, green: .red, blue: .red, alpha: .green),
+            .init(red: .one, green: .zero, blue: .red, alpha: .red), .init(red: .blue, green: .red, blue: .green, alpha: .alpha),
+        ]
+        for (index, way) in ways.enumerated() {
+            for (each, format) in [MTLPixelFormat.rgba8Unorm_srgb, .bgra8Unorm_srgb, .rgba8Unorm, .r8Unorm].enumerated() {
+                let texture = try LowLevelTexture(descriptor: .init(pixelFormat: format, width: 4, height: 4, textureUsage: [.shaderRead], swizzle: way))
+                try fill(texture) { _, _ in SIMD4(0.5, 0.25, 0.75, 0.4) }
+                let resource = try TextureResource(from: texture)
+                for row in 0..<2 {
+                    let material = try ShaderPairs.material("slot", SIMD4(row == 0 ? 0 : 2, 0, 0, 0), lit: false) { $0.baseColor.texture = .init(resource); $0.roughness.texture = .init(resource) }
+                    renderer.add(.generatePlane(width: 0.45, height: 1), [material], at: V3(Float(index * 4 + each) * 0.5 - 3.75, 0.7 - Float(row) * 1.4, 0))
+                }
+            }
+        }
+    }
+
+    /// Where on the output a shader is, drawn in a part of it.
+    static let partReadings = ParityScene(
+        name: "part-readings", width: 192, height: 192, viewport: .init(originX: 0.25, originY: 0.125, width: 0.5, height: 0.75)
+    ) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0))
+        renderer.orthographic(from: V3(0, 0, 10), height: 2)
+        renderer.add(.generatePlane(width: 1.2, height: 1.2), [try ShaderPairs.material("reading", SIMD4(11, 0, 0, 0), lit: false)])
+    }
+
     /// The tone curve over a shader's light.
     static let tonedShaders = ParityScene(name: "toned-shaders", width: 192, height: 96) { renderer in
         renderer.cameraSettings.colorBackground = .color(gray(0.3))
@@ -343,11 +423,11 @@ extension ParityScene {
     }
 
     /// Textures written again after they were first drawn: the same one, and
-    /// another in its place.
+    /// another in its place, whose holes change the shadow too.
     static let refilled: ParityScene = {
         let row = try? LowLevelTexture(descriptor: .init(pixelFormat: .rgba16Float, width: 64, height: 1, textureUsage: [.shaderRead]))
         let small = try? LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm, width: 8, height: 8, mipmapLevelCount: 4, textureUsage: [.shaderRead]))
-        var swapped: TextureResource?
+        var swapped: TextureResource?, holed: TextureResource?
         var scene = ParityScene(name: "refilled", width: 192, height: 128) { renderer in
             guard let row, let small else { return }
             renderer.cameraSettings.isToneMappingEnabled = false
@@ -361,6 +441,14 @@ extension ParityScene {
             let other = try texture(2, 2) { _, _ in SIMD4(1, 0, 1, 1) }
             swapped = other
             renderer.add(.generatePlane(width: 0.8, height: 0.8), [UnlitMaterial(texture: other)], at: V3(1, 0, 0))
+            renderer.sun(from: V3(0, 5, 5), lux: 1500, shadow: Shadow(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 6), depthBias: 1))
+            renderer.add(.generatePlane(width: 3, height: 0.5), [surface(color(0.8, 0.8, 0.75), roughness: 0.9)], at: V3(0, -0.7, 0))
+            let whole = try texture(4, 4, .rgba8Unorm_srgb) { _, _ in SIMD4(1, 1, 1, 1) }
+            holed = whole
+            var cut = surface(color(1, 1, 1), roughness: 0.6)
+            cut.baseColor.texture = .init(whole)
+            cut.opacityThreshold = 0.3
+            renderer.add(.generatePlane(width: 1.93, height: 0.3), [cut], at: V3(0, 0.6, 1.3))
         }
         scene.change = { _ in
             guard let row, let small else { return }
@@ -369,6 +457,9 @@ extension ParityScene {
             let other = try LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm, width: 3, height: 3, textureUsage: [.shaderRead]))
             try fill(other) { corners($0, $1, 3, 3) }
             swapped?.replace(with: other)
+            let holes = try LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm_srgb, width: 8, height: 4, textureUsage: [.shaderRead]))
+            try fill(holes) { x, _ in SIMD4(0.8, 0.5, 0.3, x % 4 < 2 ? 0 : 1) }
+            holed?.replace(with: holes)
         }
         return scene
     }()

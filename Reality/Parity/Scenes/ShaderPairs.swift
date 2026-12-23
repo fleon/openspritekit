@@ -127,6 +127,12 @@ import RealityKit
         surface_set_roughness(half(0.7));
     }
 
+    // What is under a half shows nowhere.
+    void hiding() {
+        passed();
+        if (surface_opacity() < 0.5) discard_fragment();
+    }
+
     void fading() {
         passed();
         surface_set_opacity(half(geometry_uv0().x));
@@ -251,6 +257,11 @@ import RealityKit
         if (dot(uv, uv) < 0.09) discard_fragment();
         p.surface().set_base_color(half3(0.8, 0.5, 0.3));
         p.surface().set_roughness(0.7h);
+    }
+
+    [[visible]] void hiding(parameters p) {
+        pass(p);
+        if (p.surface().opacity() < 0.5) discard_fragment();
     }
 
     [[visible]] void fading(parameters p) {

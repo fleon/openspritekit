@@ -213,7 +213,11 @@ void brick() {
 - **Programs:** each is built from the port's part and, of the file its
   function is in, what that function comes to: the functions it calls and
   whatever lies outside any. The rest is left out, on lines kept empty so that
-  a driver's errors name the right one. They are to be built ahead of their
+  a driver's errors name the right one. `#if` and its kin work, a file may
+  begin with `#version`, and a macro may do anything but stand for a function's
+  name, its braces or a whole function: the port reads the text to find them.
+  One that doesn't compile draws magenta, or casts whole, and is named once in
+  the log. They are to be built ahead of their
   first draw, as 2D's are, and kept by `ProgramCache`. Direct3D's compiler is
   the slowest of them, so the parity run will report how long each takes there.
 - **Lighting:** the function only describes the surface, as on Apple. The port
@@ -318,11 +322,20 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   far the shadow's bias moves the surface.
 - **What a mesh lacks** isn't zero: a missing normal, bitangent, `uv0` or `uv1`
   reads the vertex's position, a missing colour or `uv2` reads (0, 0, 0, 1).
-- **Its opacity:** blended, it begins with the blending's and the shader may set
-  another. On an opaque one a shader that sets it lets the *background*
-  through, and nothing else that is behind.
+- **Its opacity** begins with the tint's alpha × the blending's scale, and the
+  shader may set another. An opaque one under 1, by its tint or its shader,
+  lets the *background* through, and nothing else that is behind.
+- **Its `blending`** answers the tint's alpha for its scale, whatever scale it
+  was given. That one still counts, even once the blending is `.opaque`. So
+  `material.blending = material.blending` changes the picture.
+  `opacityThreshold = nil` does nothing.
+- **`CustomMaterial(from:)`** leaves out an emissive colour's intensity, and of
+  an `UnlitMaterial` the threshold too, and the blending's scale: the tint's
+  alpha stands for it, and so counts twice.
 - **What it casts:** a lit one always, even blended, with a hole wherever it
-  calls `discard_fragment()`. A threshold is only a number to it.
+  calls `discard_fragment()`. A threshold is only a number to it. The port
+  draws its shadow map again each frame only if such a shader reads the time or
+  the view.
 - **Orientation:** a shader's texture has its first row at v = 0, unlike a
   plain material's. `screen_position` counts from the top left.
 - **`time()`** is the sum of the `deltaTime`s given, this frame's included.

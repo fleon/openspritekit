@@ -67,9 +67,9 @@ public struct SurfaceDescription: Equatable, Sendable {
     package var hasHoles: Bool { function.map(\.discards) ?? (opacityThreshold != nil && textures?.haveOpacity ?? false) }
 
     /// Whether the background shows through it, though nothing else behind it
-    /// does: so it is on Apple with a shader that sets an opacity on what is
-    /// opaque.
-    package var letsBackgroundThrough: Bool { !isBlended && (function?.words.contains("surface_set_opacity") ?? false) }
+    /// does: so it is on Apple with a shader of the game's own on what is
+    /// opaque, if its opacity is less than whole or the shader sets one.
+    package var letsBackgroundThrough: Bool { !isBlended && (function.map { opacity < 1 || $0.setsOpacity } ?? false) }
 
     /// Whether nothing of it shows or casts.
     var isGone: Bool { function == nil && opacityThreshold != nil && opacity <= 0 }
@@ -202,13 +202,15 @@ public struct PhysicallyBasedMaterial: Material {
         public init(_ value: CustomMaterial.Specular) { self.init(scale: value.scale, texture: value.texture.map { .init($0.resource) }) }
     }
 
-    public struct Opacity: ExpressibleByFloatLiteral {
+    public struct Opacity: ExpressibleByFloatLiteral, Hashable {
         public var scale: Float
         public var texture: PhysicallyBasedMaterial.Texture?
 
         public init(scale: Float = 1, texture: PhysicallyBasedMaterial.Texture? = nil) { (self.scale, self.texture) = (scale, texture) }
         public init(floatLiteral value: Float) { self.init(scale: value) }
         public init(_ value: CustomMaterial.Opacity) { self.init(scale: value.scale, texture: value.texture.map { .init($0.resource) }) }
+
+        public func hash(into hasher: inout Hasher) { hasher.combine(scale) }
     }
 
     /// How far the surface leans, from its x and its y. The mesh needs
@@ -226,7 +228,7 @@ public struct PhysicallyBasedMaterial: Material {
         public init(_ value: CustomMaterial.AmbientOcclusion) { texture = value.texture.map { .init($0.resource) } }
     }
 
-    public enum Blending {
+    public enum Blending: Hashable {
         case opaque
         case transparent(opacity: PhysicallyBasedMaterial.Opacity)
 

@@ -37,7 +37,8 @@ nonisolated enum Shaders {
         mat4 u_unprojection;
         // Its place, and the time.
         vec4 u_camera;
-        // And the alpha of what hides all behind it.
+        // Then the alpha of what hides all behind it, and how far into the
+        // output the picture begins.
         ivec4 u_lightCount;
         // The way to each and its shadow map, or -1; then its colour.
         vec4 u_lights[\(maximumLights * 2)];
@@ -74,18 +75,18 @@ nonisolated enum Shaders {
     /// over its input, by the input's logarithm.
     static let tone = """
     uniform sampler2D u_tone;
-    vec3 toneLookup(vec3 x, float start, float end, float row) {
+    vec3 port_toneAt(vec3 x, float start, float end, float row) {
         vec3 at = clamp((log2(max(x, vec3(1e-9))) - start) / (end - start), 0.0, 1.0);
         at = (at * \(Float(LightTables.tone.count - 1)) + 0.5) / \(Float(LightTables.tone.count));
         return vec3(texture(u_tone, vec2(at.r, row)).r, texture(u_tone, vec2(at.g, row)).r, texture(u_tone, vec2(at.b, row)).r);
     }
-    vec3 toneMap(vec3 light) {
+    vec3 port_tone(vec3 light) {
         light = clamp(light, 0.0, exp2(\(LightTables.toneEnd)));
-        return light * toneLookup(light, \(LightTables.toneStart), \(LightTables.toneEnd), 0.25);
+        return light * port_toneAt(light, \(LightTables.toneStart), \(LightTables.toneEnd), 0.25);
     }
-    vec3 undoToneMap(vec3 value) {
+    vec3 port_untone(vec3 value) {
         value = clamp(value, 0.0, exp2(\(LightTables.untoneEnd)));
-        return value * toneLookup(value, \(LightTables.untoneStart), \(LightTables.untoneEnd), 0.75);
+        return value * port_toneAt(value, \(LightTables.untoneStart), \(LightTables.untoneEnd), 0.75);
     }
 
     """
@@ -96,7 +97,7 @@ nonisolated enum Shaders {
     /// apart into three pairs each way, and the sampler takes a pair at once.
     static let shadow = """
     uniform highp sampler2DArrayShadow u_shadows;
-    float lightThrough(int map, vec3 G, float GL) {
+    float port_through(int map, vec3 G, float GL) {
         const float size = \(Float(RealityFrame.shadowTexels));
         const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
         const vec3 weights = vec3(0.033, 0.2458, 0.4424);
@@ -133,7 +134,7 @@ nonisolated enum Shaders {
     static func lighting(hasShadows: Bool) -> String { """
     uniform sampler2D u_shine;
     // G is the mesh's own normal, and N the one the surface has.
-    vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 G, vec3 V) {
+    vec3 port_lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 G, vec3 V) {
         const float PI = 3.14159265;
         roughness = clamp(roughness, 0.0, 1.0);
         metallic = clamp(metallic, 0.0, 1.0);
@@ -163,7 +164,7 @@ nonisolated enum Shaders {
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
             float through = 1.0;
-            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = lightThrough(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
+            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
             vec3 H = normalize(L + V);
             float NH = clamp((NL + NV) / length(L + V), 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
@@ -203,7 +204,7 @@ nonisolated enum Shaders {
         vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
         if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(u_camera.xyz - v_position);
-        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, u_finish.y);
+        o_color = vec4(port_lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, u_finish.y);
     }
     """
 
@@ -219,7 +220,7 @@ nonisolated enum Shaders {
         header + blocks + (isToneMapped ? "" : tone) + """
         out vec4 o_color;
         void main() {
-            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "undoToneMap(u_base.rgb)"), u_finish.y);
+            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "port_untone(u_base.rgb)"), u_finish.y);
         }
         """
     }
@@ -242,7 +243,7 @@ nonisolated enum Shaders {
         out vec4 o_color;
         void main() {
             vec4 layer = texelFetch(u_layer, ivec2(gl_FragCoord.xy) - u_origin, 0);
-            vec3 color = \(isToneMapped ? "toneMap(layer.rgb)" : "layer.rgb");
+            vec3 color = \(isToneMapped ? "port_tone(layer.rgb)" : "layer.rgb");
             o_color = vec4(color + layer.a * u_background.rgb, 1.0 - layer.a + layer.a * u_background.a);
         }
         """

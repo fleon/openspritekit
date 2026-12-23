@@ -40,7 +40,7 @@ import SpriteKitShim
         let largest = max(descriptor.width, descriptor.height)
         guard descriptor.width > 0, descriptor.height > 0 else { throw LowLevelTextureError("a texture can't be \(descriptor.width) × \(descriptor.height)") }
         guard descriptor.depth == 1, descriptor.arrayLength == 1 else { throw LowLevelTextureError("off Apple a texture is flat, and one") }
-        guard descriptor.mipmapLevelCount > 0, 1 << (descriptor.mipmapLevelCount - 1) <= largest else {
+        guard 1...(Int.bitWidth - largest.leadingZeroBitCount) ~= descriptor.mipmapLevelCount else {
             throw LowLevelTextureError("a \(descriptor.width) × \(descriptor.height) texture doesn't have \(descriptor.mipmapLevelCount) levels")
         }
         self.descriptor = descriptor
@@ -83,6 +83,10 @@ struct LowLevelTextureError: Error, CustomStringConvertible {
     public var pixelFormat: MTLPixelFormat { texture.descriptor.pixelFormat }
 
     package var storage: TextureStorage { texture.storage }
+}
+
+extension TextureResource: Equatable {
+    public nonisolated static func == (lhs: TextureResource, rhs: TextureResource) -> Bool { lhs === rhs }
 }
 
 public struct MaterialParameters {
@@ -169,7 +173,8 @@ public final class SurfaceTextures: Equatable, @unchecked Sendable {
 
     public static func == (a: SurfaceTextures, b: SurfaceTextures) -> Bool { a === b }
 
-    /// Goes up when any of them changes.
-    @MainActor package var version: UInt64 { entries.reduce(0) { $0 &+ $1.texture.resource.storage.version } }
+    /// The texels under each, which another texture's may have replaced, and
+    /// how often they have changed.
+    @MainActor package var texels: [(storage: TextureStorage, version: UInt64)] { entries.map { ($0.texture.resource.storage, $0.texture.resource.storage.version) } }
 }
 #endif

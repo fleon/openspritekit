@@ -41,6 +41,83 @@ struct MaterialTests {
         for function in [plain, other] { #expect(function.source.split(separator: "\n", omittingEmptySubsequences: false).count == file.split(separator: "\n", omittingEmptySubsequences: false).count) }
     }
 
+    /// Apple's answers.
+    @Test func anOpacityIsKept() throws {
+        let library = try RuntimeLibrary(["void shown() {}"])
+        let shader = CustomMaterial.SurfaceShader(named: "shown", in: library)
+        func white(_ alpha: Double) -> SKColor { SKColor(red: 1, green: 1, blue: 1, alpha: alpha) }
+        func scale(_ material: CustomMaterial) -> Float? { material.blending.opacity?.scale }
+        var own = try CustomMaterial(surfaceShader: shader, lightingModel: .lit)
+        own.baseColor.tint = white(0.5)
+        own.blending = .transparent(opacity: 0.4)
+        #expect(scale(own) == 0.5 && own._surface.opacity == 0.2 && own._surface.isBlended)
+        own.blending = .opaque
+        #expect(own.blending == .opaque && own._surface.opacity == 0.2 && !own._surface.isBlended)
+        own.opacityThreshold = 0.3
+        own.opacityThreshold = nil
+        #expect(own.opacityThreshold == 0.3)
+
+        var plain = PhysicallyBasedMaterial()
+        plain.baseColor.tint = white(0.5)
+        plain.blending = .transparent(opacity: 0.4)
+        plain.opacityThreshold = 0.2
+        var copy = try CustomMaterial(from: plain, surfaceShader: shader)
+        #expect(scale(copy) == 0.5 && copy._surface.opacity == 0.2 && copy.opacityThreshold == 0.2)
+        copy.baseColor.tint = white(1)
+        #expect(scale(copy) == 1 && copy._surface.opacity == 0.4)
+
+        var unlit = UnlitMaterial(color: white(0.5))
+        unlit.blending = .transparent(opacity: 0.4)
+        unlit.opacityThreshold = 0.2
+        let bare = try CustomMaterial(from: unlit, surfaceShader: shader)
+        #expect(scale(bare) == 0.5 && bare._surface.opacity == 0.25 && bare.opacityThreshold == 0)
+        let simple = try CustomMaterial(from: SimpleMaterial(color: white(0.5), isMetallic: false), surfaceShader: shader)
+        #expect(scale(simple) == 0.5 && simple._surface.opacity == 0.5)
+    }
+
+    /// What editors, checkers and other games write.
+    @Test func readsFilesAsTheyCome() throws {
+        let file = "\u{FEFF}" + """
+        #version 300 es
+        #define SMALL 1 /* begins here
+           and ends here */
+        void first() {}
+        #if SMALL
+        void twice() { surface_set_opacity(0.5); }
+        #else
+        void twice() {}
+        #endif
+        void split() {
+        #ifdef LARGE
+            if (true) {
+        #else
+            {
+        #endif
+            }
+        }
+        #if SMALL
+        void head() {
+        #else
+        void head() { int more;
+        #endif
+        }
+        #pragma sampler custom linear /* smooth */ repeat
+        #define saturate(v) \\
+            clamp(v, 0.0, 1.0)
+        void last() { discard_fragment(); }
+        """
+        let library = try RuntimeLibrary([file])
+        #expect(library.functionNames == ["first", "head", "last", "split", "twice"])
+        let last = try #require(library.function(named: "last"))
+        #expect(last.samplers[.custom] == SamplerSettings(mipFilter: .notMipmapped) && last.macros == ["SMALL", "saturate"])
+        for name in library.functionNames {
+            let source = try #require(library.function(named: name)).source
+            #expect(!source.contains("#version") && source.components(separatedBy: "#if").count == source.components(separatedBy: "#endif").count)
+            #expect(source.filter { $0 == "\n" }.count == file.filter { $0 == "\n" }.count)
+        }
+        #expect(throws: MTLLibraryError.self) { try RuntimeLibrary(["void a() {}\nvoid a() {}"]) }
+    }
+
     @Test func aPragmaSaysHowATextureIsRead() throws {
         #expect(try function("cut").samplers.isEmpty)
         #expect(try function("plain").samplers[.custom] == SamplerSettings(minFilter: .nearest, magFilter: .nearest, mipFilter: .notMipmapped))

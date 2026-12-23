@@ -26,13 +26,19 @@ final class GLShadows {
             var topology: MTLPrimitiveType
             var culling: SurfaceDescription.Culling
             var holes: SurfaceDescription?
-            var texels: UInt64
+            var texels: [Texels]
+        }
+
+        /// What a texture held.
+        struct Texels: Equatable {
+            var storage: ObjectIdentifier
+            var version: UInt64
         }
 
         var projection: float4x4
         var casters: [Caster]
-        /// Held, so that no other mesh takes its identity.
-        var meshes: [LowLevelMesh]
+        /// Held, so that nothing else takes their identities.
+        var held: [AnyObject]
     }
 
     init(count: Int) throws {
@@ -73,15 +79,15 @@ final class GLShadows {
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
                     version: caster.mesh.vertexBuffers.reduce(caster.mesh.indices.version) { $0 &+ $1.version },
                     offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, culling: caster.culling,
-                    holes: caster.holes, texels: caster.holes?.textures?.version ?? 0
+                    holes: caster.holes, texels: caster.holes?.textures?.texels.map { .init(storage: ObjectIdentifier($0.storage), version: $0.version) } ?? []
                 )
             }
-            // The game's own shader may move its holes with the time.
-            let isStill = !shadow.casters.contains { $0.holes?.function != nil }
+            // The game's own shader may move its holes with the time or the eye.
+            let isStill = !shadow.casters.contains { $0.holes?.function?.readsMoment ?? false }
             if isStill, let drawn = drawn[index], drawn.projection == shadow.projection, drawn.casters == casters { continue }
             drawn[index] = nil
             try draw(shadow, in: frame, into: layers[index], with: program, from: first, prepare)
-            drawn[index] = Drawn(projection: shadow.projection, casters: casters, meshes: shadow.casters.map(\.mesh))
+            drawn[index] = Drawn(projection: shadow.projection, casters: casters, held: shadow.casters.map(\.mesh) + shadow.casters.flatMap { $0.holes?.textures?.texels.map(\.storage) ?? [] })
         }
     }
 

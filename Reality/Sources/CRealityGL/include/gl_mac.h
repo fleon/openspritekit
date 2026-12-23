@@ -68,6 +68,7 @@ typedef struct __GLsync *GLsync;
 #define GL_CW 0x0900
 #define GL_CCW 0x0901
 #define GL_UNPACK_ALIGNMENT 0x0CF5
+#define GL_MAX_TEXTURE_SIZE 0x0D33
 #define GL_SAMPLES 0x80A9
 #define GL_BYTE 0x1400
 #define GL_UNSIGNED_BYTE 0x1401

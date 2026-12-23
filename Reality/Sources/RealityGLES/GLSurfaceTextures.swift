@@ -31,9 +31,12 @@ private final class GLImage {
     }
 
     private init(_ texture: TextureStorage, isDecoded: Bool) {
+        var largest: GLint = 0
+        glGetIntegerv(gl(GL_MAX_TEXTURE_SIZE), &largest)
         self.isDecoded = isDecoded
         versions = [UInt64](repeating: 0, count: texture.mipmapLevelCount)
         glBindTexture(gl(GL_TEXTURE_2D), object.name)
+        if max(texture.width, texture.height) > largest { print("RealityKit: a texture of \(texture.width) × \(texture.height) is black, for this GPU takes none over \(largest)") }
         glTexStorage2D(gl(GL_TEXTURE_2D), GLsizei(texture.mipmapLevelCount), gl(shape(of: texture).storage), GLsizei(texture.width), GLsizei(texture.height))
     }
 
@@ -47,24 +50,27 @@ private final class GLImage {
             versions[index] = level.version
             glTexSubImage2D(
                 gl(GL_TEXTURE_2D), GLint(index), 0, 0, GLsizei(level.width), GLsizei(level.height), gl(shape.channels),
-                gl(texture.format.isHalf ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE), shape.isExpanded ? texture.expanded(level) : level.bytes
+                gl(texture.format.isHalf || shape.isLinear ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE),
+                shape.isLinear ? texture.decoded(level) : shape.isExpanded ? texture.expanded(level) : level.bytes
             )
         }
         glPixelStorei(gl(GL_UNPACK_ALIGNMENT), 4)
     }
 
     /// WebGL has no swizzles and GLES no blue-first bytes or sRGB ones of
-    /// fewer than three channels: all these go as four.
-    private func shape(of texture: TextureStorage) -> (storage: Int32, channels: Int32, isExpanded: Bool) {
+    /// fewer than three channels: all these go as four. sRGB ones whose alpha
+    /// changes places go decoded, as half floats.
+    private func shape(of texture: TextureStorage) -> (storage: Int32, channels: Int32, isExpanded: Bool, isLinear: Bool) {
         let format = texture.format, isEncoded = format.isEncoded || isDecoded
+        if isEncoded, texture.mixesAlpha { return (GL_RGBA16F, GL_RGBA, true, true) }
         let isExpanded = texture.swizzle != nil || format.isBlueFirst || (isEncoded && format.channels < 4)
         switch (isExpanded ? 4 : format.channels, format.isHalf) {
-        case (1, false): return (GL_R8, GL_RED, false)
-        case (2, false): return (GL_RG8, GL_RG, false)
-        case (_, false): return (isEncoded ? GL_SRGB8_ALPHA8 : GL_RGBA8, GL_RGBA, isExpanded)
-        case (1, true): return (GL_R16F, GL_RED, false)
-        case (2, true): return (GL_RG16F, GL_RG, false)
-        case (_, true): return (GL_RGBA16F, GL_RGBA, isExpanded)
+        case (1, false): return (GL_R8, GL_RED, false, false)
+        case (2, false): return (GL_RG8, GL_RG, false, false)
+        case (_, false): return (isEncoded ? GL_SRGB8_ALPHA8 : GL_RGBA8, GL_RGBA, isExpanded, false)
+        case (1, true): return (GL_R16F, GL_RED, false, false)
+        case (2, true): return (GL_RG16F, GL_RG, false, false)
+        case (_, true): return (GL_RGBA16F, GL_RGBA, isExpanded, false)
         }
     }
 }

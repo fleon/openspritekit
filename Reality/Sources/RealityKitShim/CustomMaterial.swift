@@ -12,7 +12,7 @@ public enum CustomMaterialError: Error {
 /// None of its values does anything by itself. The shader reads them, or
 /// doesn't.
 public struct CustomMaterial: Material {
-    public struct SurfaceShader: Hashable {
+    public struct SurfaceShader: Hashable, @unchecked Sendable {
         public var name: String
         public var library: any MTLLibrary
 
@@ -51,6 +51,7 @@ public struct CustomMaterial: Material {
             set { worked.color = newValue }
         }
         var linear: SIMD3<Float> { worked.linear.xyz }
+        var alpha: Float { worked.linear.w }
 
         public init(tint: SKColor = .white, texture: CustomMaterial.Texture? = nil) {
             worked = WorkedColor(tint)
@@ -105,13 +106,16 @@ public struct CustomMaterial: Material {
         public init(_ value: PhysicallyBasedMaterial.Specular) { self.init(scale: value.scale, texture: value.texture.map { .init($0) }) }
     }
 
-    public struct Opacity: ExpressibleByFloatLiteral {
+    public struct Opacity: ExpressibleByFloatLiteral, Hashable {
         public var scale: Float
         public var texture: CustomMaterial.Texture?
 
         public init(scale: Float = 1, texture: CustomMaterial.Texture? = nil) { (self.scale, self.texture) = (scale, texture) }
         public init(floatLiteral value: Float) { self.init(scale: value) }
         public init(_ value: PhysicallyBasedMaterial.Opacity) { self.init(scale: value.scale, texture: value.texture.map { .init($0) }) }
+
+        public static func == (lhs: Opacity, rhs: Opacity) -> Bool { lhs.scale == rhs.scale && lhs.texture?.resource === rhs.texture?.resource }
+        public func hash(into hasher: inout Hasher) { hasher.combine(scale) }
     }
 
     public struct Normal {
@@ -133,9 +137,10 @@ public struct CustomMaterial: Material {
         public init(value: SIMD4<Float> = .init(repeating: 0), texture: CustomMaterial.Texture? = nil) { (self.value, self.texture) = (value, texture) }
     }
 
-    public enum Blending {
+    public enum Blending: Hashable {
         case opaque
-        /// The shader begins with this opacity, and may set another.
+        /// The shader begins with this opacity times the tint's alpha, and may
+        /// set another.
         case transparent(opacity: CustomMaterial.Opacity)
 
         public init(blending value: PhysicallyBasedMaterial.Blending) {
@@ -156,10 +161,25 @@ public struct CustomMaterial: Material {
     public var normal = Normal() { didSet { link() } }
     public var ambientOcclusion = AmbientOcclusion() { didSet { link() } }
     public var custom = Custom() { didSet { link() } }
-    public var blending = Blending.opaque { didSet { link() } }
+    /// Answers the tint's alpha for its scale, as Apple's does, whatever scale
+    /// it was given. That one counts, and stays when this turns opaque.
+    public var blending: Blending {
+        get { given.opacity.map { .transparent(opacity: .init(scale: baseColor.alpha, texture: $0.texture)) } ?? .opaque }
+        set {
+            given = newValue
+            if let opacity = newValue.opacity { opacityScale = opacity.scale }
+            link()
+        }
+    }
+    private var given = Blending.opaque
+    private var opacityScale: Float = 1
     /// Only a number for the shader, which leaves holes with
-    /// `discard_fragment()`.
-    public var opacityThreshold: Float? = 0
+    /// `discard_fragment()`. As on Apple, `nil` changes nothing.
+    public var opacityThreshold: Float? {
+        get { threshold }
+        set { threshold = newValue ?? threshold }
+    }
+    private var threshold: Float = 0
     public var faceCulling = FaceCulling.back
     public var readsDepth = true
     public var writesDepth = true
@@ -172,7 +192,9 @@ public struct CustomMaterial: Material {
         self.lightingModel = lightingModel
     }
 
-    /// Takes over all that the other says.
+    /// Takes over what the other says, but for an emissive colour's intensity
+    /// and, as on Apple, an unlit one's threshold and its blending's scale,
+    /// whose place the tint's alpha takes.
     public init(from material: any Material, surfaceShader: CustomMaterial.SurfaceShader) throws {
         try self.init(surfaceShader: surfaceShader, lightingModel: material._surface.shading == .lit ? .lit : .unlit)
         switch material {
@@ -190,10 +212,11 @@ public struct CustomMaterial: Material {
             baseColor = .init(material.color)
             metallic = .init(scale: material.metallic.value)
             roughness = .init(scale: material.roughness.value)
+            if material._surface.isBlended { blending = .transparent(opacity: 1.0) }
         case let material as UnlitMaterial:
             baseColor = .init(material.color)
             blending = .init(blending: material.blending)
-            opacityThreshold = material.opacityThreshold
+            if blending != .opaque { opacityScale = baseColor.alpha }
         case let material as CustomMaterial:
             let function = function
             self = material
@@ -212,7 +235,7 @@ public struct CustomMaterial: Material {
         SurfaceTextures.update(&textures, [
             .baseColor: read(baseColor.texture), .emissiveColor: read(emissiveColor.texture), .roughness: read(roughness.texture),
             .metallic: read(metallic.texture), .specular: read(specular.texture), .normal: read(normal.texture),
-            .ambientOcclusion: read(ambientOcclusion.texture), .opacity: read(blending.opacity?.texture), .custom: read(custom.texture),
+            .ambientOcclusion: read(ambientOcclusion.texture), .opacity: read(given.opacity?.texture), .custom: read(custom.texture),
         ])
     }
 
@@ -227,9 +250,9 @@ public struct CustomMaterial: Material {
         surface.roughness = roughness.scale
         surface.metallic = metallic.scale
         surface.specular = specular.scale
-        surface.isBlended = blending.opacity != nil
-        surface.opacity = blending.opacity?.scale ?? 1
-        surface.opacityThreshold = opacityThreshold
+        surface.isBlended = given != .opaque
+        surface.opacity = min(max(opacityScale * baseColor.alpha, 0), 1)
+        surface.opacityThreshold = threshold
         surface.culling = faceCulling.resolved
         surface.readsDepth = readsDepth
         surface.writesDepth = writesDepth

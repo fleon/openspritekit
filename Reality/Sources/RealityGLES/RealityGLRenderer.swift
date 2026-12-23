@@ -234,7 +234,7 @@ public final class RealityGLRenderer: RealityExecutor {
         for matrix in [flip, frame.view, projection, projection.inverse] { head += [matrix.columns.0, matrix.columns.1, matrix.columns.2, matrix.columns.3] }
         head.append(SIMD4(frame.cameraPosition, frame.time))
         let lights = frame.lights.prefix(Shaders.maximumLights)
-        head.append(SIMD4(Float(bitPattern: UInt32(lights.count)), Float(bitPattern: needsLayer ? 0 : 1), 0, 0))
+        head.append(SIMD4(Float(bitPattern: UInt32(lights.count)), Float(bitPattern: needsLayer ? 0 : 1), Float(bitPattern: UInt32(clamping: frame.viewport.x)), Float(bitPattern: UInt32(clamping: frame.viewport.y))))
         for light in lights { head += [SIMD4(light.direction, Float(light.shadow ?? -1)), SIMD4(light.color, 0)] }
         // The block is bound whole, so it is sent whole.
         let end = 18 + Shaders.maximumLights * 2

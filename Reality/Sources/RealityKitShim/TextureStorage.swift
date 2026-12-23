@@ -80,12 +80,38 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
         }
     }
 
+    /// Whether the swizzle takes a colour for the alpha or the alpha for a
+    /// colour. Apple's decodes sRGB before it swizzles and GL after, which is
+    /// then not the same.
+    package var mixesAlpha: Bool {
+        guard let swizzle else { return false }
+        func isColor(_ from: MTLTextureSwizzle) -> Bool { from == .red || from == .green || from == .blue }
+        return isColor(swizzle.alpha) || [swizzle.red, swizzle.green, swizzle.blue].contains(.alpha)
+    }
+
+    /// A level's texels as `expanded` gives them, its colours decoded first:
+    /// half floats.
+    package func decoded(_ level: Level) -> [UInt8] {
+        let channels = format.channels, alpha = channels - 1
+        var values = [UInt16](repeating: 0, count: level.bytes.count)
+        EncodedTables.shared.use { decode, _ in
+            for (index, byte) in level.bytes.enumerated() {
+                let isAlpha = channels == 4 && index % 4 == alpha
+                values[index] = Float16(isAlpha ? Float(byte) / 255 : decode[Int(byte)]).bitPattern
+            }
+        }
+        let bytes = values.withUnsafeBytes { [UInt8]($0) }
+        return expanded(Level(width: level.width, height: level.height, bytes: bytes), isHalf: true)
+    }
+
     /// A level's texels as red, green, blue and alpha, in the order the
     /// swizzle asks for.
-    package func expanded(_ level: Level) -> [UInt8] {
-        let part = format.isHalf ? 2 : 1, channels = format.channels, count = level.width * level.height
+    package func expanded(_ level: Level) -> [UInt8] { expanded(level, isHalf: format.isHalf) }
+
+    private func expanded(_ level: Level, isHalf: Bool) -> [UInt8] {
+        let part = isHalf ? 2 : 1, channels = format.channels, count = level.width * level.height
         let own: [MTLTextureSwizzle] = [.red, .green, .blue, .alpha]
-        let one: [UInt8] = format.isHalf ? [0x00, 0x3C] : [255]
+        let one: [UInt8] = isHalf ? [0x00, 0x3C] : [255]
         // Where each of the four is among a texel's channels; -1 for none and
         // -2 for one.
         let places = (swizzle.map { [$0.red, $0.green, $0.blue, $0.alpha] } ?? own).map { from -> Int in
@@ -100,7 +126,7 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
                 for _ in 0..<count {
                     result[write] = from == -2 ? one[byte] : level.bytes[read]
                     write += 4 * part
-                    read += format.size
+                    read += channels * part
                 }
             }
         }

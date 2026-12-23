@@ -26,21 +26,24 @@ public enum ShaderFiles {
     /// for in the main bundle's `Shaders` folder.
     public nonisolated(unsafe) static var provider: (() -> [String])?
 
-    static func all() -> [String] {
+    static func all() throws -> [String] {
         if let provider { return provider() }
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("Shaders"),
               let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
-        return names.sorted().filter { $0.hasSuffix(".glsl") }.compactMap { try? String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }
+        return try names.sorted().filter { $0.hasSuffix(".glsl") }.map { name in
+            do {
+                return try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
+            } catch { throw MTLLibraryError("\(name) can't be read: \(error)") }
+        }
     }
 }
 
 extension MTLDevice {
     /// The game's shader files. Nil if it has none, or if one can't be read.
     public func makeDefaultLibrary() -> (any MTLLibrary)? {
-        let files = ShaderFiles.all()
-        guard !files.isEmpty else { return nil }
         do {
-            return try RuntimeLibrary(files)
+            let files = try ShaderFiles.all()
+            return files.isEmpty ? nil : try RuntimeLibrary(files)
         } catch {
             print("Shaders: \(error)")
             return nil
@@ -78,20 +81,32 @@ public final class SurfaceFunction: Hashable, Sendable {
     package let source: String
     /// Every word of that, for what the function can ask for.
     package let words: Set<String>
+    /// What its file defines macros for.
+    package let macros: Set<String>
     package let samplers: [TextureSlot: SamplerSettings]
+    // Asked for every draw, and so worked out once.
+    /// Whether it may leave holes, in its shadow too.
+    package let discards: Bool
+    package let setsOpacity: Bool
+    /// Whether it may look otherwise a moment later, with nothing changed but
+    /// the time or the camera.
+    package let readsMoment: Bool
 
-    private init(name: String, source: String, words: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
+    private init(name: String, source: String, words: Set<String>, macros: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
         self.source = source
         self.words = words
+        self.macros = macros
         self.samplers = samplers
+        discards = words.contains("discard_fragment") || words.contains("discard")
+        setsOpacity = words.contains("surface_set_opacity")
+        readsMoment = !words.isDisjoint(with: [
+            "uniforms_time", "uniforms_model_to_view", "uniforms_world_to_view", "uniforms_view_to_projection", "uniforms_projection_to_view", "geometry_view_direction",
+        ])
     }
 
     public static func == (a: SurfaceFunction, b: SurfaceFunction) -> Bool { a === b }
     public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
-
-    /// Whether it may leave holes, in its shadow too.
-    package var discards: Bool { words.contains("discard_fragment") || words.contains("discard") }
 
     /// One for each name in each source, so that a library made again shares
     /// its programs with the first.
@@ -99,14 +114,22 @@ public final class SurfaceFunction: Hashable, Sendable {
 
     static func all(in source: String) throws -> [SurfaceFunction] {
         if let functions = known.withLock({ $0[source] }) { return functions }
-        let source = source.replacingOccurrences(of: "\r\n", with: "\n")
+        // The byte order mark is one that Windows' editors put first.
+        var source = source.replacingOccurrences(of: "\r\n", with: "\n")
+        if source.first == "\u{FEFF}" { source.removeFirst() }
         let parts = Part.all(in: source)
+        let macros = Set(parts.flatMap(\.directives).compactMap(macro))
         var functions: [SurfaceFunction] = [], samplers: [TextureSlot: SamplerSettings] = [:]
         for part in parts {
             for line in part.directives {
                 if let (slot, settings) = try sampler(line) { samplers[slot] = settings }
             }
             guard let name = part.name, part.isSurface else { continue }
+            if let before = functions.last(where: { $0.name == name }) {
+                // Written once for each side of an `#if`, it is one.
+                guard part.isElse else { throw MTLLibraryError("there are two shaders named \(before.name)") }
+                continue
+            }
             // From what any function may use, to all that comes to.
             var words = parts.reduce(into: Set([name])) { if $1.name == nil { $0.formUnion($1.words) } }
             var isIn = parts.map { $0.name == nil }, isGrowing = true
@@ -119,8 +142,8 @@ public final class SurfaceFunction: Hashable, Sendable {
                     words.formUnion(other.words)
                 }
             }
-            let text = zip(parts, isIn).map { part, isIn in isIn ? String(source[part.range]) : String(source[part.range].filter { $0 == "\n" }) }.joined()
-            functions.append(SurfaceFunction(name: name, source: text, words: words, samplers: samplers))
+            let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1) }.joined()
+            functions.append(SurfaceFunction(name: name, source: text, words: words, macros: macros, samplers: samplers))
         }
         return known.withLock { known in
             if let functions = known[source] { return functions }
@@ -139,6 +162,27 @@ public final class SurfaceFunction: Hashable, Sendable {
         var words: Set<String> = []
         /// The lines before it that begin with #, or in it.
         var directives: [String] = []
+        /// Where in it they are.
+        private var lines: [Range<String.Index>] = []
+        /// Whether it is on the far side of an `#else`.
+        var isElse = false
+
+        init(range: Range<String.Index>) { self.range = range }
+
+        /// Left out, it leaves its line ends and what begins with #, for an
+        /// `#endif` has to stay with its `#if`. The port says which GLSL it
+        /// is.
+        func text(of source: String, isWhole: Bool) -> String {
+            var text = "", at = range.lowerBound
+            func add(upTo end: String.Index) { text += isWhole ? String(source[at..<end]) : source[at..<end].filter { $0 == "\n" } }
+            for (line, directive) in zip(lines, directives) {
+                add(upTo: line.lowerBound)
+                text += directive.hasPrefix("#version") ? "" : String(source[line])
+                at = line.upperBound
+            }
+            add(upTo: range.upperBound)
+            return text
+        }
 
         static func all(in source: String) -> [Part] {
             var parts: [Part] = [], depth = 0
@@ -146,18 +190,35 @@ public final class SurfaceFunction: Hashable, Sendable {
             var start = source.startIndex, open = Part(range: start..<start), head: [Token.Kind] = []
             func isOpen(_ mark: Character) -> Bool { mark == "{" || mark == "(" || mark == "[" }
             var isBody = false
+            // Where each `#if` not yet ended found it: the other side begins
+            // from there too.
+            var branches: [(depth: Int, head: [Token.Kind], isBody: Bool, name: String?, isSurface: Bool, isElse: Bool)] = []
             for token in Token.all(in: source) {
                 switch token.kind {
                 case let .word(word): open.words.insert(word)
                 case let .directive(line):
                     open.directives.append(line)
-                    open.words.formUnion(line.split { !Token.isInWord($0) }.map(String.init))
+                    open.lines.append(token.range)
+                    let words = line.split { !Token.isInWord($0) }.map(String.init)
+                    open.words.formUnion(words)
+                    switch words.first {
+                    case "if", "ifdef", "ifndef":
+                        branches.append((depth, head, isBody, open.name, open.isSurface, open.isElse))
+                    case "else", "elif":
+                        guard let branch = branches.last else { break }
+                        (depth, head, isBody, open.name, open.isSurface) = (branch.depth, branch.head, branch.isBody, branch.name, branch.isSurface)
+                        open.isElse = true
+                    case "endif": open.isElse = branches.popLast()?.isElse ?? false
+                    default: break
+                    }
+                    let isElse = open.isElse
                     // Lines like it stand for themselves, between functions.
                     if depth == 0, head.isEmpty {
                         open.range = start..<token.range.upperBound
                         parts.append(open)
                         start = token.range.upperBound
                         open = Part(range: start..<start)
+                        open.isElse = isElse
                     }
                     continue
                 case let .mark(mark):
@@ -173,7 +234,9 @@ public final class SurfaceFunction: Hashable, Sendable {
                         open.range = start..<token.range.upperBound
                         parts.append(open)
                         start = token.range.upperBound
+                        let isElse = open.isElse
                         open = Part(range: start..<start)
+                        open.isElse = isElse
                         head = []
                         isBody = false
                         continue
@@ -185,6 +248,13 @@ public final class SurfaceFunction: Hashable, Sendable {
             open.range = start..<source.endIndex
             return parts + [open]
         }
+    }
+
+    /// What a line defines, if it does.
+    private static func macro(_ line: String) -> String? {
+        let words = line.dropFirst().split(whereSeparator: \.isWhitespace)
+        guard words.count > 1, words[0] == "define" else { return nil }
+        return String(words[1].prefix(while: Token.isInWord))
     }
 
     /// `#pragma sampler <slot> <words>`, which holds for the functions after
@@ -246,9 +316,8 @@ public final class SurfaceFunction: Hashable, Sendable {
                 } else if rest.hasPrefix("/*") {
                     rest = rest.range(of: "*/").map { rest[$0.upperBound...] } ?? ""
                 } else if first == "#", isLineStart {
-                    var end = rest.firstIndex(of: "\n") ?? rest.endIndex
-                    while end < rest.endIndex, rest[..<end].last == "\\" { end = rest[rest.index(after: end)...].firstIndex(of: "\n") ?? rest.endIndex }
-                    take(end) { line in .directive(line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line)) }
+                    let (line, end) = directive(rest)
+                    take(end) { _ in .directive(line) }
                 } else if isInWord(first) {
                     take(rest.firstIndex { !isInWord($0) } ?? rest.endIndex) { .word(String($0)) }
                     isLineStart = false
@@ -258,6 +327,27 @@ public final class SurfaceFunction: Hashable, Sendable {
                 }
             }
             return tokens
+        }
+
+        /// A line that begins with #, without its comments, and where it ends:
+        /// not where one it begins goes on, or after a backslash.
+        private static func directive(_ rest: Substring) -> (line: String, end: String.Index) {
+            var line = "", at = rest.startIndex
+            while at < rest.endIndex, rest[at] != "\n" {
+                if rest[at...].hasPrefix("//") {
+                    at = rest[at...].firstIndex(of: "\n") ?? rest.endIndex
+                } else if rest[at...].hasPrefix("/*") {
+                    at = rest[at...].range(of: "*/")?.upperBound ?? rest.endIndex
+                    line += " "
+                } else if rest[at...].hasPrefix("\\\n") {
+                    at = rest.index(at, offsetBy: 2)
+                    line += " "
+                } else {
+                    line.append(rest[at])
+                    at = rest.index(after: at)
+                }
+            }
+            return (line, at)
         }
 
         static func isInWord(_ character: Character) -> Bool { character == "_" || character.isLetter || character.isNumber }

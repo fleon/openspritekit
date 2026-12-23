@@ -91,12 +91,16 @@ final class GLPrograms {
         return program
     }
 
-    /// An error in a shader of the game's own names it.
+    /// One of the game's own that doesn't compile, as only one phone's driver
+    /// may find, says so once and is drawn as if it had no material: the rest
+    /// of the picture is as it was.
     private func surface(_ look: SurfaceLook) throws -> GLProgram {
         do {
             return try GLProgram(vertex: Shaders.surfaceVertex(look), fragment: Shaders.surfaceFragment(look))
         } catch {
-            throw look.function.map { RealityGLError("\($0.name): \(error)") } ?? error
+            guard let function = look.function else { throw error }
+            print("Shaders: \(function.name): \(error)")
+            return look.isCaster ? try program(.shadow) : try GLProgram(vertex: Shaders.vertex, fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }
 }
