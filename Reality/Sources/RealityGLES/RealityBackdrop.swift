@@ -15,8 +15,8 @@ public final class RealityBackdrop: SKViewBackdrop {
     private var texture: RuntimeTexture?
     /// Whether what went wrong has been said.
     private var hasFailed = false
-    /// Whether the picture can't be put on this screen at all.
-    private var isUnseen = false
+    /// The context in which the picture can't be put on the screen at all.
+    private var unseenIn: Int?
 
     /// `gl` draws every `RealityRenderer`, this one or another.
     public init(_ renderer: RealityRenderer, gl: RealityGLRenderer) {
@@ -33,11 +33,11 @@ public final class RealityBackdrop: SKViewBackdrop {
     }
 
     public func present() {
-        guard let texture, !isUnseen else { return }
+        guard let texture, unseenIn != GLObject.context else { return }
         do {
             try gl.present(texture)
         } catch {
-            isUnseen = true
+            unseenIn = GLObject.context
             say(error)
         }
     }
@@ -51,11 +51,6 @@ public final class RealityBackdrop: SKViewBackdrop {
     public func wasTakenAway() {
         texture = nil
         gl.rest()
-    }
-
-    public func contextWillGo() {
-        isUnseen = false
-        gl.contextLost()
     }
 
     private func output(width: Int, height: Int) throws -> RuntimeTexture {

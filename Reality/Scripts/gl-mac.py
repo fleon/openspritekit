@@ -3,8 +3,9 @@
 
 A Mac has no GLES headers, and the port's tests and parity run call ANGLE's
 functions, looked up at run time. This takes just the calls and constants
-Sources/RealityGLES uses out of Khronos's gl3.h, given as the one argument
-(the NDK's sysroot has it). Run it again when RealityGLES calls something new.
+Sources/RealityGLES and Parity/Port use out of Khronos's gl3.h, given as the
+one argument (the NDK's sysroot has it). Run it again when either calls
+something new.
 """
 import pathlib
 import re
@@ -12,7 +13,7 @@ import sys
 
 package = pathlib.Path(__file__).resolve().parent.parent
 header = pathlib.Path(sys.argv[1]).read_text()
-swift = "\n".join(p.read_text() for p in sorted((package / "Sources/RealityGLES").glob("*.swift")))
+swift = "\n".join(p.read_text() for folder in ("Sources/RealityGLES", "Parity/Port") for p in sorted((package / folder).glob("*.swift")))
 calls = {name for name in re.findall(r"\b(gl[A-Z]\w*)\(", swift)}
 constants = set(re.findall(r"\bGL_[A-Z0-9_]+\b", swift))
 

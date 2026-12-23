@@ -11,7 +11,7 @@ import SpriteKitShim
 /// GL's default (`restoreState`). What it bound is not: a renderer that shares
 /// the context and remembers its own program, vertex array, textures, buffers,
 /// blend or clear colour has to forget them and set them again.
-public final class RealityGLRenderer: RealityExecutor {
+public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var abilities = GLAbilities()
     /// The context that what it keeps is in (`GLObject.context`).
     private var context: Int?
@@ -38,10 +38,15 @@ public final class RealityGLRenderer: RealityExecutor {
     public var gpu: String { prepare(); return abilities.renderer }
 
     /// Puts it in charge of what every `RealityRenderer` draws.
-    public func register() { RealityExecution.executor = self }
+    public func register() {
+        RealityExecution.executor = self
+        SKView.backdropDevice = self
+    }
 
-    /// After the context is lost: everything is made again as it is needed.
-    public func contextLost() {
+    public func sweep() { GLObject.deleteDropped() }
+
+    /// Everything is made again as it is needed, in the next context.
+    public func contextWillGo() {
         GLObject.context += 1
         forget()
     }

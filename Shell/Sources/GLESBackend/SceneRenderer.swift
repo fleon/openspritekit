@@ -577,7 +577,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
     }
 
     public func rendererWillStop() {
-        view.backdrop?.contextWillGo()
+        SKView.backdropDevice?.contextWillGo()
         SKView.snapshot = nil
         SKTexture.readBack = nil
         SKTexture.pageDecoder = nil
@@ -704,6 +704,8 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
             let pixels = SurfaceGeometry.pixels(of: CGSize(width: screenWidth, height: screenHeight), scale: scale)
             backdrop.render(width: Int(pixels.width), height: Int(pixels.height), elapsed: frame.delta / max(slowdown, 1))
             state.forgetBindings()
+        } else {
+            SKView.backdropDevice?.sweep()
         }
 
         let projection = viewport.projection

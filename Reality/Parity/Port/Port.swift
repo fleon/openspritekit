@@ -2,6 +2,7 @@ import CRealityGL
 import Foundation
 import RealityGLES
 import RealityKitShim
+import SpriteKitShim
 
 /// The port's side: draws the scenes, on a Mac through ANGLE.
 @MainActor struct Port {
@@ -115,5 +116,41 @@ import RealityKitShim
             }
         }
         return count
+    }
+
+    /// How many buffers and textures stay behind once a scene and its backdrop
+    /// have gone.
+    func leftBehind(_ scene: ParityScene) throws -> Int {
+        func held() -> Int { (1..<GLuint(4096)).count { glIsBuffer($0) != 0 } + (1..<GLuint(4096)).count { glIsTexture($0) != 0 } }
+        func show() throws {
+            let reality = try RealityRenderer()
+            try scene.build(reality)
+            let backdrop = RealityBackdrop(reality, gl: renderer)
+            backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
+            backdrop.wasTakenAway()
+        }
+        // What every scene shares is made with the first.
+        try show()
+        renderer.sweep()
+        let before = held()
+        try show()
+        renderer.sweep()
+        return held() - before
+    }
+
+    /// Whether a scene drawn before the context went, with no backdrop there
+    /// to hear of it, is drawn alike in the next.
+    func outlivesContext(_ scene: ParityScene) throws -> Bool {
+        let texture = try texture(width: scene.width, height: scene.height), reality = try RealityRenderer()
+        try scene.build(reality)
+        func draw() throws -> [Float] {
+            try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
+            return try renderer.read(texture)
+        }
+        let before = try draw()
+        SKView.backdropDevice?.contextWillGo()
+        // The one context there is: its names are taken, so any used again
+        // from before would be another's.
+        return try draw() == before
     }
 }

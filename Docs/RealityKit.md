@@ -81,7 +81,7 @@ to draw its passes before the frame's target is bound, and to put its picture
 down once that target is cleared, colour and stencil, as it is now. The 2D
 renderer forgets its cached GL state after each: the 3D one puts the modes it
 set back to GL's defaults, and leaves what it bound. With no backdrop set it
-costs one `nil` check a frame.
+costs two `nil` checks a frame.
 
 A frame with 3D goes:
 
@@ -96,6 +96,10 @@ A frame with 3D goes:
 4. The 2D scene is drawn over it: interface, text, menus. As on Apple, the
    view needs `allowsTransparency` and the scene a clear `backgroundColor`,
    which is opaque by default.
+
+Taking the backdrop away frees what it draws into. Meshes and textures go once
+the game holds them no more, with the next frame, 3D or not. Turning
+`allowsTransparency` off only hides it, and frees nothing.
 
 The 3D pass never draws straight into the window. It needs depth, four samples
 a pixel and a linear, floating-point colour, and the window has none of these,
@@ -406,10 +410,12 @@ All measured through `DirectionalLightComponent.Shadow`:
 - **Only what is lit by a game's own shader casts from each copy.** Every plain
   material, cut out or not, casts once instead, from where the entity itself
   stands: a forest of `PhysicallyBasedMaterial` trees has one tree's shadow, at
-  its entity's place. The port does the same. Use a `CustomMaterial` for copies
-  that cast. Apple's isn't steady here: now and then, from one run to the next,
-  plain copies cast torn wedges instead. After recording Apple's pictures again,
-  look at `instances` and `instanced-parts` before keeping them.
+  its entity's place, and none while the box round its copies is outside the
+  shadow map, even with the entity in it. The port does the same. Use a
+  `CustomMaterial` for copies that cast. Apple's isn't steady here: now and
+  then, from one run to the next, plain copies cast torn wedges instead. After
+  recording Apple's pictures again, look at `instances` and `instanced-parts`
+  before keeping them.
 - **A copy stands** at its transform within its entity's, whatever that is:
   turned, stretched, or mirrored, when it shows its insides like any mirrored
   model. A shader's `model_to_world` and the rest are its own.

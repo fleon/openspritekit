@@ -21,7 +21,20 @@ import Foundation
     /// The view has another now, or none: whatever the screen's size costs in
     /// memory can go. The context is there.
     func wasTakenAway()
+}
 
-    /// The context is going, and all it made in it.
+/// What draws backdrops, and keeps things of its own in the context whether or
+/// not a view shows one.
+@MainActor public protocol SKViewBackdropDevice: AnyObject {
+    /// Between frames, in each that has no backdrop: frees what nothing holds
+    /// any more.
+    func sweep()
+
+    /// The context is going, and all that was made in it.
     func contextWillGo()
+}
+
+extension SKView {
+    /// Installed by the device itself. Nil in a game with nothing in 3D.
+    public static var backdropDevice: (any SKViewBackdropDevice)?
 }

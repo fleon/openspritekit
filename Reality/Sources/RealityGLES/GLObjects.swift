@@ -50,6 +50,7 @@ nonisolated final class GLObject: @unchecked Sendable {
     /// On the GL thread, between frames.
     static func deleteDropped() {
         let names = dropped.withLock { names in
+            guard !names.isEmpty else { return names }
             defer { names.removeAll(keepingCapacity: true) }
             return names
         }

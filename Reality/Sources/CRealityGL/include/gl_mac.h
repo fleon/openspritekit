@@ -182,6 +182,8 @@ typedef struct __GLsync *GLsync;
     F(void, glGetShaderInfoLog, (GLuint shader, GLsizei bufSize, GLsizei *length, GLchar *infoLog), (shader, bufSize, length, infoLog)) \
     F(const GLubyte *, glGetString, (GLenum name), (name)) \
     F(GLint, glGetUniformLocation, (GLuint program, const GLchar *name), (program, name)) \
+    F(GLboolean, glIsBuffer, (GLuint buffer), (buffer)) \
+    F(GLboolean, glIsTexture, (GLuint texture), (texture)) \
     F(void, glLinkProgram, (GLuint program), (program)) \
     F(void, glPixelStorei, (GLenum pname, GLint param), (pname, param)) \
     F(void, glReadPixels, (GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void *pixels), (x, y, width, height, format, type, pixels)) \

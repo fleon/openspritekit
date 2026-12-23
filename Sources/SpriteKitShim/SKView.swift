@@ -70,7 +70,8 @@ open class SKView: UIView {
     /// here only its `backdrop` can be. False, that is black.
     public final var allowsTransparency = false
 
-    /// Drawn behind the scene while the view `allowsTransparency`.
+    /// Drawn behind the scene while the view `allowsTransparency`. It keeps its
+    /// memory until it is taken away.
     public final var backdrop: (any SKViewBackdrop)? {
         didSet { if oldValue !== backdrop { oldValue?.wasTakenAway() } }
     }
