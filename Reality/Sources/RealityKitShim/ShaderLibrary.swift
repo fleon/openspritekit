@@ -118,11 +118,12 @@ public final class SurfaceFunction: Hashable, Sendable {
         var source = source.replacingOccurrences(of: "\r\n", with: "\n")
         if source.first == "\u{FEFF}" { source.removeFirst() }
         let parts = Part.all(in: source)
-        let ownNames = Set(parts.flatMap(\.directives).compactMap(macro) + parts.compactMap(\.name))
+        // Those an `#if` may leave out are taken from the port only there.
+        let ownNames = Set(parts.flatMap { part in part.directives.filter { !$0.isInIf }.compactMap { macro($0.line) } + [part.isInIf ? nil : part.name].compactMap { $0 } })
         var functions: [SurfaceFunction] = [], met: [String: Bool] = [:], samplers: [TextureSlot: SamplerSettings] = [:]
         for part in parts {
-            for line in part.directives {
-                if let (slot, settings) = try sampler(line) { samplers[slot] = settings }
+            for directive in part.directives {
+                if let (slot, settings) = try sampler(directive.line) { samplers[slot] = settings }
             }
             guard let name = part.name, part.isSurface else { continue }
             if let isBeforeInIf = met.updateValue(part.isInIf, forKey: name) {
@@ -142,7 +143,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                     words.formUnion(other.words)
                 }
             }
-            let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1) }.joined()
+            let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1, besides: ownNames) }.joined()
             functions.append(SurfaceFunction(name: name, source: text, words: words, ownNames: ownNames, samplers: samplers))
         }
         return known.withLock { known in
@@ -161,9 +162,7 @@ public final class SurfaceFunction: Hashable, Sendable {
         var isSurface = false
         var words: Set<String> = []
         /// The lines before it that begin with #, or in it.
-        var directives: [String] = []
-        /// Where in it they are.
-        private var lines: [Range<String.Index>] = []
+        var directives: [(line: String, range: Range<String.Index>, isInIf: Bool)] = []
         /// Whether an `#if` round it says if it is there.
         var isInIf = false
 
@@ -171,14 +170,21 @@ public final class SurfaceFunction: Hashable, Sendable {
 
         /// Left out, it leaves its line ends and what begins with #, for an
         /// `#endif` has to stay with its `#if`. The port says which GLSL it
-        /// is.
-        func text(of source: String, isWhole: Bool) -> String {
+        /// is. What an `#if` may leave out takes its name from the port's
+        /// macros where it stands, unless it is one of `ownNames`.
+        func text(of source: String, isWhole: Bool, besides ownNames: Set<String>) -> String {
+            func freeing(_ name: String?, at place: String.Index) -> String {
+                guard let name, !ownNames.contains(name) else { return "" }
+                return "#undef \(name)\n#line \(source[..<place].count { $0 == "\n" } + 1)\n"
+            }
             var text = "", at = range.lowerBound
+            if isWhole, isInIf, case let line = freeing(name, at: at), !line.isEmpty { text += "\n" + line }
             func add(upTo end: String.Index) { text += isWhole ? String(source[at..<end]) : source[at..<end].filter { $0 == "\n" } }
-            for (line, directive) in zip(lines, directives) {
-                add(upTo: line.lowerBound)
-                text += directive.hasPrefix("#version") ? "" : String(source[line])
-                at = line.upperBound
+            for (line, range, isInIf) in directives {
+                add(upTo: range.lowerBound)
+                if isInIf { text += freeing(macro(line), at: range.lowerBound) }
+                text += line.hasPrefix("#version") ? "" : String(source[range])
+                at = range.upperBound
             }
             add(upTo: range.upperBound)
             return text
@@ -201,17 +207,16 @@ public final class SurfaceFunction: Hashable, Sendable {
                 case .word where skipped > 0, .mark where skipped > 0: continue
                 case let .word(word): open.words.insert(word)
                 case let .directive(line):
-                    open.directives.append(line)
-                    open.lines.append(token.range)
                     let words = line.split { !Token.isInWord($0) }.map(String.init)
                     if skipped > 0 {
                         if words.first?.hasPrefix("if") == true { skipped += 1 }
                         if words.first == "endif" { skipped -= 1 }
                         if skipped > 1 || (skipped == 1 && words.first != "else" && words.first != "elif") { continue }
                         skipped = 0
-                    } else if words == ["if", "0"] {
+                    } else if words == ["if", "0"], line.allSatisfy({ Token.isInWord($0) || $0.isWhitespace || "#()".contains($0) }) {
                         skipped = 1
                     }
+                    open.directives.append((line, token.range, !branches.isEmpty))
                     open.words.formUnion(words)
                     switch words.first {
                     case "if", "ifdef", "ifndef":

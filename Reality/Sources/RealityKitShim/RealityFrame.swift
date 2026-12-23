@@ -211,7 +211,9 @@ import SpriteKitShim
                 placements[at].normal = Self.turning(world)
             }
             guard isSeen else { continue }
-            draws.append(Draw(placement: at, mesh: mesh, part: part, surface: surface, depth: dot(placed.center - view.eye, view.forward)))
+            let depth = dot(placed.center - view.eye, view.forward)
+            // A place that isn't a number would leave the others unsorted.
+            draws.append(Draw(placement: at, mesh: mesh, part: part, surface: surface, depth: depth.isFinite ? depth : 0))
         }
     }
 

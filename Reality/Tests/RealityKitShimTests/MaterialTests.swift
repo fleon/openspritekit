@@ -113,12 +113,24 @@ struct MaterialTests {
         for name in library.functionNames {
             let source = try #require(library.function(named: name)).source
             #expect(!source.contains("#version") && source.components(separatedBy: "#if").count == source.components(separatedBy: "#endif").count)
-            #expect(source.filter { $0 == "\n" }.count == file.filter { $0 == "\n" }.count)
+            // Every line says which of the file's it is.
+            let lines = file.components(separatedBy: "\n")
+            var number = 1
+            for line in source.components(separatedBy: "\n") {
+                if line.hasPrefix("#line ") {
+                    number = try #require(Int(line.dropFirst(6)))
+                } else if !line.hasPrefix("#undef ") {
+                    #expect(line.isEmpty || lines[number - 1].contains(line))
+                    number += 1
+                }
+            }
+            #expect(number == lines.count + 1)
         }
         #expect(throws: MTLLibraryError.self) { try RuntimeLibrary(["void a() {}\nvoid a() {}"]) }
         // Old ones kept by, and one for each of two `#if`s.
         for kept in ["#if 0\nvoid a() {}\n#endif\nvoid a() {}", "#ifdef X\nvoid a() {}\n#endif\n#ifndef X\nvoid a() {}\n#endif",
-                     "#if 0\nit's } broken {{ (\n#ifdef X\n#else\n#endif\n#else\nvoid a() {}\n#endif"] {
+                     "#if 0\nit's } broken {{ (\n#ifdef X\n#else\n#endif\n#else\nvoid a() {}\n#endif",
+                     "#if !0\nvoid a() {}\n#endif", "#if (0)\nvoid b() {}\n#endif\nvoid a() {}"] {
             #expect(try RuntimeLibrary([kept]).functionNames == ["a"], "\(kept)")
         }
     }
@@ -130,6 +142,13 @@ struct MaterialTests {
         for line in ["#pragma sampler", "#pragma sampler colour linear", "#pragma sampler custom smooth", "#pragma sampler custom max_anisotropy(99)"] {
             #expect(throws: MTLLibraryError.self) { try RuntimeLibrary([line + "\nvoid a() {}"]) }
         }
+    }
+
+    @Test func whatIsLeftOutSaysNothing() throws {
+        let library = try RuntimeLibrary(["#if 0\n#pragma sampler custom nearest\n#define saturate(x) x\n#endif\nvoid a() {}"])
+        let function = try #require(library.function(named: "a"))
+        #expect(function.samplers.isEmpty && function.ownNames == ["a"])
+        #expect(!function.source.contains("#undef"))
     }
 
     @MainActor @Test func refusesTexturesThatCannotBe() {
