@@ -3,7 +3,7 @@ import Foundation
 import SpriteKitShim
 
 // Apple's shapes, vertex for vertex and in its order, as `MeshResource.contents`
-// gives them (`Parity/Probes`): a shader that reads `uv0` or a tangent sees
+// gives them (`Parity/Apple/meshes.swift`): a shader that reads `uv0` or a tangent sees
 // the same on both sides, and so does a silhouette.
 extension MeshData {
     /// How many sides a round shape has.

@@ -1,4 +1,4 @@
-// Measures Apple's light and its tone curve (README.md):
+// Measures Apple's light and its tone curve (Docs/RealityKit.md, "Light"):
 //
 //   xcrun swiftc -O -parse-as-library light.swift -o light && ./light <folder>
 //

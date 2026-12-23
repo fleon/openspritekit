@@ -122,10 +122,11 @@ struct MeshData {
     /// Works out the normals and tangents a mesh came without, as Apple's
     /// does: each face counts by its area, a quad as a whole for its four
     /// corners, and a tangent and bitangent are each squared up against the
-    /// normal, not against each other. `faces` says which each triangle is
+    /// normal, not against each other. Given one of the two, it makes neither.
+    /// `faces` says which each triangle is
     /// of, in order.
     private mutating func fillIn(faces: [Int]) {
-        let needsTangents = !coordinates.isEmpty && (tangents.isEmpty || bitangents.isEmpty)
+        let needsTangents = !coordinates.isEmpty && tangents.isEmpty && bitangents.isEmpty
         guard normals.isEmpty || needsTangents else { return }
         let none = [SIMD3<Float>](repeating: SIMD3(), count: positions.count)
         var facing = none, along = none, across = none
@@ -165,8 +166,8 @@ struct MeshData {
                 return direction(sum - n * dot(sum, n)) ?? fallback
             }
         }
-        if tangents.isEmpty { tangents = squaredUp(along, SIMD3(1, 0, 0)) }
-        if bitangents.isEmpty { bitangents = squaredUp(across, SIMD3(0, 1, 0)) }
+        tangents = squaredUp(along, SIMD3(1, 0, 0))
+        bitangents = squaredUp(across, SIMD3(0, 1, 0))
     }
 }
 #endif

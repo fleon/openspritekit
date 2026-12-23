@@ -62,7 +62,9 @@ import RealityKitShim
         let texture = try texture(width: scene.width, height: scene.height)
         let reality = try RealityRenderer()
         try scene.build(reality)
-        try reality.updateAndRender(deltaTime: 1 / 60, cameraOutput: .init(.singleProjection(colorTexture: texture)))
+        var target = RealityRenderer.CameraOutput.Descriptor.singleProjection(colorTexture: texture)
+        target.viewports = [scene.viewport]
+        try reality.updateAndRender(deltaTime: 1 / 60, cameraOutput: .init(target))
         return Picture(width: scene.width, height: scene.height, values: try renderer.read(texture))
     }
 }

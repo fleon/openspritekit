@@ -21,6 +21,7 @@ nonisolated enum Shaders {
     #version 300 es
     precision highp float;
     precision highp int;
+    precision highp sampler2D;
 
     """
 
@@ -35,7 +36,8 @@ nonisolated enum Shaders {
     layout(std140) uniform Draw {
         mat4 u_world;
         mat3 u_normal;
-        // Base colour and roughness, emissive and metallic, specular.
+        // Base colour and roughness, emissive and metallic, specular and
+        // opacity.
         vec4 u_base;
         vec4 u_emissive;
         vec4 u_finish;
@@ -134,10 +136,12 @@ nonisolated enum Shaders {
     in vec3 v_normal;
     out vec4 o_color;
     void main() {
-        vec3 N = normalize(v_normal);
+        // A flattened model's may be gone, and then no light falls on it.
+        float size = length(v_normal);
+        vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
         if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(u_camera.xyz - v_position);
-        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, 1.0);
+        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, u_finish.y);
     }
     """
 

@@ -3,7 +3,8 @@
 
 // The GLES 3 calls, from the platform's own headers: Android's, ANGLE's on
 // Windows, and on the web the page's WebGL 2 as imports, as the 2D renderer
-// takes them (CAndroidShell.h). A Mac has none, so there the tests and the
+// takes them (CAndroidShell.h), once the page has them all: the web is a
+// later step (Docs/RealityKit.md, "Order of work"). A Mac has none, so there the tests and the
 // parity run open an ANGLE of their own (`reality_gl_open`).
 
 #ifdef __APPLE__

@@ -23,9 +23,7 @@ import SpriteKitShim
     /// Whether a renderer holds it, and nothing above it is disabled.
     public var isActive: Bool {
         guard isEnabledInHierarchy else { return false }
-        var root = self
-        while let parent = root.parentEntity { root = parent }
-        return root.rendererCount > 0
+        return root.renderer != nil
     }
 
     public nonisolated let id: UInt64 = Entity.nextID()
@@ -38,8 +36,8 @@ import SpriteKitShim
     var localTransform: Transform? = Transform()
     var modelComponent: ModelComponent?
     fileprivate var otherComponents: [ObjectIdentifier: any Component] = [:]
-    /// How many renderers have it as a root.
-    var rendererCount = 0
+    /// The one that has it as a root: an entity is a root or a child, once.
+    weak var renderer: RealityRenderer?
 
     public required init() {}
 
@@ -78,6 +76,8 @@ import SpriteKitShim
     /// A copy with the same components, outside any hierarchy.
     public func clone(recursive: Bool) -> Self {
         let copy = Self()
+        // What its `init` added comes with the children, or not at all.
+        copy.children.removeAll()
         copy.name = name
         copy.isEnabled = isEnabled
         copy.localTransform = localTransform
@@ -235,16 +235,25 @@ extension HasHierarchy {
         parent.childEntities.removeAll { $0 === self }
     }
 
+    /// Out of the parent or the renderer that has it.
+    func leaveHierarchy() {
+        removeFromParent()
+        if let renderer {
+            var roots = renderer.entities
+            roots.remove(self)
+        }
+    }
+
     fileprivate func insertChild(_ entity: Entity, at index: Int, preservingWorldTransform: Bool) {
         var above: Entity? = self
         while let each = above {
             precondition(each !== entity, "an entity can't be its own descendant")
             above = each.parentEntity
         }
+        // One that is here already keeps its place.
+        guard entity.parentEntity !== self else { return }
         let world = preservingWorldTransform ? entity.transformMatrix(relativeTo: nil) : nil
-        var index = index
-        if entity.parentEntity === self, let old = childEntities.firstIndex(where: { $0 === entity }), old < index { index -= 1 }
-        entity.removeFromParent()
+        entity.leaveHierarchy()
         childEntities.insert(entity, at: min(index, childEntities.count))
         entity.parentEntity = self
         if let world { entity.setTransformMatrix(world, relativeTo: nil) }

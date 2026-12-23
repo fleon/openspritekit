@@ -138,4 +138,74 @@ extension ParityScene {
         ])
         renderer.add(try MeshResource(from: mesh), [surface(color(0.3, 0.6, 0.9), roughness: 0.3), surface(color(0.9, 0.5, 0.2), roughness: 0.8)])
     }
+
+    /// What is seen through: apart, over each other in either order, crossing,
+    /// over and under what isn't, and with a highlight.
+    static let glass = ParityScene(name: "glass", width: 240, height: 192) { renderer in
+        renderer.cameraSettings.colorBackground = .color(gray(0.6))
+        renderer.orthographic(from: V3(0, 0, 10), height: 4)
+        renderer.sun(from: V3(2, 3, 5), lux: 1500)
+        @MainActor func glass(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double, roughness: Float = 0.8) -> SimpleMaterial {
+            SimpleMaterial(color: color(red, green, blue, alpha), roughness: .float(roughness), isMetallic: false)
+        }
+        let square = MeshResource.generatePlane(width: 0.7, height: 0.7), ball = MeshResource.generateSphere(radius: 0.45)
+        for column in 0..<5 {
+            renderer.add(ball, [glass(0.9, 0.3, 0.2, Double(column) / 4, roughness: 0.3)], at: V3(Float(column) - 2, 1.5, 0))
+        }
+        renderer.add(square, [glass(1, 0, 0, 0.5)], at: V3(-2, 0.4, 0.5))
+        renderer.add(square, [glass(0, 0, 1, 0.5)], at: V3(-1.8, 0.6, 0))
+        renderer.add(square, [glass(0, 0, 1, 0.5)], at: V3(-0.6, 0.6, 0))
+        renderer.add(square, [glass(1, 0, 0, 0.5)], at: V3(-0.8, 0.4, 0.5))
+        for (index, yaw) in [Float(0.6), -0.6].enumerated() {
+            renderer.add(square, [glass(index == 0 ? 1 : 0, 0.5, index == 0 ? 0 : 1, 0.6)], at: V3(0.6, 0.5, Float(index) * 0.01)).orientation = Transform(yaw: yaw).rotation
+        }
+        renderer.add(square, [glass(0.2, 1, 0.4, 0.4)], at: V3(1.8, 0.4, 1))
+        renderer.add(square, [surface(color(0.9, 0.8, 0.2), roughness: 0.7)], at: V3(1.6, 0.6, 0))
+        renderer.add(square, [surface(color(0.9, 0.8, 0.2), roughness: 0.7)], at: V3(-1.5, -1, 1))
+        renderer.add(square, [glass(0.2, 0.4, 1, 0.4)], at: V3(-1.3, -1.2, 0))
+        var both = glass(0.2, 0.9, 0.6, 0.4)
+        both.faceCulling = .none
+        renderer.add(.generateBox(size: 0.7), [both], at: V3(0, -1, 0)).orientation = Transform(pitch: 0.5, yaw: 0.6).rotation
+        let metal = SimpleMaterial(color: color(1, 0.8, 0.4, 0.5), roughness: 0.4, isMetallic: true)
+        renderer.add(ball, [metal], at: V3(1.5, -1, 0))
+    }
+
+    /// Models flattened, stretched under a turned one, and mirrored in all
+    /// three axes.
+    static let bent = ParityScene(name: "bent", width: 240, height: 144) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0.1))
+        renderer.orthographic(from: V3(3, 6, 9), height: 3)
+        renderer.sun(from: V3(4, 5, 2), lux: 1200)
+        let meshes = [MeshResource.generateBox(size: 0.8), .generateSphere(radius: 0.4)]
+        for (row, mesh) in meshes.enumerated() {
+            // A box may be flat; a flat ball is lit by half on Apple, by no
+            // rule we can see.
+            for (column, scale) in [V3(1, row == 0 ? 0 : 0.2, 1), V3(1, 0.01, 1), V3(row == 0 ? 0 : 0.1, 1, 1), V3(-1, -1, -1)].enumerated() {
+                renderer.add(mesh, [surface(color(0.8, 0.6, 0.5), roughness: 0.6)], at: V3(Float(column) - 2, 0, Float(row) * 1.6 - 0.8)).scale = scale
+            }
+            let stretched = Entity()
+            stretched.position = V3(2, 0, Float(row) * 1.6 - 0.8)
+            stretched.scale = V3(1.4, 0.5, 0.8)
+            let turned = ModelEntity(mesh: mesh, materials: [surface(color(0.8, 0.6, 0.5), roughness: 0.6)])
+            turned.orientation = Transform(pitch: 0.4, yaw: 0.3, roll: 0.8).rotation
+            stretched.addChild(turned)
+            renderer.entities.append(stretched)
+        }
+    }
+
+    /// A picture drawn in part of its texture, with the tone curve and
+    /// without: what is round it comes out differently.
+    static let window = windowed("window", isToneMapped: true)
+    static let plainWindow = windowed("window-plain", isToneMapped: false)
+
+    private static func windowed(_ name: String, isToneMapped: Bool) -> ParityScene {
+        ParityScene(name: name, width: 160, height: 120, viewport: .init(originX: 0.25, originY: 0.1, width: 0.5, height: 0.6)) { renderer in
+            renderer.cameraSettings.isToneMappingEnabled = isToneMapped
+            renderer.cameraSettings.colorBackground = .color(gray(0.5))
+            renderer.perspective(from: V3(0, 2, 5), degrees: 40)
+            renderer.sun(from: V3(2, 3, 5), lux: 1500)
+            renderer.add(.generateBox(size: 1.6), [surface(color(0.3, 0.7, 0.9), roughness: 0.5)]).orientation = Transform(yaw: 0.5).rotation
+        }
+    }
 }

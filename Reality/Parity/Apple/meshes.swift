@@ -12,6 +12,12 @@ import RealityKit
     split.materials = .perFace([1, 0, 1])
     var flat = fan
     flat.textureCoordinates = nil
+    var lined = flat
+    lined.tangents = MeshBuffers.Tangents((0..<6).map { V3(1, Float($0) * 0.1, 0.2) })
+    var crossed = flat
+    crossed.bitangents = MeshBuffers.Tangents((0..<6).map { V3(Float($0) * 0.1, 1, 0.2) })
+    var both = fan
+    both.tangents = lined.tangents
     let meshes: [(String, MeshResource)] = [
         ("box", .generateBox(width: 1, height: 2, depth: 3)),
         ("box split", .generateBox(width: 1, height: 2, depth: 3, splitFaces: true)),
@@ -25,6 +31,7 @@ import RealityKit
         ("cone", .generateCone(height: 1, radius: 0.5)),
         ("cylinder", .generateCylinder(height: 1, radius: 0.5)),
         ("fan", try .generate(from: [fan])), ("fan split", try .generate(from: [split])), ("fan with no coordinates", try .generate(from: [flat])),
+        ("fan with tangents", try .generate(from: [lined])), ("fan with bitangents", try .generate(from: [crossed])), ("fan with tangents and coordinates", try .generate(from: [both])),
     ]
     var results: [String: [[String: [Float]]]] = [:]
     for (name, mesh) in meshes {

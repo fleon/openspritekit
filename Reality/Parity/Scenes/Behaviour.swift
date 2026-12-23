@@ -10,7 +10,7 @@ import simd
 /// Numbers both sides work out from the same calls: Apple's are kept in
 /// `Pictures/behaviour.json`, and the port's tests hold it to them.
 @MainActor enum Behaviour {
-    static func measure() -> [String: [Float]] {
+    static func measure() throws -> [String: [Float]] {
         var results: [String: [Float]] = [:]
         func record(_ name: String, _ values: [Float]) { results[name] = values }
         func vector(_ v: V3) -> [Float] { [v.x, v.y, v.z] }
@@ -101,6 +101,52 @@ import simd
         record("bounds of the active", box(outer.visualBounds(relativeTo: nil, excludeInactive: true)))
         let turned = BoundingBox(min: V3(-1, 0, 1), max: V3(2, 1, 1.5)).transformed(by: placed.matrix)
         record("a box turned", box(turned) + vector(turned.center) + vector(turned.extents) + [turned.boundingRadius])
+
+        // Who holds an entity: one renderer or one parent, once.
+        let renderer = try RealityRenderer(), second = try RealityRenderer()
+        let crew = (0..<5).map { index in let entity = Entity(); entity.name = String(index); return entity }
+        func names(_ entities: some Sequence<Entity>) -> [Float] { entities.compactMap { Float($0.name) } }
+        for index in [0, 1, 0, 2, 3] { renderer.entities.append(crew[index]) }
+        record("roots, one added twice", names(renderer.entities))
+        crew[1].addChild(crew[0])
+        record("roots, one now a child", names(renderer.entities))
+        second.entities.append(crew[2])
+        record("roots, one now another renderer's", names(renderer.entities) + [-1] + names(second.entities))
+        renderer.entities.append(crew[0])
+        record("a child now a root", names(renderer.entities) + [-1] + names(crew[1].children))
+        for index in [2, 4] { renderer.entities.append(crew[index]) }
+        renderer.entities.remove(crew[3])
+        record("roots, one taken out", names(renderer.entities))
+        renderer.entities.remove(at: 0)
+        record("roots, the first taken out", names(renderer.entities))
+        renderer.entities.insert(crew[3], beforeIndex: 1)
+        record("roots, one put between", names(renderer.entities))
+        renderer.entities.removeAll { $0.name == "3" }
+        record("roots, some taken out", names(renderer.entities))
+        crew[1].removeChild(crew[0])
+        renderer.entities.removeAll()
+        renderer.entities.append(crew[2])
+        record("who is active", crew.map { $0.isActive ? 1 : 0 })
+        for index in [0, 2, 3, 0] { crew[1].addChild(crew[index]) }
+        record("children, one added twice", names(crew[1].children))
+        crew[1].children.insert(crew[4], beforeIndex: 1)
+        record("children, one put between", names(crew[1].children))
+        record("a copy's children", [true, false].map { Float(Pair().clone(recursive: $0).children.count) })
+        record("an empty box within", [BoundingBox(min: V3(0, 0, 0), max: V3(1, 1, 1)).contains(BoundingBox.empty) ? 1 : 0])
+
+        let place = LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0), other3 = LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: 0)
+        func isMade(_ vertices: Int, _ attributes: [LowLevelMesh.Attribute], _ indices: Int) -> Float {
+            (try? LowLevelMesh(descriptor: .init(vertexCapacity: vertices, vertexAttributes: attributes, vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: indices))) == nil ? 0 : 1
+        }
+        record("meshes that can be made", [isMade(3, [place], 3), isMade(0, [place], 3), isMade(3, [other3], 3), isMade(3, [place], 0)])
         return results
+    }
+}
+
+/// An entity that comes with a child.
+private final class Pair: Entity {
+    required init() {
+        super.init()
+        addChild(Entity())
     }
 }

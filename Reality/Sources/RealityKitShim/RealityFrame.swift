@@ -8,7 +8,7 @@ import SpriteKitShim
     /// Where a model stands.
     public struct Placement {
         public var world: float4x4
-        /// The inverse of `world`'s upper left, transposed.
+        /// Turns its normals, whose length no longer counts.
         public var normal: simd_float3x3
     }
 
@@ -26,7 +26,8 @@ import SpriteKitShim
         public var mesh: LowLevelMesh
         public var part: LowLevelMesh.Part
         public var surface: SurfaceDescription
-        /// How far along the camera's view its middle is, for sorting.
+        /// How far along the camera's view the middle of its box is, for
+        /// sorting.
         public var depth: Float
     }
 
@@ -108,16 +109,17 @@ import SpriteKitShim
         var placement: Int?
         for part in mesh.parts where part.indexCount > 0 {
             var bounds = part.bounds
-            guard !bounds.isEmpty else { continue }
-            if model.boundsMargin != 0 {
+            // An empty box says nothing about where the part is.
+            let isAnywhere = bounds.isEmpty
+            if model.boundsMargin != 0, !isAnywhere {
                 bounds.min -= SIMD3(repeating: model.boundsMargin)
                 bounds.max += SIMD3(repeating: model.boundsMargin)
             }
             let placed = bounds.transformed(by: world)
-            guard view.frustum.mayShow(placed) else { continue }
+            guard isAnywhere || view.frustum.mayShow(placed) else { continue }
             if placement == nil {
                 placement = placements.count
-                placements.append(Placement(world: world, normal: world.normalMatrix))
+                placements.append(Placement(world: world, normal: Self.turning(world)))
             }
             draws.append(Draw(
                 placement: placement ?? 0, mesh: mesh, part: part,
@@ -127,11 +129,22 @@ import SpriteKitShim
         }
     }
 
+    /// The inverse transposed, made small enough that no length in a shader
+    /// overflows. A model flattened to nothing has none, and so no normals:
+    /// it takes no light, as on Apple.
+    static func turning(_ world: float4x4) -> simd_float3x3 {
+        let turning = world.normalMatrix, (x, y, z) = turning.columns
+        let largest = max(x.max(), y.max(), z.max(), -x.min(), -y.min(), -z.min())
+        guard (x + y + z).sum().isFinite, largest.isFinite, largest > 0 else { return simd_float3x3(SIMD3(), SIMD3(), SIMD3()) }
+        return simd_float3x3(x / largest, y / largest, z / largest)
+    }
+
     /// Alike draws together, and the nearest first among them: what is
     /// hidden then costs little, and the GL state changes least. Apple draws
     /// in the order of the entities, which only shows where depth doesn't
     /// decide: what ignores depth, or leaves none, keeps its place, and the
-    /// rest are sorted between such.
+    /// rest are sorted between such. What is seen through comes last, the
+    /// farthest first.
     private mutating func sort() {
         func key(_ draw: Draw) -> (Int, UInt, Float) {
             let surface = draw.surface
@@ -152,8 +165,11 @@ import SpriteKitShim
             order += run
             run.removeAll(keepingCapacity: true)
         }
+        var seenThrough: [Int] = []
         for index in draws.indices {
-            if draws[index].surface.writesDepth, draws[index].surface.readsDepth {
+            if draws[index].surface.opacity < 1 {
+                seenThrough.append(index)
+            } else if draws[index].surface.writesDepth, draws[index].surface.readsDepth {
                 run.append(index)
             } else {
                 endRun()
@@ -161,6 +177,7 @@ import SpriteKitShim
             }
         }
         endRun()
+        order += seenThrough.sorted { draws[$0].depth != draws[$1].depth ? draws[$0].depth > draws[$1].depth : $0 < $1 }
         draws = order.map { draws[$0] }
     }
 }

@@ -16,9 +16,12 @@ swift = "\n".join(p.read_text() for p in sorted((package / "Sources/RealityGLES"
 calls = {name for name in re.findall(r"\b(gl[A-Z]\w*)\(", swift)}
 constants = set(re.findall(r"\bGL_[A-Z0-9_]+\b", swift))
 
+# Khronos's licence asks for its notice in every copy.
+notice = re.search(r"/\*\n\*\* Copyright.*?\*/", header, re.S).group(0)
 lines = [
     "/* Written by Scripts/gl-mac.py from Khronos's gl3.h (MIT licence): the",
     "   GLES 3 calls RealityGLES makes, for a Mac, which has no such header. */",
+    notice,
     "#pragma once",
     "#include <stdint.h>",
     "",

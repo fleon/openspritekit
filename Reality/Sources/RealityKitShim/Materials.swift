@@ -23,7 +23,11 @@ public struct SurfaceDescription: Equatable, Sendable {
     }
 
     public var shading = Shading.lit
+    /// Multiplied by `opacity`.
     public var baseColor = SIMD3<Float>(1, 1, 1)
+    /// How much it hides of what is behind it. What it reflects off its
+    /// surface doesn't fade with it.
+    public var opacity: Float = 1
     public var emissive = SIMD3<Float>()
     public var roughness: Float = 1
     public var metallic: Float = 0
@@ -67,13 +71,15 @@ public struct PhysicallyBasedMaterial: Material {
     public typealias FaceCulling = MaterialParameterTypes.FaceCulling
 
     public struct BaseColor {
-        public var tint: SKColor { didSet { linear = SIMD4(linear: tint).xyz } }
+        public var tint: SKColor { didSet { worked = SIMD4(linear: tint) } }
         /// Kept worked out: every frame reads it.
-        private(set) var linear: SIMD3<Float>
+        private var worked: SIMD4<Float>
+        var linear: SIMD3<Float> { worked.xyz }
+        var alpha: Float { worked.w }
 
         public init(tint: SKColor = .white) {
             self.tint = tint
-            linear = SIMD4(linear: tint).xyz
+            worked = SIMD4(linear: tint)
         }
     }
 
@@ -170,7 +176,9 @@ public struct SimpleMaterial: Material {
 
     public var _surface: SurfaceDescription {
         var surface = SurfaceDescription()
-        surface.baseColor = color.linear
+        // The one material whose colour's alpha counts by itself.
+        surface.opacity = min(max(color.alpha, 0), 1)
+        surface.baseColor = color.linear * surface.opacity
         surface.roughness = roughness.value
         surface.metallic = metallic.value
         surface.culling = faceCulling.resolved

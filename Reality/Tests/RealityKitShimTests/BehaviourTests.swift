@@ -6,7 +6,7 @@ import Testing
 struct BehaviourTests {
     @Test func matchesApple() throws {
         let apple = try AppleNumbers.load("behaviour.json", as: [String: [Float]].self)
-        let port = Behaviour.measure()
+        let port = try Behaviour.measure()
         #expect(apple.keys.sorted() == port.keys.sorted())
         for (name, numbers) in apple {
             let mine = port[name] ?? []

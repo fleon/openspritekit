@@ -39,7 +39,7 @@ public struct BoundingBox: Hashable, Sendable, Codable {
     }
 
     public func contains(_ boundingBox: BoundingBox) -> Bool {
-        all(boundingBox.min .>= min) && all(boundingBox.max .<= max)
+        !boundingBox.isEmpty && all(boundingBox.min .>= min) && all(boundingBox.max .<= max)
     }
 
     public func intersects(_ boundingBox: BoundingBox) -> Bool {

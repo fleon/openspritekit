@@ -64,7 +64,7 @@ import SpriteKitShim
     /// is all that a shadow map or a tiled GPU's first pass reads, and the
     /// rest.
     init(_ parts: [MeshData]) throws {
-        let hasTangents = parts.contains { !$0.tangents.isEmpty }
+        let hasTangents = parts.contains { !$0.tangents.isEmpty || !$0.bitangents.isEmpty }
         let hasCoordinates = parts.contains { !$0.coordinates.isEmpty }
         var attributes = [
             LowLevelMesh.Attribute(semantic: .position, format: .float3, layoutIndex: 0, offset: 0),
@@ -81,12 +81,13 @@ import SpriteKitShim
             stride += 8
         }
         let vertexCount = parts.reduce(0) { $0 + $1.positions.count }
-        let indexType: MTLIndexType = vertexCount <= 1 << 16 ? .uint16 : .uint32
+        // The last short index restarts a strip in WebGL 2, always.
+        let indexType: MTLIndexType = vertexCount < 1 << 16 ? .uint16 : .uint32
         storage = try LowLevelMesh(descriptor: .init(
             vertexCapacity: vertexCount,
             vertexAttributes: attributes,
             vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12), .init(bufferIndex: 1, bufferStride: stride)],
-            indexCapacity: parts.reduce(0) { $0 + $1.indices.count },
+            indexCapacity: max(1, parts.reduce(0) { $0 + $1.indices.count }),
             indexType: indexType
         ))
         isLowLevel = false
@@ -106,9 +107,11 @@ import SpriteKitShim
             for part in parts {
                 for i in part.positions.indices {
                     put(part.normals[i], bytes, offset)
-                    if hasTangents, !part.tangents.isEmpty {
-                        put(part.tangents[i], bytes, offset + 12)
-                        put(part.bitangents[i], bytes, offset + 24)
+                    if hasTangents, !part.tangents.isEmpty || !part.bitangents.isEmpty {
+                        // One given without the other makes it.
+                        let normal = part.normals[i]
+                        put(part.tangents.isEmpty ? cross(part.bitangents[i], normal) : part.tangents[i], bytes, offset + 12)
+                        put(part.bitangents.isEmpty ? cross(normal, part.tangents[i]) : part.bitangents[i], bytes, offset + 24)
                     }
                     if hasCoordinates, !part.coordinates.isEmpty {
                         bytes.storeBytes(of: part.coordinates[i].x, toByteOffset: offset + stride - 8, as: Float.self)

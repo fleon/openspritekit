@@ -17,13 +17,15 @@ typealias V3 = SIMD3<Float>
     let name: String
     var width = 192
     var height = 192
+    /// The part of the picture drawn in, as fractions of it.
+    var viewport = RealityRenderer.CameraOutput.RelativeViewport(originX: 0, originY: 0, width: 1, height: 1)
     /// The most a pixel may be off, as a share of Apple's value.
     var tolerance: Float = 0.02
     /// How many pixels in a hundred may be off by more, away from edges.
     var outliers: Float = 0.1
     let build: (RealityRenderer) throws -> Void
 
-    static let all = [spheres, shapes, sides, toned, lowLevel]
+    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow]
 }
 
 /// In sRGB, as every colour here is.
@@ -35,7 +37,7 @@ typealias V3 = SIMD3<Float>
     #endif
 }
 
-@MainActor func color(_ red: Double, _ green: Double, _ blue: Double) -> SKColor { SKColor(red: red, green: green, blue: blue, alpha: 1) }
+@MainActor func color(_ red: Double, _ green: Double, _ blue: Double, _ alpha: Double = 1) -> SKColor { SKColor(red: red, green: green, blue: blue, alpha: alpha) }
 
 extension RealityRenderer {
     /// Seen from `eye`, `height` metres of the middle.

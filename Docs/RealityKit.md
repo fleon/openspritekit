@@ -21,8 +21,8 @@ public SDK interfaces and headers, published papers, and those measurements.
   no 2D target depends on, and one optional hook in the 2D renderer.
 - **ES 3.0 and WebGL 2 are the floor.** No compute, no storage buffers, no
   base instance. Anything optional is asked for and has a fallback.
-- **Measured, then pinned.** Every claim about Apple's behaviour has a probe
-  that measured it and a test that holds the port to it.
+- **Measured, then pinned.** What is built is held to Apple's own numbers and
+  pictures by a test, and `parity.sh --record` measures them again.
 
 ## The subset
 
@@ -260,7 +260,12 @@ There is no ambient light without an environment. Directional lights add up:
 
 - **Depth:** entities draw in their order in the scene, each parent before its
   children, and of two surfaces at the same depth the later one wins. A
-  material that doesn't read or write depth follows from that order.
+  material that doesn't read or write depth follows from that order. A
+  renderer's root that is removed is replaced by the last one.
+- **What is seen through** comes after everything else, the farthest first, by
+  the middle of its box along the view. Of the plain materials only
+  `SimpleMaterial` heeds its colour's alpha, which multiplies the colour before
+  it is lit: what the surface reflects doesn't fade.
 - **Tone mapping** runs once a pixel's samples are resolved, on what was
   drawn there, and the result goes over the background, which is never tone
   mapped. `UnlitMaterial(applyPostProcessToneMap: false)` draws the *inverse*
@@ -296,7 +301,10 @@ There is no ambient light without an environment. Directional lights add up:
   insides, as it does the port's.
 - **The camera's scale** changes nothing. Setting `activeCamera` to nil, or to
   an entity with no camera, keeps the last one, and a camera that isn't in the
-  renderer's `entities` draws nothing.
+  renderer's `entities`, or is disabled, leaves the texture as it was.
+- **Part of a texture:** with a viewport smaller than the texture, the rest is
+  cleared, even over `.outputTexture()`: to an alpha of 0 with tone mapping on
+  and of 1 with it off.
 - **Colours** are linear Display P3 throughout: an sRGB background, light or
   material colour is decoded and converted. The background isn't multiplied by
   its alpha, and the output's alpha is how much of the pixel was drawn on. The
@@ -369,6 +377,8 @@ Each step draws something, and has its parity scenes and its tests:
 
 ## Not matched
 
+- **A ball flattened to exactly nothing** is black here and lit by half on
+  Apple. A box is black on both: such a model has no normals.
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.
 - **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.

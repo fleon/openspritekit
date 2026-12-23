@@ -20,6 +20,8 @@ public final class RealityGLRenderer: RealityExecutor {
     private var emptyArray: GLObject?
     private var coverFramebuffer: GLObject?
     private var drawBytes: [UInt8] = []
+    /// How many frames it has drawn.
+    private var frames = 0
 
     public init() {}
 
@@ -40,7 +42,8 @@ public final class RealityGLRenderer: RealityExecutor {
     /// The GL name of the texture behind one drawn into. 0 if nothing has
     /// been.
     public func name(of texture: any MTLTexture) -> UInt32 {
-        ((texture as? RuntimeTexture)?.backing as? GLTexture)?.object.name ?? 0
+        guard let mine = (texture as? RuntimeTexture)?.backing as? GLTexture, !mine.object.isLost else { return 0 }
+        return mine.object.name
     }
 
     // MARK: A frame
@@ -48,6 +51,7 @@ public final class RealityGLRenderer: RealityExecutor {
     public func draw(_ frame: RealityFrame, into texture: RuntimeTexture) throws {
         prepare()
         GLObject.deleteDropped()
+        frames += 1
         let output = try GLTexture.behind(texture, abilities)
         let view = frame.viewport
         // The tone curve is for what is drawn and not the background, so then
@@ -57,11 +61,19 @@ public final class RealityGLRenderer: RealityExecutor {
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
-        let target = target(shape)
+        var target = target(shape)
         let layer = needsLayer ? layer(shape) : output
 
         setState()
-        try target.begin(into: layer.object)
+        do {
+            try target.begin(into: layer.object)
+        } catch where target.resolvesInTiles {
+            // Promised by the driver and not kept: the usual way, from now on.
+            abilities.tileResolve = false
+            targets = [:]
+            target = self.target(shape)
+            try target.begin(into: layer.object)
+        }
         glViewport(0, 0, GLsizei(view.width), GLsizei(view.height))
         let clear = needsLayer ? SIMD4<Float>() : frame.background ?? SIMD4()
         glClearColor(clear.x, clear.y, clear.z, clear.w)
@@ -75,6 +87,8 @@ public final class RealityGLRenderer: RealityExecutor {
 
     private func setState() {
         glDisable(gl(GL_BLEND))
+        glBlendEquation(gl(GL_FUNC_ADD))
+        glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
         glDisable(gl(GL_SCISSOR_TEST))
         glDisable(gl(GL_STENCIL_TEST))
         glEnable(gl(GL_DEPTH_TEST))
@@ -99,7 +113,7 @@ public final class RealityGLRenderer: RealityExecutor {
         guard !frame.draws.isEmpty else { return }
         let stride = send(frame)
         var program: GLProgram?, mesh: LowLevelMesh?
-        var culling: SurfaceDescription.Culling?, reads = true, writes = true
+        var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false
         for (index, draw) in frame.draws.enumerated() {
             let surface = draw.surface
             let wanted = try programs.program(surface.shading == .lit ? .lit : .unlit(isToneMapped: surface.isToneMapped))
@@ -120,6 +134,11 @@ public final class RealityGLRenderer: RealityExecutor {
                     glCullFace(gl(surface.culling == .front ? GL_FRONT : GL_BACK))
                 }
             }
+            if surface.opacity < 1, !blends {
+                // From here on: these come last.
+                blends = true
+                glEnable(gl(GL_BLEND))
+            }
             if surface.readsDepth != reads {
                 reads = surface.readsDepth
                 glDepthFunc(gl(reads ? GL_LEQUAL : GL_ALWAYS))
@@ -137,6 +156,7 @@ public final class RealityGLRenderer: RealityExecutor {
         }
         // The next clear needs it on.
         glDepthMask(1)
+        if blends { glDisable(gl(GL_BLEND)) }
     }
 
     /// The `Draw` block, as std140 lays it out.
@@ -175,7 +195,7 @@ public final class RealityGLRenderer: RealityExecutor {
                 block[6] = SIMD4(placement.normal.columns.2, 0)
                 block[7] = SIMD4(surface.baseColor, surface.roughness)
                 block[8] = SIMD4(surface.emissive, surface.metallic)
-                block[9] = SIMD4(surface.specular, 0, 0, 0)
+                block[9] = SIMD4(surface.specular, surface.opacity, 0, 0)
             }
             glBindBuffer(gl(GL_UNIFORM_BUFFER), drawBuffer?.name ?? 0)
             glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr(size), bytes.baseAddress, gl(GL_STREAM_DRAW))
@@ -188,12 +208,18 @@ public final class RealityGLRenderer: RealityExecutor {
     private func composite(_ layer: GLTexture, over background: SIMD4<Float>?, isToneMapped: Bool, into output: GLTexture, at view: (x: Int, y: Int, width: Int, height: Int), height: Int) throws {
         glBindFramebuffer(gl(GL_FRAMEBUFFER), coverFramebuffer?.name ?? 0)
         glFramebufferTexture2D(gl(GL_FRAMEBUFFER), gl(GL_COLOR_ATTACHMENT0), gl(GL_TEXTURE_2D), output.object.name, 0)
+        let isWhole = view.x == 0 && view.y == 0 && view.width == output.width && view.height == output.height
+        if isWhole, background != nil {
+            // Nothing there is kept, so a tiled GPU needn't read it back.
+            var color = [gl(GL_COLOR_ATTACHMENT0)]
+            glInvalidateFramebuffer(gl(GL_FRAMEBUFFER), 1, &color)
+        }
+        if !isWhole { clear(output, around: view, alpha: isToneMapped ? 0 : 1) }
         glViewport(GLint(view.x), GLint(view.y), GLsizei(view.width), GLsizei(view.height))
         glDisable(gl(GL_DEPTH_TEST))
         glDisable(gl(GL_CULL_FACE))
         if background == nil {
             glEnable(gl(GL_BLEND))
-            glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
         }
         let program = try programs.program(.composite(isToneMapped: isToneMapped))
         glUseProgram(program.object.name)
@@ -207,21 +233,48 @@ public final class RealityGLRenderer: RealityExecutor {
         bind(nil, to: Shaders.layerUnit)
     }
 
+    /// What is outside a part viewport isn't kept, as on Apple, where its alpha
+    /// too hangs on tone mapping.
+    private func clear(_ output: GLTexture, around view: (x: Int, y: Int, width: Int, height: Int), alpha: Float) {
+        let right = view.x + view.width, bottom = view.y + view.height
+        glEnable(gl(GL_SCISSOR_TEST))
+        glClearColor(0, 0, 0, alpha)
+        for (x, y, width, height) in [
+            (0, 0, output.width, view.y), (0, bottom, output.width, output.height - bottom),
+            (0, view.y, view.x, view.height), (right, view.y, output.width - right, view.height),
+        ] where width > 0 && height > 0 {
+            glScissor(GLint(x), GLint(y), GLsizei(width), GLsizei(height))
+            glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        }
+        glDisable(gl(GL_SCISSOR_TEST))
+    }
+
     // MARK: What it keeps
 
+    /// How many frames a target that nothing draws into any more is kept.
+    private static let keptFrames = 8
+
     private func target(_ shape: GLTarget.Shape) -> GLTarget {
-        if let target = targets[shape], !target.isLost { return target }
+        if let target = targets[shape], !target.isLost {
+            target.lastUsed = frames
+            return target
+        }
         // Sizes change while a window does, and each target is large.
-        if targets.count >= 3 { targets = [:] }
+        targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames }
         let target = GLTarget(shape, abilities)
+        target.lastUsed = frames
         targets[shape] = target
         return target
     }
 
     private func layer(_ shape: GLTarget.Shape) -> GLTexture {
-        if let layer = layers[shape], !layer.object.isLost { return layer }
-        if layers.count >= 3 { layers = [:] }
+        if let layer = layers[shape], !layer.object.isLost {
+            layer.lastUsed = frames
+            return layer
+        }
+        layers = layers.filter { $0.value.lastUsed + Self.keptFrames > frames }
         let layer = GLTexture(width: shape.width, height: shape.height, format: shape.pixels)
+        layer.lastUsed = frames
         layers[shape] = layer
         return layer
     }
@@ -290,7 +343,12 @@ public final class RealityGLRenderer: RealityExecutor {
         }
         var bytes = [UInt8](repeating: 0, count: count)
         glReadPixels(0, 0, GLsizei(texture.width), GLsizei(texture.height), gl(GL_RGBA), gl(GL_UNSIGNED_BYTE), &bytes)
-        return bytes.map { Float($0) / 255 }
+        guard mine.format == .encodedBytes else { return bytes.map { Float($0) / 255 } }
+        return bytes.enumerated().map { index, byte in
+            let value = Float(byte) / 255
+            guard index % 4 != 3 else { return value }
+            return value <= 0.04045 ? value / 12.92 : Float(pow((Double(value) + 0.055) / 1.055, 2.4))
+        }
     }
 }
 #endif

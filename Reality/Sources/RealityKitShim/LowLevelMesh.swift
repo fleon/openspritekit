@@ -115,8 +115,8 @@ package final class MeshBytes: @unchecked Sendable {
     package var backing: AnyObject?
 
     public init(descriptor: Descriptor) throws {
-        guard descriptor.vertexCapacity > 0 else { throw LowLevelMeshError("a mesh needs a vertex capacity") }
-        guard descriptor.vertexAttributes.contains(where: { $0.semantic == .position }) else { throw LowLevelMeshError("a mesh needs a position attribute") }
+        guard descriptor.indexCapacity > 0 else { throw LowLevelMeshError("a mesh needs an index capacity") }
+        guard descriptor.vertexCapacity >= 0 else { throw LowLevelMeshError("a mesh's vertex capacity is \(descriptor.vertexCapacity)") }
         for attribute in descriptor.vertexAttributes {
             guard descriptor.vertexLayouts.indices.contains(attribute.layoutIndex) else {
                 throw LowLevelMeshError("attribute \(attribute.semantic) reads layout \(attribute.layoutIndex), of \(descriptor.vertexLayouts.count)")

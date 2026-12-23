@@ -7,8 +7,15 @@ import SpriteKitShim
 final class GLTexture {
     let object = GLObject(.texture)
     let format: GLPixels
+    /// The frame it was last drawn in, for a layer.
+    var lastUsed = 0
+
+    let width: Int
+    let height: Int
 
     init(width: Int, height: Int, format: GLPixels) {
+        self.width = width
+        self.height = height
         self.format = format
         glBindTexture(gl(GL_TEXTURE_2D), object.name)
         glTexStorage2D(gl(GL_TEXTURE_2D), 1, gl(format.storage), GLsizei(width), GLsizei(height))
@@ -23,6 +30,15 @@ final class GLTexture {
         guard let format = GLPixels(texture.pixelFormat, abilities) else { throw RealityGLError("nothing is drawn into a \(texture.pixelFormat) texture") }
         let mine = GLTexture(width: texture.width, height: texture.height, format: format)
         texture.backing = mine
+        // GLES doesn't promise that a new texture is clear.
+        let framebuffer = GLObject(.framebuffer)
+        glBindFramebuffer(gl(GL_FRAMEBUFFER), framebuffer.name)
+        glFramebufferTexture2D(gl(GL_FRAMEBUFFER), gl(GL_COLOR_ATTACHMENT0), gl(GL_TEXTURE_2D), mine.object.name, 0)
+        glDisable(gl(GL_SCISSOR_TEST))
+        glColorMask(1, 1, 1, 1)
+        glClearColor(0, 0, 0, 0)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        glBindFramebuffer(gl(GL_FRAMEBUFFER), 0)
         return mine
     }
 }
@@ -66,7 +82,9 @@ final class GLTarget {
     private let resolved: GLObject?
     private let color: GLObject?
     private let depth = GLObject(.renderbuffer)
-    private let resolvesInTiles: Bool
+    let resolvesInTiles: Bool
+    /// The frame it was last drawn in.
+    var lastUsed = 0
     private var output: UInt64 = 0
 
     var isLost: Bool { drawn.isLost }

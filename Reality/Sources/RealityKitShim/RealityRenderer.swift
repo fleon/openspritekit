@@ -21,10 +21,14 @@ public class RealityRenderer {
         public subscript(index: Int) -> Entity { renderer.roots[index] }
 
         public mutating func insert<S>(contentsOf sequence: S, beforeIndex index: Int) where S: Sequence, S.Element: Entity {
-            for (offset, entity) in Array(sequence).enumerated() {
-                entity.removeFromParent()
-                entity.rendererCount += 1
-                renderer.roots.insert(entity, at: index + offset)
+            var index = index
+            for entity in Array(sequence) {
+                // One that is here already keeps its place.
+                if entity.renderer === renderer { continue }
+                entity.leaveHierarchy()
+                entity.renderer = renderer
+                renderer.roots.insert(entity, at: index)
+                index += 1
             }
         }
 
@@ -34,7 +38,11 @@ public class RealityRenderer {
             if let index = renderer.roots.firstIndex(where: { $0 === child }) { remove(at: index) }
         }
 
-        public mutating func remove(at index: Int) { renderer.roots.remove(at: index).rendererCount -= 1 }
+        /// The last one takes its place, as on Apple.
+        public mutating func remove(at index: Int) {
+            renderer.roots.swapAt(index, renderer.roots.count - 1)
+            renderer.roots.removeLast().renderer = nil
+        }
 
         public mutating func removeAll() {
             for index in indices.reversed() { remove(at: index) }
@@ -100,13 +108,14 @@ public class RealityRenderer {
             guard descriptor.colorTextures.count == 1, descriptor.viewports.count == 1 else {
                 throw RealityRendererError("off Apple a camera output is one texture and one viewport")
             }
-            guard descriptor.colorTextures[0] is RuntimeTexture else { throw RealityRendererError("the texture isn't one of the runtime's") }
+            guard let texture = descriptor.colorTextures[0] as? RuntimeTexture else { throw RealityRendererError("the texture isn't one of the runtime's") }
+            guard texture.pixelBuffer == nil else { throw RealityRendererError("nothing is drawn into a pixel buffer's texture") }
             colorTextures = descriptor.colorTextures
             viewports = descriptor.viewports
         }
     }
 
-    fileprivate var roots: [Entity] = []
+    fileprivate(set) var roots: [Entity] = []
     /// The camera last drawn from, which goes on being used while there is
     /// no other, as Apple's does.
     private var lastCamera: Entity?
@@ -134,17 +143,21 @@ public class RealityRenderer {
     ) throws {
         guard let executor = RealityExecution.executor else { throw RealityRendererError("nothing draws in 3D: no executor is registered") }
         try update(deltaTime)
-        guard let texture = cameraOutput.colorTextures[0] as? RuntimeTexture else { return }
-        try executor.draw(makeFrame(width: texture.width, height: texture.height, viewport: cameraOutput.viewports[0]), into: texture)
+        // With no camera the texture is left as it is.
+        if let texture = cameraOutput.colorTextures[0] as? RuntimeTexture,
+           let frame = makeFrame(width: texture.width, height: texture.height, viewport: cameraOutput.viewports[0]) {
+            try executor.draw(frame, into: texture)
+        }
         whenScheduled?(self)
         onComplete?(self)
     }
 
-    /// The frame as it stands, for an output of this many pixels.
-    @MainActor public func makeFrame(width: Int, height: Int, viewport: CameraOutput.RelativeViewport = .init(originX: 0, originY: 0, width: 1, height: 1)) -> RealityFrame {
+    /// The frame as it stands, for an output of this many pixels. Nil with
+    /// nothing to see it by.
+    @MainActor public func makeFrame(width: Int, height: Int, viewport: CameraOutput.RelativeViewport = .init(originX: 0, originY: 0, width: 1, height: 1)) -> RealityFrame? {
         if let activeCamera, activeCamera.hasCamera { lastCamera = activeCamera }
         // A camera has to be somewhere in the renderer's own hierarchy.
-        let camera = lastCamera.flatMap { camera in roots.contains { $0 === camera.root } ? camera : nil }
+        guard let camera = lastCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
         return RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport)
     }
 }

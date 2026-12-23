@@ -12,7 +12,7 @@ import RealityKit
         try encoder.encode(value).write(to: folder.appendingPathComponent(name))
     }
     if CommandLine.arguments.count < 3 {
-        try write(Behaviour.measure(), "behaviour.json")
+        try write(try Behaviour.measure(), "behaviour.json")
         try write(generatedMeshes(), "meshes.json")
     }
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let event = device.makeEvent() else { fatalError("no Metal device") }
@@ -24,7 +24,9 @@ import RealityKit
         guard let texture = device.makeTexture(descriptor: descriptor) else { fatalError("no texture") }
         let renderer = try RealityRenderer()
         try scene.build(renderer)
-        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+        var target = RealityRenderer.CameraOutput.Descriptor.singleProjection(colorTexture: texture)
+        target.viewports = [scene.viewport]
+        let output = try RealityRenderer.CameraOutput(target)
         var last: [Float16] = []
         // A material's pipeline is built beside the first frames, which are
         // drawn without it: until nothing has changed for a while.
