@@ -7,7 +7,7 @@ nonisolated enum Shaders {
     /// Where a mesh's values are bound, the same in every program, so that a
     /// mesh needs one vertex array for all.
     enum Location: UInt32 {
-        case position = 0, normal, tangent, bitangent, color, uv0, uv1, uv2
+        case position = 0, normal, bitangent, color, uv0, uv1, uv2
     }
 
     /// Texture units.
@@ -20,7 +20,7 @@ nonisolated enum Shaders {
     static let drawBinding: UInt32 = 1
     static let maximumLights = 32
 
-    private static let header = """
+    static let header = """
     #version 300 es
     precision highp float;
     precision highp int;
@@ -28,10 +28,16 @@ nonisolated enum Shaders {
 
     """
 
-    private static let blocks = """
+    static let blocks = """
     layout(std140) uniform Frame {
         mat4 u_viewProjection;
+        // For the game's shaders, as Apple's are.
+        mat4 u_view;
+        mat4 u_projection;
+        mat4 u_unprojection;
+        // Its place, and the time.
         vec4 u_camera;
+        // And the alpha of what hides all behind it.
         ivec4 u_lightCount;
         // The way to each and its shadow map, or -1; then its colour.
         vec4 u_lights[\(maximumLights * 2)];
@@ -41,11 +47,12 @@ nonisolated enum Shaders {
     layout(std140) uniform Draw {
         mat4 u_world;
         mat3 u_normal;
-        // Base colour and roughness, emissive and metallic, specular and
-        // opacity.
+        // Base colour and roughness, emissive and metallic, then specular,
+        // opacity, the opacity's threshold and an emissive texture's strength.
         vec4 u_base;
         vec4 u_emissive;
         vec4 u_finish;
+        vec4 u_custom;
     };
 
     """
@@ -65,7 +72,7 @@ nonisolated enum Shaders {
 
     /// The tone curve and what undoes it, each a row of `u_tone`: the curve
     /// over its input, by the input's logarithm.
-    private static let tone = """
+    static let tone = """
     uniform sampler2D u_tone;
     vec3 toneLookup(vec3 x, float start, float end, float row) {
         vec3 at = clamp((log2(max(x, vec3(1e-9))) - start) / (end - start), 0.0, 1.0);
@@ -87,14 +94,14 @@ nonisolated enum Shaders {
     /// looks at the map, a texel apart, each between four texels, weighted
     /// towards the middle. The weights of the six by six texels under them come
     /// apart into three pairs each way, and the sampler takes a pair at once.
-    private static let shadow = """
+    static let shadow = """
     uniform highp sampler2DArrayShadow u_shadows;
-    float lightThrough(int map, vec3 N, float NL) {
+    float lightThrough(int map, vec3 G, float GL) {
         const float size = \(Float(RealityFrame.shadowTexels));
         const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
         const vec3 weights = vec3(0.033, 0.2458, 0.4424);
         // Off its own surface, and further at a slant.
-        vec3 from = v_position + N * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(NL, 0.3)));
+        vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
         vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
         // No shadows past what the map covers.
         if (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim)))) return 1.0;
@@ -123,9 +130,10 @@ nonisolated enum Shaders {
 
     """
 
-    private static func lighting(hasShadows: Bool) -> String { """
+    static func lighting(hasShadows: Bool) -> String { """
     uniform sampler2D u_shine;
-    vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 V) {
+    // G is the mesh's own normal, and N the one the surface has.
+    vec3 lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 G, vec3 V) {
         const float PI = 3.14159265;
         roughness = clamp(roughness, 0.0, 1.0);
         metallic = clamp(metallic, 0.0, 1.0);
@@ -155,7 +163,7 @@ nonisolated enum Shaders {
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
             float through = 1.0;
-            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = lightThrough(int(u_lights[i * 2].w), N, NL);" : "")
+            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = lightThrough(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
             vec3 H = normalize(L + V);
             float NH = clamp((NL + NV) / length(L + V), 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
@@ -195,7 +203,7 @@ nonisolated enum Shaders {
         vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
         if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(u_camera.xyz - v_position);
-        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, V) + u_emissive.rgb, u_finish.y);
+        o_color = vec4(lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, u_finish.y);
     }
     """
 
@@ -211,7 +219,7 @@ nonisolated enum Shaders {
         header + blocks + (isToneMapped ? "" : tone) + """
         out vec4 o_color;
         void main() {
-            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "undoToneMap(u_base.rgb)"), 1.0);
+            o_color = vec4(\(isToneMapped ? "u_base.rgb" : "undoToneMap(u_base.rgb)"), u_finish.y);
         }
         """
     }
@@ -224,7 +232,8 @@ nonisolated enum Shaders {
     """
 
     /// Puts the drawn layer over the background, tone-mapped or not: the
-    /// curve is for what was drawn, never the background.
+    /// curve is for what was drawn, never the background. The layer's alpha is
+    /// how much shows through it.
     static func composite(isToneMapped: Bool) -> String {
         header + tone + """
         uniform sampler2D u_layer;
@@ -234,7 +243,7 @@ nonisolated enum Shaders {
         void main() {
             vec4 layer = texelFetch(u_layer, ivec2(gl_FragCoord.xy) - u_origin, 0);
             vec3 color = \(isToneMapped ? "toneMap(layer.rgb)" : "layer.rgb");
-            o_color = vec4(color + (1.0 - layer.a) * u_background.rgb, layer.a + (1.0 - layer.a) * u_background.a);
+            o_color = vec4(color + layer.a * u_background.rgb, 1.0 - layer.a + layer.a * u_background.a);
         }
         """
     }

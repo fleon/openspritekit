@@ -150,8 +150,12 @@ then, on any thread and on the web too, and the GL upload runs before the next
 3D pass, in the order committed. With everything on one context an `MTLEvent`
 is reached as soon as what signals it is committed.
 
-A format ES 3 can't sample fails to make the texture (`init` throws), as an
-unsupported format does on Apple.
+Textures take `r8`, `rg8`, `rgba8` and `bgra8Unorm`, the last two in sRGB too,
+and `r16`, `rg16` and `rgba16Float`, flat and one at a time. Any other fails
+to make the texture (`init` throws), as an unsupported format does on Apple.
+Their texels are kept in memory, with the smaller levels made there: a context
+that is lost takes its textures with it, which a game on Metal never has to
+think of.
 
 ## Shaders, written twice
 
@@ -198,15 +202,20 @@ void brick() {
   float, so `uv * 2` is `uv * 2.0`.
 - **Precision:** `half` names the type at high precision. A `mediump` variable
   is the shader's own to declare, where a phone's GPU gains by it.
-- **Samplers:** Metal's are in the shader; GLSL ES has them outside. A
-  `#pragma sampler <slot> <address> <filter> <mip> [anisotropy(n)]` says which
-  a slot is read with, and the port binds a GL sampler object for it, so two
-  materials can read one texture differently. A slot has one sampler in a
-  shader, where Metal allows several.
-- **Programs:** each is built from the port's part, the file its function is
-  in and nothing else, ahead of its first draw as 2D's are, and kept by
-  `ProgramCache`. Direct3D's compiler is the slowest of them, so the parity run
-  reports how long each takes there.
+- **Samplers:** Metal's are in the shader; GLSL ES has them outside. A line
+  `#pragma sampler <slot> <words>` says how the functions after it read a slot,
+  in Metal's words and any order: `clamp_to_edge`, `repeat` or
+  `mirrored_repeat`; `nearest` or `linear`; `mip_none`, `mip_nearest` or
+  `mip_linear`; `max_anisotropy(n)`. What it leaves out is as in a Metal
+  `constexpr sampler`: clamped, nearest, no smaller levels. The port binds a GL
+  sampler object for it, so two materials can read one texture differently. A
+  slot has one sampler in a shader, where Metal allows several.
+- **Programs:** each is built from the port's part and, of the file its
+  function is in, what that function comes to: the functions it calls and
+  whatever lies outside any. The rest is left out, on lines kept empty so that
+  a driver's errors name the right one. They are to be built ahead of their
+  first draw, as 2D's are, and kept by `ProgramCache`. Direct3D's compiler is
+  the slowest of them, so the parity run will report how long each takes there.
 - **Lighting:** the function only describes the surface, as on Apple. The port
   adds its own vertex stage, lights and shadow round it and builds one program
   for each function, lighting model and kind of mesh.
@@ -275,6 +284,53 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   brighter with it off (white is 2.01).
 - **The curve** has no formula we found either: a table of 128 steps, within
   0.33% of Apple's. It is flat above an input of 4.84.
+
+### Materials
+
+- **Plain materials' textures:** roughness, metallic, specular, opacity and
+  ambient occlusion are read from the red channel, and occlusion changes
+  nothing without an environment. A normal map's blue is ignored: the third
+  part of the normal follows from the first two. An emissive texture and the
+  emissive colour don't add up: the larger counts, channel by channel. The
+  texture's first row is at v = 1.
+- **How they are read** unless a sampler says so: linear, between levels too,
+  repeating, not anisotropic.
+- **Alpha** is the colour's × its texture's × the blending's opacity × the
+  opacity texture's. An opaque material ignores it, a blended one multiplies
+  its base colour by it before lighting, and `SimpleMaterial` blends only if
+  its *colour's* alpha is under 1.
+- **`opacityThreshold`** makes a material opaque, whatever its blending, and
+  leaves out what isn't over it. The rest isn't solid. Of every two by two
+  pixels it covers a sixteenth of the sixteen samples for each sixteenth of
+  its alpha, or with no antialiasing a quarter of the pixels for each quarter:
+  the top left pixel first, then the one across from it, the top right and the
+  bottom left. An alpha that jumps from 0 to 1 is sharp, a soft one is
+  dithered.
+- **Its shadow ignores the threshold:** only where the alpha is exactly 0 is
+  there a hole.
+- **A shader of the game's own** starts from white with everything else 0 if
+  lit, from black if unlit, which shows only what it emits. What the material
+  says reaches it only through `material_constants()`. What it sets is clamped
+  to 0…1, but for the emissive colour, which has no upper end.
+- **Its normal** is in the frame of the mesh's bitangent and normal, scaled to
+  length 1. A mesh's own `tangent` is never read: it is the bitangent × the
+  normal. From behind only the normal turns round. A bump doesn't change how
+  far the shadow's bias moves the surface.
+- **What a mesh lacks** isn't zero: a missing normal, bitangent, `uv0` or `uv1`
+  reads the vertex's position, a missing colour or `uv2` reads (0, 0, 0, 1).
+- **Its opacity:** blended, it begins with the blending's and the shader may set
+  another. On an opaque one a shader that sets it lets the *background*
+  through, and nothing else that is behind.
+- **What it casts:** a lit one always, even blended, with a hole wherever it
+  calls `discard_fragment()`. A threshold is only a number to it.
+- **Orientation:** a shader's texture has its first row at v = 0, unlike a
+  plain material's. `screen_position` counts from the top left.
+- **`time()`** is the sum of the `deltaTime`s given, this frame's included.
+- **`generateMipmaps`** reads the level above at the middle of each smaller
+  texel, between the four round it, in linear light for an sRGB format.
+- **`TextureResource.replace(with:)`** ends the decoding of plain bytes in the
+  colour slots: what was read as sRGB is read as stored from then on. Give both
+  textures an sRGB format.
 
 ### Shadows
 
@@ -375,11 +431,36 @@ picture as the Mac's ANGLE. Only a real phone says how fast.
 
 ## Speed on phones
 
-Unmeasured, and the largest unknown. `Reality/Scripts/on-device.sh <serial>
-bench` raises triangles, and then models, until a phone leaves 60 and then 30
-frames a second, at each render size and sample count. Instances and skinned
-characters join it with their slices. A mid-range phone's (Mali-G72 MP3) table
-goes here.
+Measured by `Reality/Scripts/on-device.sh <serial> bench` on a Galaxy M31
+(Mali-G72 MP3, a mid-range phone of 2020): hills that fill the view under one
+sun, in milliseconds a frame with four samples. The phone runs its GPU at 1,053 MHz
+until it has been busy for a minute or two, and then at 764: **the second
+number is what a game gets for long.**
+
+| Triangles | 1600 × 720 | 2340 × 1080 | 1120 × 503 |
+|---|---|---|---|
+| 2,000 | 8.6, then 11.9 ms | 18.5 | 4.4, then 6.0 |
+| 100,000 | 12.6, then 17.3 | 24.0 | 7.3, then 10.0 |
+| 200,000 | 14.7, then 20.3 | 27.0 | 8.9, then 12.2 |
+| 400,000 | 18.0, then 24.8 | 31.4 | 11.4, then 15.7 |
+| 800,000 | 22.6, then 31.1 | 37.7 | 15.0, then 20.7 |
+| 1,600,000 | 30.7, then 42.1 | 48.1 | 22.1, then 30.3 |
+
+- **Pixels cost most:** at 1080p an empty scene already misses 60 frames a
+  second. A 3D picture of about 1120 × 500, under an interface at the screen's
+  own size, is what this phone holds at 60.
+- **Four samples** cost 1 to 2 ms with few triangles and 10 with 1.6 million.
+- **A shadow** adds 10 to 15 ms at 1600 × 720: its filter takes nine looks a
+  pixel. While nothing in it moves its map isn't drawn again, which saves 1 to
+  4 ms.
+- **Each draw costs the CPU** 13 to 18 µs, most of it in the driver and
+  whatever it draws: at 60 frames a second there is time for some 500 draws, at
+  30 for 1,500. Batching is not optional. Tried out, 1,000 models of
+  four parts each took 26 ms with alike parts sent together, and 75 without.
+- **Choosing a material by instance** in the pixels' shader cost 16% more, so
+  only instances of one material go together.
+
+Instances and skinned characters join the table with their slices.
 
 What the design already leans on:
 
@@ -397,11 +478,10 @@ Each step draws something, and has its parity scenes and its tests:
 
 1. This document. *Built.*
 2. Metal's stand-ins as protocols, and copies done at `commit()`. *Built.*
-3. The package, the harness and a lit mesh, with the phone benchmark. *Built;
-   the phone's numbers are to come.*
+3. The package, the harness and a lit mesh, with the phone benchmark. *Built.*
 4. Shadows. *Built.*
-5. Textures and custom shaders in pairs.
-6. Instancing.
+5. Textures and custom shaders in pairs. *Built.*
+6. Instancing, and alike draws sent together.
 7. The backdrop under an `SKView`, on Android, the web and Windows.
 8. A whole scene of over a million triangles, on every platform.
 9. Skeletons, clips and blending.
@@ -412,6 +492,10 @@ Each step draws something, and has its parity scenes and its tests:
 
 - **A ball flattened to exactly nothing** is black here and lit by half on
   Apple. A box is black on both: such a model has no normals.
+- **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,
+  `textureCoordinateTransform`, choosing the uvs of a plain material and
+  swizzles on its slots. None of it compiles.
+- **Bumps finer than a pixel** come out as each GPU rounds them.
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.
 - **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.

@@ -1,0 +1,103 @@
+@testable import RealityKitShim
+import SpriteKitShim
+import Testing
+
+/// Shaders read out of a game's files, textures, and what a material comes to.
+struct MaterialTests {
+    private let file = """
+    #define TWICE(x) ((x) * 2.0)
+    const float edge = 0.5; // void hidden() {}
+    /* void hiddenToo() { discard; } */
+    struct Pair { float a; float b; };
+    float shared_part(vec2 uv) {
+        return TWICE(uv.x) * edge;
+    }
+    void cut() { if (shared_part(geometry_uv0()) > 1.0) { discard_fragment(); } }
+    #pragma sampler custom nearest repeat // as it comes
+    void plain(void) { surface_set_base_color(half3(shared_part(vec2(0.0)))); }
+    #pragma sampler custom linear mip_linear max_anisotropy(4)
+    void
+    other() { cut(); }
+    void withParameter(float x) {}
+    """
+
+    private func function(_ name: String) throws -> SurfaceFunction { try #require(try RuntimeLibrary([file]).function(named: name)) }
+
+    @Test func findsTheShadersInAFile() throws {
+        #expect(try RuntimeLibrary([file]).functionNames == ["cut", "other", "plain"])
+        #expect(throws: MTLLibraryError.self) { try RuntimeLibrary([file, "void plain() {}"]) }
+        #expect(throws: CustomMaterialError.self) { try CustomMaterial(surfaceShader: .init(named: "hidden", in: RuntimeLibrary([file])), lightingModel: .lit) }
+        // Made again, it is the same shader, and so the same program.
+        #expect(try function("cut") === function("cut"))
+    }
+
+    @Test func aShaderHasOnlyWhatItComesTo() throws {
+        let plain = try function("plain"), other = try function("other")
+        #expect(!plain.discards && !plain.words.contains("geometry_uv0"))
+        #expect(plain.source.contains("shared_part") && plain.source.contains("#define TWICE") && !plain.source.contains("void cut"))
+        // By way of another.
+        #expect(other.discards && other.words.contains("geometry_uv0") && !other.source.contains("void plain"))
+        // Every line stays where it was, for the errors a driver prints.
+        for function in [plain, other] { #expect(function.source.split(separator: "\n", omittingEmptySubsequences: false).count == file.split(separator: "\n", omittingEmptySubsequences: false).count) }
+    }
+
+    @Test func aPragmaSaysHowATextureIsRead() throws {
+        #expect(try function("cut").samplers.isEmpty)
+        #expect(try function("plain").samplers[.custom] == SamplerSettings(minFilter: .nearest, magFilter: .nearest, mipFilter: .notMipmapped))
+        #expect(try function("other").samplers[.custom] == SamplerSettings(sAddressMode: .clampToEdge, tAddressMode: .clampToEdge, maxAnisotropy: 4))
+        for line in ["#pragma sampler", "#pragma sampler colour linear", "#pragma sampler custom smooth", "#pragma sampler custom max_anisotropy(99)"] {
+            #expect(throws: MTLLibraryError.self) { try RuntimeLibrary([line + "\nvoid a() {}"]) }
+        }
+    }
+
+    @MainActor @Test func refusesTexturesThatCannotBe() {
+        for descriptor in [
+            LowLevelTexture.Descriptor(), .init(pixelFormat: .rgba8Unorm, width: 0, height: 4), .init(pixelFormat: .stencil8, width: 4, height: 4),
+            .init(pixelFormat: .rgba8Unorm, width: 4, height: 2, mipmapLevelCount: 4), .init(pixelFormat: .rgba8Unorm, width: 4, height: 4, arrayLength: 2),
+        ] { #expect(throws: (any Error).self) { try LowLevelTexture(descriptor: descriptor) } }
+    }
+
+    @Test func smallerLevelsAreReadBetweenTexels() throws {
+        func made(_ width: Int, _ format: MTLPixelFormat, _ texels: [UInt8]) throws -> [UInt8] {
+            let texture = TextureStorage(width: width, height: 1, levels: 2, format: try #require(TexelFormat(format)), pixelFormat: format, usage: [], swizzle: nil)
+            texture.write(texels, bytesPerRow: texels.count, MTLSize(width: width, height: 1, depth: 1), at: MTLOrigin(), level: 0)
+            texture.fillSmallerLevels()
+            return texture.levels[1].bytes
+        }
+        // Five texels to two: at 1.25 and 3.75 from the edge.
+        #expect(try made(5, .r8Unorm, [0, 40, 80, 120, 200]) == [30, 140])
+        // sRGB's meet in linear light: half of white is 188, not 128.
+        #expect(try made(2, .rgba8Unorm_srgb, [0, 0, 0, 0, 255, 255, 255, 255]) == [188, 188, 188, 128])
+    }
+
+    @MainActor @Test func aThresholdCutsAndABlendDoesNot() throws {
+        let texture = try TextureResource(from: LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm, width: 2, height: 2)))
+        var material = PhysicallyBasedMaterial()
+        #expect(material._surface.isPlain && !material._surface.isCutOut)
+        material.opacityThreshold = 0.5
+        #expect(material._surface.isPlain)
+        // What hasn't an alpha isn't cut.
+        material.roughness.texture = .init(texture)
+        #expect(!material._surface.isCutOut && !material._surface.hasHoles)
+        material.baseColor.texture = .init(texture)
+        material.blending = .transparent(opacity: 0.4)
+        #expect(material._surface.isCutOut && material._surface.hasHoles && !material._surface.isBlended && material._surface.castsShadow)
+        material.opacityThreshold = nil
+        #expect(material._surface.isBlended && !material._surface.castsShadow)
+        // Under its threshold all over it doesn't show, and still casts.
+        var gone = PhysicallyBasedMaterial()
+        gone.opacityThreshold = 0.5
+        gone.blending = .transparent(opacity: 0.2)
+        #expect(!gone._surface.isGone && gone._surface.castsShadow)
+        gone.blending = .transparent(opacity: 0.0)
+        #expect(gone._surface.isGone)
+    }
+
+    @MainActor @Test func anotherTextureInItsPlaceIsReadAsItIs() throws {
+        let first = try LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm, width: 2, height: 2)), resource = try TextureResource(from: first)
+        resource.replace(with: first)
+        #expect(resource.isDecoded)
+        resource.replace(with: try LowLevelTexture(descriptor: .init(pixelFormat: .r8Unorm, width: 4, height: 1)))
+        #expect(!resource.isDecoded && resource.width == 4 && resource.pixelFormat == .r8Unorm)
+    }
+}

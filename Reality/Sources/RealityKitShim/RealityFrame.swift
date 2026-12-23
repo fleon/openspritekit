@@ -52,6 +52,8 @@ import SpriteKitShim
         public var mesh: LowLevelMesh
         public var part: LowLevelMesh.Part
         public var culling: SurfaceDescription.Culling
+        /// For one that may have holes, which only its shader finds.
+        public var holes: SurfaceDescription?
     }
 
     /// In pixels, from the top left.
@@ -60,7 +62,13 @@ import SpriteKitShim
     public var background: SIMD4<Float>?
     public var isToneMapped: Bool
     public var samples: Int
-    public var viewProjection = float4x4(1)
+    /// From the world to what the camera sees, and that to GL's own view of
+    /// it.
+    public var view = float4x4(1)
+    public var projection = float4x4(1)
+    public var viewProjection: float4x4 { projection * view }
+    /// For the game's shaders: how much time it was told has gone by.
+    public var time: Float
     public var cameraPosition = SIMD3<Float>()
     public var lights: [DirectionalLight] = []
     public var shadows: [Shadow] = []
@@ -89,7 +97,8 @@ import SpriteKitShim
     /// expect some.
     private(set) var hasShadowLights = false
 
-    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, expectsShadows: Bool) {
+    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, time: Float, expectsShadows: Bool) {
+        self.time = time
         isGathering = expectsShadows
         func pixels(_ part: Double, of whole: Int) -> Int { Int((part * Double(whole)).rounded()) }
         viewport = (
@@ -107,7 +116,8 @@ import SpriteKitShim
         let world = camera.worldMatrix
         let place = Self.unscaled(world)
         cameraPosition = place.columns.3.xyz
-        viewProjection = Self.projection(of: camera, aspect: Float(viewport.width) / Float(viewport.height)) * place.inverse
+        view = place.inverse
+        projection = Self.projection(of: camera, aspect: Float(viewport.width) / Float(viewport.height))
         let view = View(frustum: Frustum(viewProjection), eye: cameraPosition, forward: -place.columns.2.xyz)
         for root in roots { add(root, at: .identity, view) }
         if !isGathering, !lamps.isEmpty {
@@ -184,20 +194,23 @@ import SpriteKitShim
             let isSeen = isAnywhere || view.frustum.mayShow(placed)
             let surface = model.materials.indices.contains(part.materialIndex) ? model.materials[part.materialIndex]._surface : .missing
             let mayCast = casts && surface.castsShadow
-            guard isSeen || mayCast else { continue }
+            guard isSeen || mayCast, !surface.isGone else { continue }
             let at = placement ?? placements.count
             if placement == nil {
                 placement = at
                 placements.append(Placement(world: world, normal: simd_float3x3(SIMD3(), SIMD3(), SIMD3())))
             }
             if mayCast {
-                candidates.append(Candidate(caster: Caster(placement: at, mesh: mesh, part: part, culling: surface.culling), box: isAnywhere ? nil : placed))
+                candidates.append(Candidate(
+                    caster: Caster(placement: at, mesh: mesh, part: part, culling: surface.culling, holes: surface.hasHoles ? surface : nil),
+                    box: isAnywhere ? nil : placed
+                ))
             }
-            guard isSeen else { continue }
-            if !isTurned {
+            if !isTurned, isSeen || surface.hasHoles {
                 isTurned = true
                 placements[at].normal = Self.turning(world)
             }
+            guard isSeen else { continue }
             draws.append(Draw(placement: at, mesh: mesh, part: part, surface: surface, depth: dot(placed.center - view.eye, view.forward)))
         }
     }
@@ -219,10 +232,11 @@ import SpriteKitShim
     /// rest are sorted between such. What is seen through comes last, the
     /// farthest first.
     private mutating func sort() {
-        func key(_ draw: Draw) -> (Int, UInt, Float) {
+        func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
+        func key(_ draw: Draw) -> (state: Int, function: UInt, textures: UInt, mesh: UInt, depth: Float) {
             let surface = draw.surface
-            let state = Int(surface.shading.rawValue) << 4 | Int(surface.culling.rawValue) << 2 | (surface.isToneMapped ? 0 : 1)
-            return (state, UInt(bitPattern: ObjectIdentifier(draw.mesh)), draw.depth)
+            let state = (surface.isCutOut ? 1 : 0) << 5 | Int(surface.shading.rawValue) << 4 | Int(surface.culling.rawValue) << 2 | (surface.isToneMapped ? 0 : 1)
+            return (state, number(surface.function), number(surface.textures), number(draw.mesh), draw.depth)
         }
         let keys = draws.map(key)
         var order: [Int] = [], run: [Int] = []
@@ -230,17 +244,19 @@ import SpriteKitShim
         func endRun() {
             run.sort { a, b in
                 let (x, y) = (keys[a], keys[b])
-                if x.0 != y.0 { return x.0 < y.0 }
-                if x.1 != y.1 { return x.1 < y.1 }
+                if x.state != y.state { return x.state < y.state }
+                if x.function != y.function { return x.function < y.function }
+                if x.textures != y.textures { return x.textures < y.textures }
+                if x.mesh != y.mesh { return x.mesh < y.mesh }
                 // The later of two in one place shows, as on Apple.
-                return x.2 != y.2 ? x.2 < y.2 : a < b
+                return x.depth != y.depth ? x.depth < y.depth : a < b
             }
             order += run
             run.removeAll(keepingCapacity: true)
         }
         var seenThrough: [Int] = []
         for index in draws.indices {
-            if draws[index].surface.opacity < 1 {
+            if draws[index].surface.isBlended {
                 seenThrough.append(index)
             } else if draws[index].surface.writesDepth, draws[index].surface.readsDepth {
                 run.append(index)
@@ -323,6 +339,7 @@ extension RealityFrame {
         }
         var casters = found.map(\.caster)
         casters.sort { a, b in
+            if (a.holes == nil) != (b.holes == nil) { return a.holes == nil }
             if a.culling != b.culling { return a.culling.rawValue < b.culling.rawValue }
             let (x, y) = (UInt(bitPattern: ObjectIdentifier(a.mesh)), UInt(bitPattern: ObjectIdentifier(b.mesh)))
             return x != y ? x < y : a.placement < b.placement

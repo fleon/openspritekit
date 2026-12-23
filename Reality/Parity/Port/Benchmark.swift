@@ -3,10 +3,18 @@ import RealityGLES
 import RealityKitShim
 
 /// How much a GPU draws in a frame: lit triangles, then models, raised step
-/// by step.
+/// by step. Given a number of models it draws only those, for a profiler to
+/// watch.
 @MainActor enum Benchmark {
-    static func run(_ port: Port, width: Int, height: Int) throws {
+    static func run(_ port: Port, width: Int, height: Int, models: Int?) throws {
         print("on \(port.renderer.gpu), \(width) × \(height)")
+        if let models {
+            for _ in 0..<4 {
+                let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(models, shadow: false, renderer) }
+                print("  \(models) models: \(format(time))")
+            }
+            return
+        }
         for (samples, scale) in [(4, 1.0), (1, 1.0), (4, 0.7)] {
             let w = Int(Double(width) * scale), h = Int(Double(height) * scale)
             print("\n\(w) × \(h), \(samples) samples: triangles in view, milliseconds a frame")
@@ -37,9 +45,22 @@ import RealityKitShim
         var average: Double
         /// What the CPU spends making and sending a frame.
         var cpu: Double
+        /// The GPU's clock in MHz, where a phone tells: it changes with the
+        /// load and the heat, and the times with it.
+        var clock: Double?
     }
 
-    private static func format(_ time: Time) -> String { String(format: "%.1f ms, %.1f of them the CPU's", time.average, time.cpu) }
+    private static func format(_ time: Time) -> String {
+        String(format: "%.1f ms, %.1f of them the CPU's", time.average, time.cpu) + (time.clock.map { String(format: ", at %.0f MHz", $0) } ?? "")
+    }
+
+    /// Samsung's own GPUs, then Qualcomm's.
+    private static func gpuClock() -> Double? {
+        for (path, unit) in [("/sys/kernel/gpu/gpu_clock", 1e3), ("/sys/class/kgsl/kgsl-3d0/gpuclk", 1e6)] {
+            if let text = try? String(contentsOfFile: path, encoding: .utf8), let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)), value > 0 { return value / unit }
+        }
+        return nil
+    }
 
     private static func measure(_ port: Port, width: Int, height: Int, samples: Int, moves: Bool = false, _ build: (RealityRenderer) throws -> Void) throws -> Time {
         let texture = try port.texture(width: width, height: height)
@@ -62,13 +83,14 @@ import RealityKitShim
         while Date().timeIntervalSince(warm) < 1.5 { _ = try frame() }
         port.renderer.wait(framesBehind: 0)
         let start = Date()
-        var frames = 0, cpu = 0.0
+        var frames = 0, cpu = 0.0, clocks: [Double] = []
         while Date().timeIntervalSince(start) < 3 {
             cpu += try frame()
             frames += 1
+            if frames % 16 == 0, let clock = gpuClock() { clocks.append(clock) }
         }
         port.renderer.wait(framesBehind: 0)
-        return Time(average: Date().timeIntervalSince(start) * 1000 / Double(frames), cpu: cpu * 1000 / Double(frames))
+        return Time(average: Date().timeIntervalSince(start) * 1000 / Double(frames), cpu: cpu * 1000 / Double(frames), clock: clocks.isEmpty ? nil : clocks.reduce(0, +) / Double(clocks.count))
     }
 
     /// Hills that fill the view, seen at a slant, in patches of 20,000

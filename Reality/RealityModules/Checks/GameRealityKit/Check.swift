@@ -30,3 +30,35 @@ import UIKit
     guard let texture = device.makeTexture(descriptor: descriptor) else { return }
     try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: .init(.singleProjection(colorTexture: texture)))
 }
+
+/// Textures, and a surface of the game's own.
+@MainActor func shadesAModel(_ model: ModelEntity, device: any MTLDevice, queue: any MTLCommandQueue) throws {
+    let ramp = try LowLevelTexture(descriptor: .init(pixelFormat: .rgba16Float, width: 64, height: 1, textureUsage: [.shaderRead]))
+    let checks = try LowLevelTexture(descriptor: .init(textureType: .type2D, pixelFormat: .rgba8Unorm_srgb, width: 8, height: 8, mipmapLevelCount: 4, textureUsage: .shaderRead))
+    guard let library = device.makeDefaultLibrary(), let commands = queue.makeCommandBuffer(), let encoder = commands.makeBlitCommandEncoder(),
+          let texels = device.makeBuffer(length: 512, options: .storageModeShared), let event = device.makeEvent() else { return }
+    texels.contents().storeBytes(of: 0x3C00, as: UInt16.self)
+    encoder.copy(
+        from: texels, sourceOffset: 0, sourceBytesPerRow: 512, sourceBytesPerImage: 512, sourceSize: MTLSize(width: 64, height: 1, depth: 1),
+        to: ramp.replace(using: commands), destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0)
+    )
+    encoder.generateMipmaps(for: checks.replace(using: commands))
+    encoder.endEncoding()
+    commands.encodeSignalEvent(event, value: 1)
+    commands.commit()
+
+    var own = try CustomMaterial(surfaceShader: CustomMaterial.SurfaceShader(named: "surface", in: library), lightingModel: .lit)
+    own.custom = .init(value: [1, 2, 3, 4], texture: .init(try TextureResource(from: ramp)))
+    own.baseColor = .init(tint: .white, texture: .init(try TextureResource(from: checks)))
+    own.blending = .transparent(opacity: .init(floatLiteral: 0.5))
+    own.faceCulling = .none
+
+    let sampler = MTLSamplerDescriptor()
+    sampler.magFilter = .nearest
+    sampler.sAddressMode = .clampToEdge
+    var plain = PhysicallyBasedMaterial()
+    plain.baseColor = .init(tint: .white, texture: .init(try TextureResource(from: checks), sampler: .init(sampler)))
+    plain.normal = .init(texture: .init(try TextureResource(from: checks)))
+    plain.opacityThreshold = 0.5
+    model.model?.materials = [own, plain, UnlitMaterial(texture: try TextureResource(from: checks))]
+}

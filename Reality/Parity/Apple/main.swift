@@ -30,8 +30,13 @@ import RealityKit
         var last: [Float16] = []
         // A material's pipeline is built beside the first frames, which are
         // drawn without it: until nothing has changed for a while.
-        var still = 0
-        while still < 40 {
+        var still = 0, change = scene.change
+        while still < 40 || change != nil {
+            if still >= 40, let now = change {
+                try now(renderer)
+                change = nil
+                still = 0
+            }
             frame += 1
             try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: output, actionsAfterRender: [.signal(event, value: frame)])
             guard let buffer = queue.makeCommandBuffer() else { fatalError("no command buffer") }

@@ -25,6 +25,8 @@ final class GLShadows {
             var count: Int
             var topology: MTLPrimitiveType
             var culling: SurfaceDescription.Culling
+            var holes: SurfaceDescription?
+            var texels: UInt64
         }
 
         var projection: float4x4
@@ -58,25 +60,32 @@ final class GLShadows {
 
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
-    func draw(_ frame: RealityFrame, with program: () throws -> GLProgram) throws {
+    /// `prepare` readies one with holes, of which `block` is the uniforms.
+    func draw(_ frame: RealityFrame, with program: (GLPrograms.Kind) throws -> GLProgram, _ prepare: (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
+        var block = frame.draws.count
         for (index, shadow) in frame.shadows.enumerated() {
+            let first = block
+            block += shadow.casters.count { $0.holes != nil }
             let casters = shadow.casters.map { caster in
                 Drawn.Caster(
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
                     version: caster.mesh.vertexBuffers.reduce(caster.mesh.indices.version) { $0 &+ $1.version },
-                    offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, culling: caster.culling
+                    offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, culling: caster.culling,
+                    holes: caster.holes, texels: caster.holes?.textures?.version ?? 0
                 )
             }
-            if let drawn = drawn[index], drawn.projection == shadow.projection, drawn.casters == casters { continue }
+            // The game's own shader may move its holes with the time.
+            let isStill = !shadow.casters.contains { $0.holes?.function != nil }
+            if isStill, let drawn = drawn[index], drawn.projection == shadow.projection, drawn.casters == casters { continue }
             drawn[index] = nil
-            try draw(shadow, in: frame, into: layers[index], with: program())
+            try draw(shadow, in: frame, into: layers[index], with: program, from: first, prepare)
             drawn[index] = Drawn(projection: shadow.projection, casters: casters, meshes: shadow.casters.map(\.mesh))
         }
     }
 
-    private func draw(_ shadow: RealityFrame.Shadow, in frame: RealityFrame, into layer: GLObject, with program: GLProgram) throws {
+    private func draw(_ shadow: RealityFrame.Shadow, in frame: RealityFrame, into layer: GLObject, with program: (GLPrograms.Kind) throws -> GLProgram, from first: Int, _ prepare: (GLProgram, SurfaceDescription, Int) -> Void) throws {
         let texels = RealityFrame.shadowTexels, cover = RealityFrame.shadowCover
         glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
         glClear(GLbitfield(GL_DEPTH_BUFFER_BIT))
@@ -88,10 +97,19 @@ final class GLShadows {
         glScissor(GLint(rim), GLint(rim + 1), GLsizei(cover), GLsizei(cover))
         defer { glDisable(gl(GL_SCISSOR_TEST)) }
         let scale = Float(cover) / Float(texels), projection = float4x4(diagonal: SIMD4(scale, scale, 1, 1)) * shadow.projection
-        glUseProgram(program.object.name)
-        let place = program.place(of: "u_place")
+        var current: GLProgram?, block = first
         var mesh: LowLevelMesh?, culling: SurfaceDescription.Culling?, placement = -1
         for caster in shadow.casters {
+            let wanted = try program(caster.holes.map { .surface(SurfaceLook(caster: $0)) } ?? .shadow)
+            if wanted !== current {
+                current = wanted
+                placement = -1
+                glUseProgram(wanted.object.name)
+            }
+            if let surface = caster.holes {
+                prepare(wanted, surface, block)
+                block += 1
+            }
             if caster.mesh !== mesh {
                 mesh = caster.mesh
                 GLMesh.bind(caster.mesh)
@@ -103,7 +121,7 @@ final class GLShadows {
             if caster.placement != placement {
                 placement = caster.placement
                 var matrix = projection * frame.placements[placement].world
-                withUnsafeBytes(of: &matrix) { glUniformMatrix4fv(place, 1, 0, $0.bindMemory(to: GLfloat.self).baseAddress) }
+                withUnsafeBytes(of: &matrix) { glUniformMatrix4fv(wanted.place(of: "u_place"), 1, 0, $0.bindMemory(to: GLfloat.self).baseAddress) }
             }
             caster.part.draw(of: caster.mesh)
         }

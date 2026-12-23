@@ -56,6 +56,10 @@ public enum MTLPixelFormat: Sendable {
     case bgra8Unorm_srgb
     case rgba8Unorm
     case rgba8Unorm_srgb
+    case r8Unorm
+    case rg8Unorm
+    case r16Float
+    case rg16Float
     case rgba16Float
     case depth32Float_stencil8
     case stencil8

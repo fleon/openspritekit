@@ -2,7 +2,7 @@
 //
 //   RealityParity compare <Apple's pictures> <where sheets go> [<drawn elsewhere>]
 //   RealityParity draw <folder>          draws the scenes, to compare later
-//   RealityParity bench [width height]
+//   RealityParity bench [width height [models]]
 //
 // `compare` needs a Mac; the others run on an Android device too, from its
 // shell (`Scripts/on-device.sh`).
@@ -17,7 +17,7 @@ import Foundation
     guard mode == "draw" || mode == "bench" else { print("usage: RealityParity compare | draw | bench"); return false }
     guard let port = Port() else { print("nothing to draw with"); return false }
     if mode == "bench" {
-        try Benchmark.run(port, width: arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height: arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720)
+        try Benchmark.run(port, width: arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height: arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720, models: arguments.count > 3 ? Int(arguments[3]) : nil)
     } else if let folder = folders.first {
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
