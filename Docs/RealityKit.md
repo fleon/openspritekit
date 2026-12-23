@@ -396,7 +396,9 @@ All measured through `DirectionalLightComponent.Shadow`:
   material, cut out or not, casts once instead, from where the entity itself
   stands: a forest of `PhysicallyBasedMaterial` trees has one tree's shadow, at
   its entity's place. The port does the same. Use a `CustomMaterial` for copies
-  that cast.
+  that cast. Apple's isn't steady here: now and then, from one run to the next,
+  plain copies cast torn wedges instead. After recording Apple's pictures again,
+  look at `instances` and `instanced-parts` before keeping them.
 - **A copy stands** at its transform within its entity's, whatever that is:
   turned, stretched, or mirrored, when it shows its insides like any mirrored
   model. A shader's `model_to_world` and the rest are its own.
@@ -514,24 +516,35 @@ number is what a game gets for long.**
   only instances of one material go together.
 
 Many models, of four parts and 500 triangles each, at 1600 × 720 on the faster
-clock, in milliseconds a frame and the CPU's part of it. *Alike* ones are
-entities that share a mesh and its materials, which the port sends together;
-*instances* are one entity's:
+clock, in milliseconds a frame. *Alike* ones are entities that share a mesh and
+its materials, which the port sends together; *instances* are one entity's:
 
 | Models | All different | Alike | Instances | Instances, in shadow |
 |---|---|---|---|---|
-| 100 | 10.0 (7.4) | 10.6 (4.2) | 10.6 (1.3) | 18.0 (1.1) |
-| 400 | 28.2 (27.9) | 18.2 (12.7) | 18.2 (1.8) | 31.2 (2.0) |
-| 1,000 | 75.7 (74.5) | 32.7 (22.8) | 32.6 (3.3) | 56.3 (3.4) |
-| 2,000 | 119.1 (115.7) | 56.5 (39.9) | 55.7 (5.2) | 96.5 (6.7) |
-| 4,000 | | 101.4 | 95.1 | |
+| 100 | 10.0 | 10.6 | 10.6 | 18.0 |
+| 400 | 28.2 | 20.3 | 18.2 | 31.2 |
+| 1,000 | 75.7 | 36.1 | 32.6 | 56.3 |
+| 2,000 | 119.1 | 62.5 | 55.7 | 96.5 |
+| 4,000 | | 111.3 | 95.1 | |
+
+And the CPU's part of it at full speed, measured on a picture too small to keep
+the GPU busy (a phone slows its CPU until it is busy for some 70% of the frame,
+so its share of a frame the GPU holds up says nothing):
+
+| Models | All different | Alike | Alike, in shadow | Instances | Instances, in shadow |
+|---|---|---|---|---|---|
+| 100 | 5.3 | 1.6 | 2.9 | 0.3 | 0.5 |
+| 400 | 29.8 | 5.3 | 10.3 | 1.0 | 1.2 |
+| 1,000 | 79.5 | 13.4 | 22.8 | 2.3 | 2.7 |
+| 2,000 | | 27.0 | 47.3 | 4.8 | 5.0 |
 
 - **Small models cost the GPU** some 20 to 25 µs each, in view, and nearly as much in
   a shadow map drawn that frame. 1,000 of these are 500,000 triangles, which
   as hills would take 19 ms rather than 33: many small triangles are dearer
   than few large ones.
-- **Entities cost the CPU** about 20 µs a model of four parts even when they are
-  alike, instances 1 to 2. What stands still in hundreds belongs in instances.
+- **Entities cost the CPU** about 13 µs a model of four parts even when they are
+  alike, and 23 with a shadow; instances 2 to 3. What stands still in hundreds
+  belongs in instances.
 
 Skinned characters join with their slice.
 
