@@ -13,7 +13,8 @@ import SpriteKitShim
 /// blend or clear colour has to forget them and set them again.
 public final class RealityGLRenderer: RealityExecutor {
     private var abilities = GLAbilities()
-    private var isReady = false
+    /// The context that what it keeps is in (`GLObject.context`).
+    private var context: Int?
     private let programs = GLPrograms()
     private let textures = GLSurfaceTextures()
     private var targets: [GLTarget.Shape: GLTarget] = [:]
@@ -42,11 +43,25 @@ public final class RealityGLRenderer: RealityExecutor {
     /// After the context is lost: everything is made again as it is needed.
     public func contextLost() {
         GLObject.context += 1
-        isReady = false
+        forget()
+    }
+
+    private func forget() {
+        context = nil
         targets = [:]
         layers = [:]
         shadows = nil
         textures.contextLost()
+    }
+
+    /// Frees what it draws into, most of the memory it takes, while nothing
+    /// is in 3D. The next frame makes it again. On the GL thread, between
+    /// frames.
+    public func rest() {
+        targets = [:]
+        layers = [:]
+        shadows = nil
+        GLObject.deleteDropped()
     }
 
     /// The GL name of the texture behind one drawn into. 0 if nothing has
@@ -151,7 +166,7 @@ public final class RealityGLRenderer: RealityExecutor {
         glFrontFace(gl(GL_CCW))
         try maps.draw(frame, with: { try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
             textures.bind(surface, for: program, abilities)
-            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, block * stride, DrawBlock.size)
+            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(block * stride), GLsizeiptr(DrawBlock.size))
         }
         glFrontFace(gl(GL_CW))
         maps.bind()
@@ -211,7 +226,7 @@ public final class RealityGLRenderer: RealityExecutor {
                 writes = surface.writesDepth
                 glDepthMask(GLboolean(writes ? 1 : 0))
             }
-            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, index * stride, DrawBlock.size)
+            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
                 instances = GLInstances(data)
@@ -354,9 +369,10 @@ public final class RealityGLRenderer: RealityExecutor {
     /// Stretches what a texture holds over the whole of the viewport of
     /// whatever is bound, encoded for a screen (`Shaders.present`), with its
     /// first row at the top.
-    func present(_ texture: RuntimeTexture) {
+    func present(_ texture: RuntimeTexture) throws {
         prepare()
-        guard let picture = texture.backing as? GLTexture, !picture.object.isLost, let program = try? programs.program(.present) else { return }
+        guard let picture = texture.backing as? GLTexture, !picture.object.isLost else { return }
+        let program = try programs.program(.present)
         glDisable(gl(GL_BLEND))
         glUseProgram(program.object.name)
         bind(picture.object, to: Shaders.layerUnit)
@@ -399,8 +415,10 @@ public final class RealityGLRenderer: RealityExecutor {
     }
 
     private func prepare() {
-        guard !isReady else { return }
-        isReady = true
+        guard context != GLObject.context else { return }
+        // Another renderer may be what heard that the last one was lost.
+        forget()
+        context = GLObject.context
         abilities = GLAbilities.current()
         frameBuffer = GLObject(.buffer)
         drawBuffer = GLObject(.buffer)

@@ -100,8 +100,10 @@ A frame with 3D goes:
 The 3D pass never draws straight into the window. It needs depth, four samples
 a pixel and a linear, floating-point colour, and the window has none of these,
 nor should a 2D game pay for them. It also has a size of its own. Where there
-is a backdrop, `RenderScaleGovernor` drives that size and leaves the window at
-the screen's, so slow 3D never blurs the interface.
+is a backdrop the render scale is that picture's and leaves the window at the
+screen's, so slow 3D never blurs the interface. `RenderScaleGovernor` still
+chooses it once for a device: a game with 3D has it measure those scenes
+(`GameHost.isMeasured`), and one that adds 3D later has it choose again.
 
 `Reality/Demo` is all of this at its smallest, for Android, the web and
 Windows. Until `PlatformReality` is there, a game sets it up as the demo does:

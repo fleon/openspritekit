@@ -80,6 +80,9 @@ import RealityKitShim
         try scene.build(reality)
         let backdrop = RealityBackdrop(reality, gl: renderer)
         backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
+        // Off the view and back, for which all it draws into is made again.
+        backdrop.wasTakenAway()
+        backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
 
         var screen: GLuint = 0, colour: GLuint = 0
         glGenRenderbuffers(1, &colour)

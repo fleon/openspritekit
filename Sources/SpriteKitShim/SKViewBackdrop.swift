@@ -18,6 +18,10 @@ import Foundation
     /// been cleared and whose viewport is set. It leaves the target bound.
     func present()
 
+    /// The view has another now, or none: whatever the screen's size costs in
+    /// memory can go. The context is there.
+    func wasTakenAway()
+
     /// The context is going, and all it made in it.
     func contextWillGo()
 }

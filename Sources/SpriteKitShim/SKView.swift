@@ -71,7 +71,9 @@ open class SKView: UIView {
     public final var allowsTransparency = false
 
     /// Drawn behind the scene while the view `allowsTransparency`.
-    public final var backdrop: (any SKViewBackdrop)?
+    public final var backdrop: (any SKViewBackdrop)? {
+        didSet { if oldValue !== backdrop { oldValue?.wasTakenAway() } }
+    }
 
     open weak var delegate: (any SKViewDelegate)?
 
