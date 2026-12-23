@@ -68,25 +68,31 @@ GL half stays small.
 ## One device, one frame
 
 The 3D and 2D renderers share the shell's GL context and thread. The 2D
-renderer gains one optional: a backdrop on its `SKView`, drawn into the bound
-target before the scene in place of the clear, after which the 2D renderer
-forgets its cached GL state. With no backdrop set it costs one `nil` check a
-frame.
+renderer gains one optional, a backdrop on its `SKView`, asked twice a frame:
+to draw its passes before the frame's target is bound, and to put its picture
+down once that target is cleared, colour and stencil, as it is now. The 2D
+renderer forgets its cached GL state after each. With no backdrop set it
+costs one `nil` check a frame.
 
 A frame with 3D goes:
 
 1. The scene ticks (`SKScene.update`, actions), where a game moves its
    entities.
-2. The backdrop runs `RealityRenderer.updateAndRender`: shadow map, then the
-   3D pass into a texture of the renderer's own.
-3. That texture is drawn into the frame, through the game's post effect if
-   it has one.
-4. The 2D scene is drawn over it: interface, text, menus.
+2. The backdrop runs `RealityRenderer.updateAndRender`: resource copies
+   waiting, the shadow map, then the 3D pass into a texture of the renderer's
+   own.
+3. The frame's target is bound and cleared, and that texture drawn into it,
+   through the game's post effect if it has one. Without one it is encoded to
+   sRGB here, which is what the 2D scene blends in.
+4. The 2D scene is drawn over it: interface, text, menus. As on Apple, the
+   view needs `allowsTransparency` and the scene a clear `backgroundColor`,
+   which is opaque by default.
 
 The 3D pass never draws straight into the window. It needs depth, four samples
 a pixel and a linear, floating-point colour, and the window has none of these,
-nor should a 2D game pay for them. It can also have its own size, so 3D runs at
-a lower render scale under an interface at full sharpness.
+nor should a 2D game pay for them. It also has a size of its own. Where there
+is a backdrop, `RenderScaleGovernor` drives that size and leaves the window at
+the screen's, so slow 3D never blurs the interface.
 
 The pass is drawn upside down, so its first row is the top of the picture, as
 Metal's is. `screen_position`, `dfdy` and `CameraOutput.colorTextures` then
@@ -94,8 +100,9 @@ mean the same on both sides with no correction in a shader.
 
 | Wanted | Asked for | Without it |
 |---|---|---|
-| Linear, unclamped colour | `GL_EXT_color_buffer_half_float` or `_float` (RGBA16F) | RGB10_A2, scaled by the exposure; brighter light clips |
-| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit |
+| Linear, unclamped colour | `GL_EXT_color_buffer_half_float` or `_float` (RGBA16F) | SRGB8_ALPHA8, which keeps the dark end smooth; light over 1 clips |
+| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit, always so in WebGL 2 |
+| 4 samples in RGBA16F | `glGetInternalformativ` | 2, or none |
 | Anisotropic filtering | `GL_EXT_texture_filter_anisotropic` | Trilinear |
 | Float textures filtered | Half float: core in ES 3 | |
 
@@ -104,21 +111,36 @@ texture, under an `SKView` with `allowsTransparency`. A toolkit module,
 `PlatformReality`, will hold it for both sides, so a game writes neither: it
 hands over its `RealityRenderer`, a post effect and its `SKView`.
 
+**Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
+iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
+all of it needs tvOS 26. The toolkit's other modules keep their lower floor:
+`PlatformReality` marks its own.
+
 ## Metal's types off Apple
 
 RealityKit's low-level calls take Metal's. `SpriteKitShim` already stands in
 for the part `SKRenderer` needs (`MTLDevice`, `MTLCommandBuffer`,
-`MTLTexture`), so the port extends that rather than starting another.
+`MTLTexture`), so the port extends that rather than starting another. They are
+classes there and protocols on Apple, whose signatures say `any MTLTexture`,
+which Swift refuses on a class. So they become protocols first, in a change of
+its own that leaves the calls 2D games make as they are.
 
 - **In:** what *describes and fills* resources. `MTLVertexFormat`,
   `MTLIndexType`, `MTLPrimitiveType`, the pixel formats ES 3 has, texture
   descriptors and swizzles; `MTLBuffer` as memory; a blit encoder that copies a
-  buffer into a texture and makes mipmaps; `MTLEvent`, which orders nothing
-  since one context already does; `MTLLibrary` as a set of named shaders.
+  buffer into a texture and makes mipmaps; `MTLEvent`; `MTLLibrary` as a set
+  of named shaders.
 - **Out:** what *draws or computes*. Render pipelines, render and compute
   encoders and argument buffers don't exist, so code that needs them doesn't
   compile. A game's own full-screen Metal pass goes through the toolkit's post
   effect, which takes a Metal and a GLSL function.
+
+**Order.** `SKRenderer`'s passes wait for the renderer's next turn, which is too
+late for a texture the coming frame samples. A command buffer that only copies
+is therefore done at `commit()`: the bytes are taken then, the buffer completes
+then, on any thread and on the web too, and the GL upload runs before the next
+3D pass, in the order committed. With everything on one context an `MTLEvent`
+is reached as soon as what signals it is committed.
 
 A format ES 3 can't sample fails to make the texture (`init` throws), as an
 unsupported format does on Apple.
@@ -134,8 +156,8 @@ let brick = CustomMaterial.SurfaceShader(named: "brick", in: library)
 ```
 
 On Apple that is the app's compiled Metal library. Off Apple it is every
-`.glsl` file in the game's `Shaders` resource folder, joined. A function named
-`brick` in one is the other's twin. A name with no twin throws where Apple's
+`.glsl` file in the game's `Shaders` resource folder. A function named `brick`
+in one of them is the Metal one's twin. A name with no twin throws where Apple's
 throws for a missing function. `makeLibrary(source:options:)` takes GLSL off
 Apple, for shaders made at run time.
 
@@ -163,11 +185,20 @@ void brick() {
 ```
 
 - **Types and small functions:** the port defines Metal's names where GLSL's
-  differ (`float2`, `half3`, `float4x4`, `saturate`, `dfdx`, `dfdy`), so
-  arithmetic pastes across.
-- **Samplers:** Metal's are in the shader; GLSL's belong to the texture. A
-  `#pragma sampler <slot> <address> <filter> <mip> [anisotropy(n)]` sets the
-  slot's.
+  differ (`float2`, `half3`, `float4x4`, `saturate`, `dfdx`, `dfdy`), so most
+  arithmetic pastes across. Not all: GLSL ES never turns an integer into a
+  float, so `uv * 2` is `uv * 2.0`.
+- **Precision:** `half` names the type at high precision. A `mediump` variable
+  is the shader's own to declare, where a phone's GPU gains by it.
+- **Samplers:** Metal's are in the shader; GLSL ES has them outside. A
+  `#pragma sampler <slot> <address> <filter> <mip> [anisotropy(n)]` says which
+  a slot is read with, and the port binds a GL sampler object for it, so two
+  materials can read one texture differently. A slot has one sampler in a
+  shader, where Metal allows several.
+- **Programs:** each is built from the port's part, the file its function is
+  in and nothing else, ahead of its first draw as 2D's are, and kept by
+  `ProgramCache`. Direct3D's compiler is the slowest of them, so the parity run
+  reports how long each takes there.
 - **Lighting:** the function only describes the surface, as on Apple. The port
   adds its own vertex stage, lights and shadow round it and builds one program
   for each function, lighting model and kind of mesh.
@@ -180,19 +211,24 @@ void brick() {
 ### Light
 
 Apple's lighting is closed, but its output follows published models closely.
-For light of illuminance *E* lux, the port computes, with radiance scaled by
-1 / 683 (lumens a watt):
+The port scales every light by 1 / 683 (lumens a watt) and computes:
 
 - **Diffuse:** Hammon's diffuse for GGX with Smith (GDC 2017), its
-  multiple-scattering part included, which is why a surface's brightness isn't
-  proportional to its base colour: 0.5 gives 0.42 of what 1 does.
+  multiple-scattering part included, which is why a rough surface's
+  brightness isn't proportional to its base colour: at roughness 1, a base of
+  0.5 gives 0.42 of what 1 does. What the specular part reflects is taken from
+  it.
 - **Specular:** GGX with *α* = roughness², Smith's height-correlated masking,
   Schlick's Fresnel, and F0 = 0.08 × specular mixed towards the base colour by
   metallic.
 - **Multiple scattering** between microfacets: Kulla and Conty's term. It
   matters on rough metal, where it is most of the light.
 - **Point lights:** intensity / 4π / d², times (1 − (d/r)⁴)² for an
-  attenuation radius *r*.
+  attenuation radius *r*, and nothing beyond it. That is at the default
+  `attenuationFalloffExponent` of 2; others are measured with the slice that
+  adds point lights.
+
+With specular 0 unless it says otherwise (a material's default is 0.5):
 
 | Case | Apple | The model |
 |---|---|---|
@@ -227,8 +263,13 @@ There is no ambient light without an environment.
   2 × `orthographicScale`. Their edge is five texels wide whatever the caster's
   height, weighted about 0.03, 0.25, 0.44, 0.25, 0.03. A depth bias of 0 puts
   the whole surface in its own shadow. Beyond `zFar` nothing casts.
-- **Colours:** the shader's output is written as is, linear. An sRGB
-  background colour is decoded; a light's colour too.
+- **Colours:** an sRGB background or light colour is decoded, and all that
+  follows is linear. The output is encoded only if the target's format is an
+  sRGB one: `bgra8Unorm` gets linear values.
+- **Tone mapping is on by default** (`isToneMappingEnabled`): 1 comes out at
+  0.67, and 16 at 1.17. Everything above was measured with it off. The port
+  measures and matches that curve with its first slice, so a renderer left at
+  its defaults looks alike too.
 
 ## Parity
 
@@ -255,9 +296,10 @@ picture as the Mac's ANGLE. Only a real phone says how fast.
 ## Speed on phones
 
 Unmeasured, and the largest unknown. The first slice that draws a lit mesh
-also brings a benchmark: triangles, instances and skinned characters raised
-until a mid-range phone (Mali-G72 MP3) leaves 60 and then 30 frames a second,
-at each render scale. The table goes here.
+also brings a benchmark: triangles raised until a mid-range phone (Mali-G72
+MP3) leaves 60 and then 30 frames a second, at each render scale and sample
+count. Instances and skinned characters join it with their slices. The table
+goes here.
 
 What the design already leans on:
 
@@ -272,15 +314,16 @@ What the design already leans on:
 Each step draws something, and has its parity scenes and its tests:
 
 1. This document.
-2. The package, the harness and a lit mesh, with the phone benchmark.
-3. Shadows.
-4. Textures and custom shaders in pairs.
-5. Instancing.
-6. The backdrop under an `SKView`, on Android, the web and Windows.
-7. A whole scene of over a million triangles, on every platform.
-8. Skeletons, clips and blending.
-9. Picking, perspective, point lights, transparency, the rest of the subset.
-10. `PlatformReality` and the shader pair checker.
+2. Metal's stand-ins as protocols, and copies done at `commit()`.
+3. The package, the harness and a lit mesh, with the phone benchmark.
+4. Shadows.
+5. Textures and custom shaders in pairs.
+6. Instancing.
+7. The backdrop under an `SKView`, on Android, the web and Windows.
+8. A whole scene of over a million triangles, on every platform.
+9. Skeletons, clips and blending.
+10. Picking, perspective, point lights, transparency, the rest of the subset.
+11. `PlatformReality` and the shader pair checker.
 
 ## Not matched
 
