@@ -161,18 +161,18 @@ public func CVPixelBufferGetPixelFormatType(_ pixelBuffer: CVPixelBuffer) -> OST
 
 /// Puts Metal textures over pixel buffers, so a render lands in the buffer.
 public final class CVMetalTextureCache: @unchecked Sendable {
-    public let device: MTLDevice
-    init(device: MTLDevice) { self.device = device }
+    public let device: any MTLDevice
+    init(device: any MTLDevice) { self.device = device }
 }
 
 /// A texture over a pixel buffer, keeping the buffer alive while it's used.
 public final class CVMetalTexture: @unchecked Sendable {
-    public let texture: MTLTexture
-    init(texture: MTLTexture) { self.texture = texture }
+    public let texture: any MTLTexture
+    init(texture: any MTLTexture) { self.texture = texture }
 }
 
 @discardableResult
-public func CVMetalTextureCacheCreate(_ allocator: CFAllocator?, _ cacheAttributes: CFDictionary?, _ metalDevice: MTLDevice, _ textureAttributes: CFDictionary?, _ cacheOut: UnsafeMutablePointer<CVMetalTextureCache?>) -> CVReturn {
+public func CVMetalTextureCacheCreate(_ allocator: CFAllocator?, _ cacheAttributes: CFDictionary?, _ metalDevice: any MTLDevice, _ textureAttributes: CFDictionary?, _ cacheOut: UnsafeMutablePointer<CVMetalTextureCache?>) -> CVReturn {
     cacheOut.pointee = CVMetalTextureCache(device: metalDevice)
     return kCVReturnSuccess
 }
@@ -181,10 +181,10 @@ public func CVMetalTextureCacheCreate(_ allocator: CFAllocator?, _ cacheAttribut
 public func CVMetalTextureCacheCreateTextureFromImage(_ allocator: CFAllocator?, _ textureCache: CVMetalTextureCache, _ sourceImage: CVPixelBuffer, _ textureAttributes: CFDictionary?, _ pixelFormat: MTLPixelFormat, _ width: Int, _ height: Int, _ planeIndex: Int, _ textureOut: UnsafeMutablePointer<CVMetalTexture?>) -> CVReturn {
     guard planeIndex == 0, width == sourceImage.width, height == sourceImage.height,
           pixelFormat == .bgra8Unorm || pixelFormat == .rgba8Unorm else { return kCVReturnInvalidArgument }
-    let texture = MTLTexture(width: width, height: height, pixelFormat: pixelFormat, usage: [.renderTarget, .shaderRead], pixelBuffer: sourceImage)
+    let texture = RuntimeTexture(width: width, height: height, pixelFormat: pixelFormat, usage: [.renderTarget, .shaderRead], pixelBuffer: sourceImage)
     textureOut.pointee = CVMetalTexture(texture: texture)
     return kCVReturnSuccess
 }
 
-public func CVMetalTextureGetTexture(_ image: CVMetalTexture) -> MTLTexture? { image.texture }
+public func CVMetalTextureGetTexture(_ image: CVMetalTexture) -> (any MTLTexture)? { image.texture }
 #endif

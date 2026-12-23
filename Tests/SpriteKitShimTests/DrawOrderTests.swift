@@ -180,6 +180,6 @@ struct DrawOrderTests {
     @Test("A view keeps sibling order unless told not to, as SpriteKit's does")
     func viewDefault() {
         #expect(SKView(bounds: CGRect(x: 0, y: 0, width: 10, height: 10)).ignoresSiblingOrder == false)
-        #expect(SKRenderer(device: MTLDevice()).ignoresSiblingOrder == false)
+        #expect(SKRenderer(device: RuntimeDevice()).ignoresSiblingOrder == false)
     }
 }

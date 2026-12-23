@@ -7,13 +7,19 @@ import Foundation
 // `import Metal` resolves to the module of that name in `Modules`, which
 // re-exports these.
 //
+// The names are protocols, as Metal's are, so a game may write `any
+// MTLTexture` as Apple's signatures do; the runtime's own classes behind them
+// are `RuntimeDevice`, `RuntimeCommandQueue`, `RuntimeCommandBuffer` and
+// `RuntimeTexture`.
+//
 // Nothing here talks to a GPU. A command buffer records the passes
 // `SKRenderer` encodes into it — each one a `DrawList`, a value, flattened on
 // the thread that encoded it — and `commit()` hands it to whoever registered
 // as `MetalExecution.executor`. On Android that is the GLES renderer, which
 // draws the passes on the view's own thread and context at the top of its
 // next frame and then completes the buffer. `waitUntilCompleted()` blocks
-// until it has.
+// until it has. A buffer that only copies resources has no frame to wait
+// for: it is done, and complete, at `commit()`.
 
 /// Who draws committed command buffers. The GLES renderer registers itself
 /// as it starts; with none registered there is no device, as on a machine
@@ -21,7 +27,7 @@ import Foundation
 public protocol MetalCommandExecutor: AnyObject {
     /// Takes a committed buffer. It must call `complete(error:)` on it once,
     /// from any thread, when its passes have been drawn (or have failed).
-    func enqueue(_ commandBuffer: MTLCommandBuffer)
+    func enqueue(_ commandBuffer: RuntimeCommandBuffer)
 }
 
 public enum MetalExecution {
@@ -92,11 +98,19 @@ public final class MTLTextureDescriptor {
     }
 }
 
+/// A texture, as Metal describes one.
+public protocol MTLTexture: AnyObject {
+    var width: Int { get }
+    var height: Int { get }
+    var pixelFormat: MTLPixelFormat { get }
+    var usage: MTLTextureUsage { get }
+}
+
 /// A texture: its size and format, and, when it was made over a pixel
 /// buffer (`CVMetalTextureCacheCreateTextureFromImage`), the buffer a render
 /// into it lands in. One made from a descriptor alone (a depth and stencil
 /// attachment) has no pixels anyone reads; the executor brings its own.
-public final class MTLTexture: @unchecked Sendable {
+public final class RuntimeTexture: MTLTexture, @unchecked Sendable {
     public let width: Int
     public let height: Int
     public let pixelFormat: MTLPixelFormat
@@ -113,36 +127,48 @@ public final class MTLTexture: @unchecked Sendable {
     }
 }
 
-public final class MTLDevice: @unchecked Sendable {
+/// Metal's device. The runtime's is `RuntimeDevice`.
+public protocol MTLDevice: AnyObject, Sendable {
+    var name: String { get }
+    func makeCommandQueue() -> (any MTLCommandQueue)?
+    func makeTexture(descriptor: MTLTextureDescriptor) -> (any MTLTexture)?
+}
+
+public final class RuntimeDevice: MTLDevice, @unchecked Sendable {
     public let name = "GLES"
 
     init() {}
 
-    public func makeCommandQueue() -> MTLCommandQueue? {
-        MTLCommandQueue(device: self)
+    public func makeCommandQueue() -> (any MTLCommandQueue)? {
+        RuntimeCommandQueue(device: self)
     }
 
-    public func makeTexture(descriptor: MTLTextureDescriptor) -> MTLTexture? {
+    public func makeTexture(descriptor: MTLTextureDescriptor) -> (any MTLTexture)? {
         guard descriptor.width > 0, descriptor.height > 0 else { return nil }
-        return MTLTexture(width: descriptor.width, height: descriptor.height, pixelFormat: descriptor.pixelFormat, usage: descriptor.usage, pixelBuffer: nil)
+        return RuntimeTexture(width: descriptor.width, height: descriptor.height, pixelFormat: descriptor.pixelFormat, usage: descriptor.usage, pixelBuffer: nil)
     }
 }
 
 /// The device, while something can draw for it; nil otherwise, as Metal
 /// answers on a machine with no GPU.
-public func MTLCreateSystemDefaultDevice() -> MTLDevice? {
-    MetalExecution.executor == nil ? nil : MTLDevice()
+public func MTLCreateSystemDefaultDevice() -> (any MTLDevice)? {
+    MetalExecution.executor == nil ? nil : RuntimeDevice()
 }
 
-public final class MTLCommandQueue: @unchecked Sendable {
-    public let device: MTLDevice
+public protocol MTLCommandQueue: AnyObject, Sendable {
+    var device: any MTLDevice { get }
+    func makeCommandBuffer() -> (any MTLCommandBuffer)?
+}
 
-    init(device: MTLDevice) {
+public final class RuntimeCommandQueue: MTLCommandQueue, @unchecked Sendable {
+    public let device: any MTLDevice
+
+    init(device: any MTLDevice) {
         self.device = device
     }
 
-    public func makeCommandBuffer() -> MTLCommandBuffer? {
-        MTLCommandBuffer(commandQueue: self)
+    public func makeCommandBuffer() -> (any MTLCommandBuffer)? {
+        RuntimeCommandBuffer(commandQueue: self)
     }
 }
 
@@ -168,7 +194,7 @@ public struct RecordedRenderPass {
     /// The time the renderer was last updated to, which the scene's shaders
     /// take as `u_time`.
     public let time: TimeInterval
-    public let color: MTLTexture?
+    public let color: RuntimeTexture?
     public let loadAction: MTLLoadAction
     public let clearColor: MTLClearColor
     /// Whether the pass has a stencil to clip with: SpriteKit's crop nodes
@@ -176,21 +202,34 @@ public struct RecordedRenderPass {
     public let hasStencil: Bool
 }
 
-public final class MTLCommandBuffer: @unchecked Sendable {
-    public let commandQueue: MTLCommandQueue
-    public var device: MTLDevice { commandQueue.device }
+public protocol MTLCommandBuffer: AnyObject {
+    var commandQueue: any MTLCommandQueue { get }
+    var device: any MTLDevice { get }
+    var label: String? { get set }
+    var status: MTLCommandBufferStatus { get }
+    var error: Error? { get }
+    func addCompletedHandler(_ handler: @escaping (any MTLCommandBuffer) -> Void)
+    func enqueue()
+    func commit()
+    func waitUntilScheduled()
+    func waitUntilCompleted()
+}
+
+public final class RuntimeCommandBuffer: MTLCommandBuffer, @unchecked Sendable {
+    public let commandQueue: any MTLCommandQueue
+    public var device: any MTLDevice { commandQueue.device }
     public var label: String?
 
     private let lock = NSCondition()
     private var _status: MTLCommandBufferStatus = .notEnqueued
     private var _error: Error?
-    private var handlers: [(MTLCommandBuffer) -> Void] = []
+    private var handlers: [(any MTLCommandBuffer) -> Void] = []
     /// Set once the completed handlers have run: a wait ends only then, so
     /// whatever a handler wrote is there for the waiter to read.
     private var isFinished = false
     public private(set) var passes: [RecordedRenderPass] = []
 
-    init(commandQueue: MTLCommandQueue) {
+    init(commandQueue: any MTLCommandQueue) {
         self.commandQueue = commandQueue
     }
 
@@ -202,7 +241,17 @@ public final class MTLCommandBuffer: @unchecked Sendable {
         passes.append(pass)
     }
 
-    public func addCompletedHandler(_ handler: @escaping (MTLCommandBuffer) -> Void) {
+    private var copies: [() -> Void] = []
+
+    /// Where an encoder that copies resources, rather than drawing, puts what
+    /// it encodes. Copies run in order as the buffer is committed, on the
+    /// committing thread, so the next frame drawn has them; a buffer's passes
+    /// are drawn after all its copies.
+    public func record(copy: @escaping () -> Void) {
+        copies.append(copy)
+    }
+
+    public func addCompletedHandler(_ handler: @escaping (any MTLCommandBuffer) -> Void) {
         lock.withLock { handlers.append(handler) }
     }
 
@@ -212,6 +261,10 @@ public final class MTLCommandBuffer: @unchecked Sendable {
 
     public func commit() {
         lock.withLock { _status = .committed }
+        let copies = copies
+        self.copies = []
+        for copy in copies { copy() }
+        if passes.isEmpty, !copies.isEmpty { return complete() }
         guard let executor = MetalExecution.executor else {
             return complete(error: MTLCommandBufferError("nothing draws for Metal: no executor is registered"))
         }
@@ -222,7 +275,7 @@ public final class MTLCommandBuffer: @unchecked Sendable {
     /// counts: a buffer the web failed in `waitUntilCompleted` may still be
     /// drawn later.
     public func complete(error: Error? = nil) {
-        let handlers: [(MTLCommandBuffer) -> Void]? = lock.withLock {
+        let handlers: [(any MTLCommandBuffer) -> Void]? = lock.withLock {
             guard _status != .completed, _status != .error else { return nil }
             _error = error
             _status = error == nil ? .completed : .error
@@ -266,14 +319,14 @@ public final class MTLCommandBuffer: @unchecked Sendable {
 }
 
 public final class MTLRenderPassAttachmentDescriptor {
-    public var texture: MTLTexture?
+    public var texture: (any MTLTexture)?
     public var loadAction: MTLLoadAction = .dontCare
     public var storeAction: MTLStoreAction = .dontCare
     public init() {}
 }
 
 public final class MTLRenderPassColorAttachmentDescriptor {
-    public var texture: MTLTexture?
+    public var texture: (any MTLTexture)?
     public var loadAction: MTLLoadAction = .dontCare
     public var storeAction: MTLStoreAction = .store
     public var clearColor = MTLClearColor()

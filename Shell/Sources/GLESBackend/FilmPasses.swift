@@ -15,13 +15,13 @@ import SpriteKitShim
 /// view straight away and leaving the film a frame behind every time.
 final class FilmPasses: @unchecked Sendable {
     private let condition = NSCondition()
-    private var pending: [MTLCommandBuffer] = []
+    private var pending: [RuntimeCommandBuffer] = []
     private var lastCommit: TimeInterval = -.infinity
 
     /// How long after its last commit a film still counts as being made.
     private static let filming: TimeInterval = 0.5
 
-    func push(_ buffer: MTLCommandBuffer) {
+    func push(_ buffer: RuntimeCommandBuffer) {
         condition.withLock {
             pending.append(buffer)
             lastCommit = MediaTime.source()
@@ -31,7 +31,7 @@ final class FilmPasses: @unchecked Sendable {
 
     /// What's been committed, waiting up to `wait` seconds for something
     /// while a film is being made.
-    func take(waitingUpTo wait: TimeInterval) -> [MTLCommandBuffer] {
+    func take(waitingUpTo wait: TimeInterval) -> [RuntimeCommandBuffer] {
         condition.withLock {
             let filming = MediaTime.source() - lastCommit < Self.filming
             if pending.isEmpty, filming, wait > 0 {
