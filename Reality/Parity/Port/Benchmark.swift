@@ -10,7 +10,7 @@ import RealityKitShim
         print("on \(port.renderer.gpu), \(width) × \(height)")
         if let models {
             for _ in 0..<4 {
-                let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(models, shadow: false, renderer) }
+                let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(models, .alike, shadow: false, renderer) }
                 print("  \(models) models: \(format(time))")
             }
             return
@@ -24,10 +24,10 @@ import RealityKitShim
                 if time.average > 80 { break }
             }
         }
-        for shadow in [false, true] {
-            print("\n\(width) × \(height), 4 samples: models of 500 triangles\(shadow ? ", in shadow" : "")")
+        for (crowd, shadow) in [(Crowd.different, false), (.alike, false), (.alike, true), (.copies, false), (.copies, true)] {
+            print("\n\(width) × \(height), 4 samples: models of 500 triangles, \(crowd.rawValue)\(shadow ? ", in shadow" : "")")
             for count in [100, 400, 1000, 2000, 4000] {
-                let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(count, shadow: shadow, renderer) }
+                let time = try measure(port, width: width, height: height, samples: 4) { renderer in self.crowd(count, crowd, shadow: shadow, renderer) }
                 print("  \(count): \(format(time))")
                 if time.average > 80 { break }
             }
@@ -133,8 +133,17 @@ import RealityKitShim
         }
     }
 
-    /// Small models all over a floor, each an entity of its own.
-    private static func crowd(_ count: Int, shadow: Bool, _ renderer: RealityRenderer) {
+    private enum Crowd: String {
+        /// Each an entity of its own, no two of a colour.
+        case different = "all different"
+        /// Each an entity of its own.
+        case alike
+        /// In groups of 64 copies.
+        case copies = "as instances"
+    }
+
+    /// Small models all over a floor.
+    private static func crowd(_ count: Int, _ crowd: Crowd, shadow: Bool, _ renderer: RealityRenderer) {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)
         renderer.sun(from: V3(-15, 30, 10), lux: 3000, shadow: shadow ? .init(shadowProjection: .fixed(zNear: 1, zFar: 80, orthographicScale: 50), depthBias: 1) : nil)
         renderer.add(.generatePlane(width: 44, depth: 28), [surface(color(0.5, 0.6, 0.3), roughness: 0.8)])
@@ -142,13 +151,26 @@ import RealityKitShim
         let cone = MeshResource.generateCone(height: 0.4, radius: 0.12)
         let materials = (0..<4).map { surface(color(0.3 + Double($0) * 0.2, 0.4, 0.3), roughness: 0.7) }
         let across = Int((Double(count) * 1.8).squareRoot().rounded(.up))
+        func place(_ i: Int) -> V3 { V3(Float(i % across) / Float(across) * 20 - 10, 0.2, Float(i / across) / Float(across) * 22 - 6) }
+        func part(_ k: Int) -> V3 { V3(Float(k % 2) * 0.1, Float(k) * 0.1, 0) }
+        if crowd == .copies {
+            for first in stride(from: 0, to: count, by: 64) {
+                for k in 0..<4 {
+                    let copies = min(64, count - first), model = renderer.add(cone, [materials[k]])
+                    guard let data = try? LowLevelInstanceData(instanceCount: copies) else { return }
+                    data.withMutableTransforms { for i in 0..<copies { $0[i] = Transform(translation: place(first + i) + part(k)).matrix } }
+                    model.components.set((try? MeshInstancesComponent(mesh: cone, instances: data)) ?? MeshInstancesComponent())
+                }
+            }
+            return
+        }
         for i in 0..<count {
             let base = Entity()
-            base.position = V3(Float(i % across) / Float(across) * 20 - 10, 0.2, Float(i / across) / Float(across) * 22 - 6)
+            base.position = place(i)
             for k in 0..<4 {
-                let part = ModelEntity(mesh: cone, materials: [materials[k]])
-                part.position = V3(Float(k % 2) * 0.1, Float(k) * 0.1, 0)
-                base.addChild(part)
+                let model = ModelEntity(mesh: cone, materials: [crowd == .alike ? materials[k] : surface(color(Double(i) / Double(count), 0.4, Double(k) * 0.2), roughness: 0.7)])
+                model.position = part(k)
+                base.addChild(model)
             }
             renderer.entities.append(base)
         }

@@ -211,6 +211,7 @@ typedef struct __GLsync *GLsync;
     F(const GLubyte *, glGetStringi, (GLenum name, GLuint index), (name, index)) \
     F(GLuint, glGetUniformBlockIndex, (GLuint program, const GLchar *uniformBlockName), (program, uniformBlockName)) \
     F(void, glUniformBlockBinding, (GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding), (program, uniformBlockIndex, uniformBlockBinding)) \
+    F(void, glDrawElementsInstanced, (GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instancecount), (mode, count, type, indices, instancecount)) \
     F(GLsync, glFenceSync, (GLenum condition, GLbitfield flags), (condition, flags)) \
     F(void, glDeleteSync, (GLsync sync), (sync)) \
     F(GLenum, glClientWaitSync, (GLsync sync, GLbitfield flags, GLuint64 timeout), (sync, flags, timeout)) \
@@ -219,6 +220,7 @@ typedef struct __GLsync *GLsync;
     F(void, glBindSampler, (GLuint unit, GLuint sampler), (unit, sampler)) \
     F(void, glSamplerParameteri, (GLuint sampler, GLenum pname, GLint param), (sampler, pname, param)) \
     F(void, glSamplerParameterf, (GLuint sampler, GLenum pname, GLfloat param), (sampler, pname, param)) \
+    F(void, glVertexAttribDivisor, (GLuint index, GLuint divisor), (index, divisor)) \
     F(void, glInvalidateFramebuffer, (GLenum target, GLsizei numAttachments, const GLenum *attachments), (target, numAttachments, attachments)) \
     F(void, glTexStorage2D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height), (target, levels, internalformat, width, height)) \
     F(void, glTexStorage3D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth), (target, levels, internalformat, width, height, depth)) \

@@ -23,6 +23,8 @@ public final class RealityGLRenderer: RealityExecutor {
     private var tone: GLObject?
     private var frameBuffer: GLObject?
     private var drawBuffer: GLObject?
+    /// Where the draws of each run of alike ones stand.
+    private var placeBuffer: GLObject?
     private var emptyArray: GLObject?
     private var coverFramebuffer: GLObject?
     private var drawBytes: [UInt8] = []
@@ -67,7 +69,7 @@ public final class RealityGLRenderer: RealityExecutor {
         // the two are put together after it. So are they if the background,
         // and nothing else, shows through something.
         let isWhole = view.x == 0 && view.y == 0 && view.width == texture.width && view.height == texture.height
-        let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.draws.contains { $0.surface.letsBackgroundThrough }
+        let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.batches.contains { frame.draws[$0.lowerBound].surface.letsBackgroundThrough }
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
@@ -166,22 +168,24 @@ public final class RealityGLRenderer: RealityExecutor {
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         let hasShadows = !frame.shadows.isEmpty
-        var program: GLProgram?, mesh: LowLevelMesh?
+        var program: GLProgram?, mesh: LowLevelMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
-        for (index, draw) in frame.draws.enumerated() {
-            let surface = draw.surface
+        for (index, batch) in frame.batches.enumerated() {
+            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
             let wanted = try programs.program(
-                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples))
-                    : surface.shading == .lit ? .lit(hasShadows: hasShadows) : .unlit(isToneMapped: surface.isToneMapped)
+                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, isInstanced: isInstanced))
+                    : surface.shading == .lit ? .lit(hasShadows: hasShadows, isInstanced: isInstanced)
+                    : .unlit(isToneMapped: surface.isToneMapped, isInstanced: isInstanced)
             )
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
             }
             if !surface.isPlain { textures.bind(surface, for: wanted, abilities) }
-            if draw.mesh !== mesh {
+            if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
-                GLMesh.bind(draw.mesh)
+                wasInstanced = isInstanced
+                GLMesh.bind(draw.mesh, isInstanced: isInstanced)
             }
             if surface.culling != culling {
                 culling = surface.culling
@@ -208,7 +212,14 @@ public final class RealityGLRenderer: RealityExecutor {
                 glDepthMask(GLboolean(writes ? 1 : 0))
             }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, index * stride, DrawBlock.size)
-            draw.part.draw(of: draw.mesh)
+            var instances: GLInstances?
+            if let data = draw.instances {
+                instances = GLInstances(data)
+            } else if batch.count > 1, let placeBuffer {
+                instances = GLInstances(buffer: placeBuffer, offset: place * MemoryLayout<float4x4>.stride, count: batch.count)
+                place += batch.count
+            }
+            draw.part.draw(of: draw.mesh, instances)
         }
         // The next clear needs it on.
         glDepthMask(1)
@@ -252,12 +263,13 @@ public final class RealityGLRenderer: RealityExecutor {
 
         let alignment = abilities.uniformAlignment
         let stride = (DrawBlock.size + alignment - 1) / alignment * alignment
-        // After what is drawn, the casters whose own shaders find their holes,
-        // in order.
-        let holed = frame.shadows.flatMap { $0.casters.filter { $0.holes != nil } }
-        let size = stride * (frame.draws.count + holed.count)
+        // A block a run: first those of what is drawn, then of the casters
+        // whose own shaders find their holes, in order.
+        let holed = frame.shadows.flatMap { shadow in shadow.batches.filter { shadow.casters[$0.lowerBound].holes != nil }.map { shadow.casters[$0] } }
+        let size = stride * (frame.batches.count + holed.count)
         if drawBytes.count < size { drawBytes = [UInt8](repeating: 0, count: size) }
         guard size > 0 else { return stride }
+        sendPlaces(of: frame)
         drawBytes.withUnsafeMutableBytes { bytes in
             func write(_ placement: RealityFrame.Placement, _ surface: SurfaceDescription, at index: Int) {
                 guard let block = bytes.baseAddress?.advanced(by: index * stride).assumingMemoryBound(to: SIMD4<Float>.self) else { return }
@@ -272,14 +284,25 @@ public final class RealityGLRenderer: RealityExecutor {
                 block[9] = SIMD4(surface.specular, surface.isPlain && !surface.isBlended ? (needsLayer ? 0 : 1) : surface.opacity, surface.opacityThreshold ?? 0, surface.emissiveIntensity)
                 block[10] = surface.custom
             }
-            for (index, draw) in frame.draws.enumerated() { write(frame.placements[draw.placement], draw.surface, at: index) }
-            for (index, caster) in holed.enumerated() {
-                if let surface = caster.holes { write(frame.placements[caster.placement], surface, at: frame.draws.count + index) }
+            for (index, batch) in frame.batches.enumerated() {
+                let draw = frame.draws[batch.lowerBound]
+                write(batch.count > 1 ? .origin : frame.placements[draw.placement], draw.surface, at: index)
+            }
+            for (index, batch) in holed.enumerated() {
+                guard let caster = batch.first, let surface = caster.holes else { continue }
+                write(batch.count > 1 ? .origin : frame.placements[caster.placement], surface, at: frame.batches.count + index)
             }
             glBindBuffer(gl(GL_UNIFORM_BUFFER), drawBuffer?.name ?? 0)
             glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr(size), bytes.baseAddress, gl(GL_STREAM_DRAW))
         }
         return stride
+    }
+
+    private func sendPlaces(of frame: RealityFrame) {
+        let worlds = frame.batches.flatMap { $0.count > 1 ? frame.draws[$0].map { frame.placements[$0.placement].world } : [] }
+        guard !worlds.isEmpty else { return }
+        glBindBuffer(gl(GL_ARRAY_BUFFER), placeBuffer?.name ?? 0)
+        worlds.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }
     }
 
     /// Puts a drawn layer into the output, over the background or what is
@@ -364,6 +387,7 @@ public final class RealityGLRenderer: RealityExecutor {
         abilities = GLAbilities.current()
         frameBuffer = GLObject(.buffer)
         drawBuffer = GLObject(.buffer)
+        placeBuffer = GLObject(.buffer)
         emptyArray = GLObject(.vertexArray)
         coverFramebuffer = GLObject(.framebuffer)
         var shining: [Float] = []

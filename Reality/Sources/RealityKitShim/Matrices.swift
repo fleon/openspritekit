@@ -9,6 +9,9 @@ public typealias float2x2 = simd_float2x2
 public typealias float3x3 = simd_float3x3
 public typealias float4x4 = simd_float4x4
 
+public var matrix_identity_float3x3: simd_float3x3 { simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, 0, 1)) }
+public var matrix_identity_float4x4: simd_float4x4 { simd_float4x4(1) }
+
 extension simd_float4x4 {
     public init(diagonal: SIMD4<Float>) {
         self.init(SIMD4(diagonal.x, 0, 0, 0), SIMD4(0, diagonal.y, 0, 0), SIMD4(0, 0, diagonal.z, 0), SIMD4(0, 0, 0, diagonal.w))
@@ -118,7 +121,15 @@ extension simd_float3x3 {
 
     /// The turn `q` makes.
     public init(_ q: Quaternion) {
-        self.init(q.act(SIMD3(1, 0, 0)), q.act(SIMD3(0, 1, 0)), q.act(SIMD3(0, 0, 1)))
+        // `act` on each axis, multiplied out: every entity's place asks for
+        // it each frame.
+        let v = q.vector, (x, y, z, r) = (v.x, v.y, v.z, v.w)
+        let (xx, yy, zz, rr) = (x * x, y * y, z * z, r * r)
+        self.init(
+            SIMD3(rr + xx - yy - zz, 2 * (x * y + r * z), 2 * (x * z - r * y)),
+            SIMD3(2 * (x * y - r * z), rr - xx + yy - zz, 2 * (y * z + r * x)),
+            SIMD3(2 * (x * z + r * y), 2 * (y * z - r * x), rr - xx - yy + zz)
+        )
     }
 
     public static func * (m: simd_float3x3, v: SIMD3<Float>) -> SIMD3<Float> {

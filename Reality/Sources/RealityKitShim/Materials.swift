@@ -83,6 +83,22 @@ public struct SurfaceDescription: Equatable, Sendable {
     /// Whether nothing of it shows or casts.
     var isGone: Bool { function == nil && opacityThreshold != nil && opacity <= 0 }
 
+    /// A number for its values, to sort alike ones together. Quicker than
+    /// Swift's own hash, which thousands of draws a frame would feel.
+    var valuesHash: UInt64 {
+        var hash: UInt64 = opacityThreshold.map { UInt64($0.bitPattern) + 1 } ?? 0
+        func add(_ x: Float, _ y: Float) { hash = (hash ^ (UInt64(x.bitPattern) << 32 | UInt64(y.bitPattern))) &* 0x9E37_79B9_7F4A_7C15; hash ^= hash >> 32 }
+        add(baseColor.x, baseColor.y)
+        add(baseColor.z, opacity)
+        add(emissive.x, emissive.y)
+        add(emissive.z, emissiveIntensity)
+        add(roughness, metallic)
+        add(specular, custom.x)
+        add(custom.y, custom.z)
+        add(custom.w, 0)
+        return hash
+    }
+
     public init() {}
 
     /// Sets how it hides what is behind it, for all but the game's own
@@ -105,6 +121,33 @@ public struct SurfaceDescription: Equatable, Sendable {
         surface.baseColor = SIMD3(1, 0, 1)
         return surface
     }()
+}
+
+/// A material worked out once, when a model is given it, and shared by all that
+/// is drawn with it: thousands of draws a frame pass one reference about.
+final class DrawnSurface: Equatable, Sendable {
+    let description: SurfaceDescription
+    let hash: UInt64
+    // What sorting thousands of draws asks of each, where taking the
+    // description along would count its references too.
+    let kind: Int, state: Int, function: UInt, textures: UInt
+    let isBlended: Bool, usesDepth: Bool, castsShadow: Bool, hasHoles: Bool, isGone: Bool
+
+    init(_ description: SurfaceDescription) {
+        func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
+        self.description = description
+        hash = description.valuesHash
+        kind = description.drawnKind
+        state = Int(description.culling.rawValue) << 1 | (description.isToneMapped ? 0 : 1)
+        (function, textures) = (number(description.function), number(description.textures))
+        isBlended = description.isBlended
+        usesDepth = description.readsDepth && description.writesDepth
+        (castsShadow, hasHoles, isGone) = (description.castsShadow, description.hasHoles, description.isGone)
+    }
+
+    static let missing = DrawnSurface(.missing)
+
+    static func == (a: DrawnSurface, b: DrawnSurface) -> Bool { a === b || a.hash == b.hash && a.description == b.description }
 }
 
 public enum MaterialParameterTypes {

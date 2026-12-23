@@ -67,13 +67,13 @@ final class GLProgram {
 /// The programs the port draws with, each built when it is first wanted.
 final class GLPrograms {
     enum Kind: Hashable {
-        case lit(hasShadows: Bool)
-        case unlit(isToneMapped: Bool)
+        case lit(hasShadows: Bool, isInstanced: Bool)
+        case unlit(isToneMapped: Bool, isInstanced: Bool)
         /// One with textures, or a shader of the game's own.
         case surface(SurfaceLook)
         case composite(isToneMapped: Bool)
         /// How far from a light things are.
-        case shadow
+        case shadow(isInstanced: Bool)
     }
 
     private var built: [Kind: GLProgram] = [:]
@@ -81,11 +81,11 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case let .lit(hasShadows): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.litFragment(hasShadows: hasShadows))
-        case let .unlit(isToneMapped): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
+        case let .lit(hasShadows, isInstanced): try GLProgram(vertex: Shaders.vertex(isInstanced: isInstanced), fragment: Shaders.litFragment(hasShadows: hasShadows))
+        case let .unlit(isToneMapped, isInstanced): try GLProgram(vertex: Shaders.vertex(isInstanced: isInstanced), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
-        case .shadow: try GLProgram(vertex: Shaders.shadowVertex, fragment: Shaders.shadowFragment)
+        case let .shadow(isInstanced): try GLProgram(vertex: Shaders.shadowVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program
@@ -100,7 +100,7 @@ final class GLPrograms {
         } catch {
             guard let function = look.function else { throw error }
             print("Shaders: \(function.name): \(error)")
-            return look.isCaster ? try program(.shadow) : try GLProgram(vertex: Shaders.vertex, fragment: Shaders.missingFragment(isBlended: look.isBlended))
+            return look.isCaster ? try program(.shadow(isInstanced: look.isInstanced)) : try GLProgram(vertex: Shaders.vertex(isInstanced: look.isInstanced), fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }
 }

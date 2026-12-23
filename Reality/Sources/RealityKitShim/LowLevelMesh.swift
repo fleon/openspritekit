@@ -1,10 +1,11 @@
 #if SPRITEKIT_SHIM
 import SpriteKitShim
 
-/// Bytes a mesh is made of, which the renderer copies to the GPU when
-/// `version` has moved on from the one it holds.
-package final class MeshBytes: @unchecked Sendable {
+/// Bytes a mesh or its instances are made of, which the renderer copies to the
+/// GPU when `version` has moved on from the one it holds.
+package final class MeshBytes: MTLBuffer, @unchecked Sendable {
     package let count: Int
+    package var label: String?
     package private(set) var version: UInt64 = 1
     /// The renderer's own copy, let go with it.
     package var backing: AnyObject?
@@ -19,6 +20,10 @@ package final class MeshBytes: @unchecked Sendable {
     deinit { base.deallocate() }
 
     package var bytes: UnsafeRawBufferPointer { UnsafeRawBufferPointer(start: base, count: count) }
+
+    package var length: Int { count }
+    /// For a copy into it, which has to be followed by a `modify`.
+    package func contents() -> UnsafeMutableRawPointer { base }
 
     func modify(_ body: (UnsafeMutableRawBufferPointer) -> Void) {
         body(UnsafeMutableRawBufferPointer(start: base, count: count))
@@ -104,7 +109,9 @@ package final class MeshBytes: @unchecked Sendable {
     }
 
     public let descriptor: Descriptor
-    public var parts = PartsCollection()
+    public var parts = PartsCollection() { didSet { partCount = parts.parts.count } }
+    /// For an instances component, which may be made off the main actor.
+    nonisolated(unsafe) private(set) var partCount = 0
 
     public var vertexCapacity: Int { descriptor.vertexCapacity }
     public var indexCapacity: Int { descriptor.indexCapacity }

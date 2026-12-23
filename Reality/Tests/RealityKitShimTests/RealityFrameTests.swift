@@ -44,10 +44,12 @@ struct RealityFrameTests {
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 2), to: renderer)
         _ = add(box, ghost, at: SIMD3(0, 0, -1), to: renderer)
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 3), to: renderer)
+        #expect(try frame(renderer).draws.map { $0.depth.rounded() } == [10, 9, 8, 11, 7])
+        for _ in 0..<20 { _ = add(ball, SimpleMaterial(), at: SIMD3(0, 0, -2), to: renderer) }
         let depths = try frame(renderer).draws.map { $0.depth.rounded() }
         // Before the ghost, the two boxes together and the nearer first; then
         // the ghost, and what came after it.
-        #expect(depths == [8, 10, 9, 11, 7])
+        #expect(Array(depths.prefix(5)) == [8, 10, 9, 11, 7])
     }
 
     /// One kind of material after another, whatever their places, as on Apple.
@@ -78,6 +80,85 @@ struct RealityFrameTests {
         #expect(try frame(renderer).draws.isEmpty)
         model.model?.mesh.storage.parts[0].bounds = .empty
         #expect(try frame(renderer).draws.count == 1)
+    }
+
+    @Test func asksOnceForAlikeOnes() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(width: 0.1, height: 0.1, depth: 0.1, splitFaces: true), ball = MeshResource.generateSphere(radius: 0.1)
+        let red = SimpleMaterial(color: .red, isMetallic: false), green = SimpleMaterial(color: .green, isMetallic: false)
+        for index in 0..<4 {
+            let model = ModelEntity(mesh: box, materials: [red, green, red, green, red, index == 0 ? green : red])
+            model.position.x = Float(index) * 0.2
+            renderer.entities.append(model)
+            _ = add(ball, red, at: SIMD3(0, Float(index) * 0.2, 0), to: renderer)
+        }
+        let frame = try frame(renderer)
+        // The balls, five sides of all four boxes, and the sixth of one and of
+        // three.
+        #expect(frame.batches.map(\.count).sorted() == [1, 3, 4, 4, 4, 4, 4, 4])
+        #expect(frame.batches.flatMap { $0 } == Array(frame.draws.indices))
+        for batch in frame.batches { #expect(Set(frame.draws[batch].map { "\($0.part.indexOffset) \($0.surface.baseColor)" }).count == 1) }
+    }
+
+    @Test func whatIsSeenThroughIsOnlyAskedForInOrder() throws {
+        let renderer = try renderer(), ball = MeshResource.generateSphere(radius: 0.1)
+        for (z, red) in [(Float(0), 1.0), (1, 1), (2, 0), (3, 1)] {
+            _ = add(ball, SimpleMaterial(color: SKColor(red: red, green: 0, blue: 0, alpha: 0.5), isMetallic: false), at: SIMD3(0, 0, z), to: renderer)
+        }
+        #expect(try frame(renderer).batches == [0..<2, 2..<3, 3..<4])
+    }
+
+    @Test func instancesAreSeenWhereTheyStand() throws {
+        let renderer = try renderer(), ball = MeshResource.generateSphere(radius: 0.1), data = try LowLevelInstanceData(instanceCount: 2)
+        data.withMutableTransforms { $0[0] = Transform(translation: SIMD3(-50, 0, 0)).matrix; $0[1] = Transform(translation: SIMD3(-60, 0, 0)).matrix }
+        let model = add(ball, SimpleMaterial(), at: SIMD3(50, 0, 0), to: renderer)
+        #expect(try frame(renderer).draws.isEmpty)
+        model.components.set(try MeshInstancesComponent(mesh: ball, instances: data))
+        #expect(try frame(renderer).draws.map { $0.instances === data } == [true])
+        data.withMutableTransforms { $0[0].columns.3.x = -80 }
+        #expect(try frame(renderer).draws.isEmpty)
+        // It has moved, and the box given for it says otherwise.
+        model.components.set(try MeshInstancesComponent(mesh: ball, instances: data, bounds: BoundingBox(min: SIMD3(-50, 0, 0), max: SIMD3(-49, 1, 1))))
+        #expect(try frame(renderer).draws.count == 1)
+    }
+
+    /// Those before the last one that has any, or had, are hidden, and still
+    /// cast if plain. Those after it are as without the component.
+    @Test func partsWithNoInstances() throws {
+        let renderer = try renderer(), data = try LowLevelInstanceData(instanceCount: 1)
+        data.withMutableTransforms { $0[0] = .identity }
+        let box = MeshResource.generateBox(width: 0.5, height: 0.5, depth: 0.5, splitFaces: true)
+        sun(.init(shadowProjection: .fixed(zNear: 0.5, zFar: 8, orthographicScale: 10), depthBias: 2), from: SIMD3(5, 0, 0), in: renderer)
+        let model = add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer)
+        model.model?.materials = Array(repeating: SimpleMaterial(), count: 6)
+        func seen(_ component: MeshInstancesComponent) throws -> [Int] {
+            model.components.set(component)
+            let frame = try frame(renderer)
+            return [frame.draws.count, frame.draws.count { $0.instances != nil }, frame.shadows[0].casters.count]
+        }
+        var component = MeshInstancesComponent()
+        #expect(try seen(component) == [6, 0, 6])
+        component[partIndex: 2] = .init(data: data)
+        #expect(try seen(component) == [4, 1, 6])
+        component[partIndex: 2] = nil
+        #expect(try seen(component) == [3, 0, 6])
+        let own = try CustomMaterial(surfaceShader: .init(named: "own", in: RuntimeLibrary(["void own() {}"])), lightingModel: .lit)
+        model.model?.materials = Array(repeating: own, count: 6)
+        #expect(try seen(component) == [3, 0, 3])
+        // With no material there is one, whatever the component says.
+        model.model?.materials = []
+        #expect(try seen(MeshInstancesComponent(mesh: box, instances: data)) == [6, 0, 0])
+    }
+
+    @Test func onlyAShaderOfTheGamesOwnCastsFromEachCopy() throws {
+        let renderer = try renderer(), ball = MeshResource.generateSphere(radius: 0.1), data = try LowLevelInstanceData(instanceCount: 1)
+        data.withMutableTransforms { $0[0] = .identity }
+        let own = try CustomMaterial(surfaceShader: .init(named: "own", in: RuntimeLibrary(["void own() {}"])), lightingModel: .lit)
+        sun(.init(shadowProjection: .fixed(zNear: 0.5, zFar: 8, orthographicScale: 10), depthBias: 2), from: SIMD3(5, 0, 0), in: renderer)
+        for material in [SimpleMaterial(), own] as [any Material] {
+            add(ball, material, at: SIMD3(0, 0, 0), to: renderer).components.set(try MeshInstancesComponent(mesh: ball, instances: data))
+        }
+        let shadow = try #require(try frame(renderer).shadows.first)
+        #expect(shadow.casters.count == 2 && shadow.batches.count == 2 && shadow.casters.filter { $0.instances === data }.count == 1)
     }
 
     private func sun(_ shadow: DirectionalLightComponent.Shadow?, from: SIMD3<Float>, in renderer: RealityRenderer) {

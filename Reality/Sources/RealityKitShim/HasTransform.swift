@@ -147,7 +147,15 @@ extension HasTransform {
 
     fileprivate func addVisualBounds(to bounds: inout BoundingBox, at matrix: float4x4, recursive: Bool, excludeInactive: Bool) {
         if excludeInactive, !isActive { return }
-        if let model = modelComponent { bounds.formUnion(model.mesh.bounds.transformed(by: matrix)) }
+        if let model = modelComponent {
+            if let instances = components[MeshInstancesComponent.self] {
+                for (index, part) in model.mesh.storage.parts.enumerated() {
+                    if let placed = instances[partIndex: index] { bounds.formUnion(placed.bounds(of: part.bounds).transformed(by: matrix)) }
+                }
+            } else {
+                bounds.formUnion(model.mesh.bounds.transformed(by: matrix))
+            }
+        }
         guard recursive else { return }
         for child in childEntities {
             child.addVisualBounds(to: &bounds, at: matrix * child.transform.matrix, recursive: true, excludeInactive: excludeInactive)
