@@ -32,7 +32,7 @@ public SDK interfaces and headers, published papers, and those measurements.
 | `ModelComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | `PerspectiveCameraComponent`, picking | AR, anchors, `ARView`, `RealityView` |
 | `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers, transparency, `OpacityComponent` | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `PointLightComponent`, `SpotLightComponent` | Shader graph materials |
-| `DirectionalLightComponent` and `Shadow` (`.fixed`, then `.automatic`) | `EnvironmentResource` | Spatial audio, video |
+| `DirectionalLightComponent` and `Shadow` (`.fixed` and `.automatic`) | `EnvironmentResource` | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
 | `OrthographicCameraComponent`, `RealityRenderer` | | |
 
@@ -52,7 +52,7 @@ Reality/               A package of its own, which only a 3D game depends on
                        RealityKit, as SpriteKitShim does SpriteKit.
     CRealityGL/        The GLES 3 headers, by platform; on a Mac, ANGLE's
                        functions looked up at run time (tests and parity).
-    RealityGLES/       Every GL call: programs, meshes, shadow map, passes.
+    RealityGLES/       Every GL call: programs, meshes, shadow maps, passes.
   Tests/               Host tests, against numbers and pictures of Apple's.
   Parity/              Neutral scenes, drawn by both sides and compared;
                        Apple's pictures; the probes that measured Apple's
@@ -255,7 +255,8 @@ With specular 0 unless it says otherwise (a material's default is 0.5):
 | 10,000 lm at 4 m, radius 10 | 0.0245 | 0.0245 |
 
 There is no ambient light without an environment. Directional lights add up:
-32 of them all count, and the port takes that many.
+Apple's more than 32 of them, the port's the first 32. A light shines square to
+its own x and y, which under an unevenly scaled parent isn't along its z.
 
 ### Order
 
@@ -274,6 +275,40 @@ There is no ambient light without an environment. Directional lights add up:
   brighter with it off (white is 2.01).
 - **The curve** has no formula we found either: a table of 128 steps, within
   0.33% of Apple's. It is flat above an input of 4.84.
+
+### Shadows
+
+All measured through `DirectionalLightComponent.Shadow`:
+
+- **The map** is 1,024 texels across, whatever it covers. That lies in the
+  middle 1,019 of them; past it there are no shadows, with a hard edge.
+- **`.fixed`** covers a square `orthographicScale` wide, centred on the light's
+  own place, from `zNear` to `zFar` in front of it. What is nearer or farther
+  casts nothing, though ground past `zFar` is still shaded by what is within.
+  The light's scale changes nothing.
+- **`.automatic`** covers what a perspective camera sees up to
+  `maximumDistance`: the map is as wide as the diagonal of the box round that
+  part of the view, centred on the box, and moves by whole texels of the
+  world. Anything between the box and the light casts, however far off.
+- **`.automatic` is for perspective cameras.** An orthographic view is taken for
+  one that widens with the distance, by `maximumDistance` / `near`. With a near
+  plane close by, the map is hundreds of metres wide and small shadows vanish:
+  use `.fixed`, or a far-off near plane.
+- **The filter** looks up five by five texels, one apart, each blended between
+  four, weighted 0.033, 0.246, 0.442, 0.246 and 0.033 each way. An edge is as
+  soft whatever the caster's height. The port takes the same sum in nine
+  looks.
+- **The bias** moves what is lit off its surface, along its normal, by
+  `depthBias` × a texel × 1.06 where it faces the light, and up to 3.54 at a
+  slant: 4.60 − 3.54 × max(N·L, 0.3). At 0 a slope is half in its own shadow.
+- **What casts:** lit materials that hide what is behind them and write depth,
+  whether or not they read it. Unlit ones, what is seen through and a model
+  with no material don't. The sides that cast are the ones drawn, unless
+  `cullMode` says otherwise for all. `DynamicLightShadowComponent` holds for
+  its entity and not for its children.
+- **Eight lights** have shadows, the first in the scene's order. The others
+  shine through everything.
+- **`DirectionalLight().shadow`** is never nil, but casts none until it is set.
 
 ### Things that surprise
 
@@ -294,10 +329,6 @@ There is no ambient light without an environment. Directional lights add up:
 - **The view direction** is measured from the camera's place even under an
   orthographic camera, so highlights shift with the camera's distance.
 - **Depth is reversed** in `screen_position().z`: 1 at the near plane.
-- **Shadows** from `.fixed` come from a 2,048-texel map over
-  2 × `orthographicScale`. Their edge is five texels wide whatever the caster's
-  height, weighted about 0.03, 0.25, 0.44, 0.25, 0.03. A depth bias of 0 puts
-  the whole surface in its own shadow. Beyond `zFar` nothing casts.
 - **Mirrored models** aren't turned back: a negative scale shows a model's
   insides, as it does the port's.
 - **The camera's scale** changes nothing. Setting `activeCamera` to nil, or to
@@ -357,7 +388,8 @@ What the design already leans on:
   row a pose; nothing is skinned on the CPU.
 - Draws are sorted by the state they need, by mesh, and front to back; those
   that ignore depth keep their place among the rest.
-- The shadow map is drawn again only when a caster or the light moved.
+- A shadow map is drawn again only when a caster or its light moved, and a
+  scene with no shadows pays nothing for them.
 
 ## Order of work
 
@@ -367,7 +399,7 @@ Each step draws something, and has its parity scenes and its tests:
 2. Metal's stand-ins as protocols, and copies done at `commit()`. *Built.*
 3. The package, the harness and a lit mesh, with the phone benchmark. *Built;
    the phone's numbers are to come.*
-4. Shadows.
+4. Shadows. *Built.*
 5. Textures and custom shaders in pairs.
 6. Instancing.
 7. The backdrop under an `SKView`, on Android, the web and Windows.
@@ -386,4 +418,7 @@ Each step draws something, and has its parity scenes and its tests:
 - **Surfaces of two meshes in one place:** the later entity's shows on Apple.
   The port draws mesh by mesh, so it may be the other's. Two entities with
   one mesh do as Apple's do.
+- **The shadow of a mirrored light** (a negative scale) differs, and Apple's own
+  is odd: it blackens much of the floor.
+- **`Shadow.cascades`**, new in the 27 systems, isn't there yet.
 - **`MeshDescriptor`'s `.polygons`** isn't there yet.

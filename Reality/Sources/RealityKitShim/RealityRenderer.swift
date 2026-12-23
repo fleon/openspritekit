@@ -152,13 +152,17 @@ public class RealityRenderer {
         onComplete?(self)
     }
 
+    private var hadShadowLights = false
+
     /// The frame as it stands, for an output of this many pixels. Nil with
     /// nothing to see it by.
     @MainActor public func makeFrame(width: Int, height: Int, viewport: CameraOutput.RelativeViewport = .init(originX: 0, originY: 0, width: 1, height: 1)) -> RealityFrame? {
         if let activeCamera, activeCamera.hasCamera { lastCamera = activeCamera }
         // A camera has to be somewhere in the renderer's own hierarchy.
         guard let camera = lastCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
-        return RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport)
+        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, expectsShadows: hadShadowLights)
+        hadShadowLights = frame.hasShadowLights
+        return frame
     }
 }
 

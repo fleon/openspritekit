@@ -35,7 +35,7 @@ final class GLProgram {
             if index != GLuint.max { glUniformBlockBinding(object.name, index, binding) }
         }
         glUseProgram(object.name)
-        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit)] {
+        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit), ("u_shadows", Shaders.shadowUnit)] {
             let place = glGetUniformLocation(object.name, sampler)
             if place >= 0 { glUniform1i(place, unit) }
         }
@@ -59,9 +59,11 @@ final class GLProgram {
 /// The programs the port draws with, each built when it is first wanted.
 final class GLPrograms {
     enum Kind: Hashable {
-        case lit
+        case lit(hasShadows: Bool)
         case unlit(isToneMapped: Bool)
         case composite(isToneMapped: Bool)
+        /// How far from a light things are.
+        case shadow
     }
 
     private var built: [Kind: GLProgram] = [:]
@@ -69,9 +71,10 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case .lit: try GLProgram(vertex: Shaders.vertex, fragment: Shaders.litFragment)
+        case let .lit(hasShadows): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.litFragment(hasShadows: hasShadows))
         case let .unlit(isToneMapped): try GLProgram(vertex: Shaders.vertex, fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
+        case .shadow: try GLProgram(vertex: Shaders.shadowVertex, fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program

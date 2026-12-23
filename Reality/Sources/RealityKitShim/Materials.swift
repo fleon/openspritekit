@@ -38,6 +38,10 @@ public struct SurfaceDescription: Equatable, Sendable {
     /// Whether the renderer's tone curve applies, when it is on.
     public var isToneMapped = true
 
+    /// Light goes through what isn't lit itself, what is seen through and what
+    /// leaves no depth.
+    public var castsShadow: Bool { shading == .lit && opacity >= 1 && writesDepth }
+
     public init() {}
 
     /// What a part with no material gets.

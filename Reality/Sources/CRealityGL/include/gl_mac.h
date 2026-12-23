@@ -97,14 +97,19 @@ typedef struct __GLsync *GLsync;
 #define GL_RENDERBUFFER 0x8D41
 #define GL_COLOR_ATTACHMENT0 0x8CE0
 #define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_NONE 0
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_RED 0x1903
 #define GL_RGBA8 0x8058
 #define GL_UNSIGNED_INT_2_10_10_10_REV 0x8368
 #define GL_DEPTH_COMPONENT24 0x81A6
+#define GL_TEXTURE_COMPARE_MODE 0x884C
+#define GL_TEXTURE_COMPARE_FUNC 0x884D
 #define GL_SRGB8_ALPHA8 0x8C43
+#define GL_COMPARE_REF_TO_TEXTURE 0x884E
 #define GL_NUM_EXTENSIONS 0x821D
 #define GL_RGBA16F 0x881A
+#define GL_TEXTURE_2D_ARRAY 0x8C1A
 #define GL_READ_FRAMEBUFFER 0x8CA8
 #define GL_DRAW_FRAMEBUFFER 0x8CA9
 #define GL_HALF_FLOAT 0x140B
@@ -176,11 +181,15 @@ typedef struct __GLsync *GLsync;
     F(void, glUniform1i, (GLint location, GLint v0), (location, v0)) \
     F(void, glUniform2i, (GLint location, GLint v0, GLint v1), (location, v0, v1)) \
     F(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3), (location, v0, v1, v2, v3)) \
+    F(void, glUniformMatrix4fv, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value), (location, count, transpose, value)) \
     F(void, glUseProgram, (GLuint program), (program)) \
     F(void, glVertexAttribPointer, (GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer), (index, size, type, normalized, stride, pointer)) \
     F(void, glViewport, (GLint x, GLint y, GLsizei width, GLsizei height), (x, y, width, height)) \
+    F(void, glReadBuffer, (GLenum src), (src)) \
+    F(void, glDrawBuffers, (GLsizei n, const GLenum *bufs), (n, bufs)) \
     F(void, glBlitFramebuffer, (GLint srcX0, GLint srcY0, GLint srcX1, GLint srcY1, GLint dstX0, GLint dstY0, GLint dstX1, GLint dstY1, GLbitfield mask, GLenum filter), (srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter)) \
     F(void, glRenderbufferStorageMultisample, (GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height), (target, samples, internalformat, width, height)) \
+    F(void, glFramebufferTextureLayer, (GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer), (target, attachment, texture, level, layer)) \
     F(void, glBindVertexArray, (GLuint array), (array)) \
     F(void, glDeleteVertexArrays, (GLsizei n, const GLuint *arrays), (n, arrays)) \
     F(void, glGenVertexArrays, (GLsizei n, GLuint *arrays), (n, arrays)) \
@@ -195,6 +204,7 @@ typedef struct __GLsync *GLsync;
     F(void, glBindSampler, (GLuint unit, GLuint sampler), (unit, sampler)) \
     F(void, glInvalidateFramebuffer, (GLenum target, GLsizei numAttachments, const GLenum *attachments), (target, numAttachments, attachments)) \
     F(void, glTexStorage2D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height), (target, levels, internalformat, width, height)) \
+    F(void, glTexStorage3D, (GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth), (target, levels, internalformat, width, height, depth)) \
     F(void, glGetInternalformativ, (GLenum target, GLenum internalformat, GLenum pname, GLsizei bufSize, GLint *params), (target, internalformat, pname, bufSize, params)) \
 
 #define REALITY_GL_DECLARE(result, name, parameters, arguments) result name parameters;
