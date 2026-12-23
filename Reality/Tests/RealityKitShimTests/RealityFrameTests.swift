@@ -102,13 +102,28 @@ struct RealityFrameTests {
         #expect(try frame(renderer).lights.map(\.shadow) == [nil, 0, 1, 2, 3, 4, 5, 6, 7, nil, nil])
     }
 
+    @Test func leavesOutAShadowThatCannotBe() throws {
+        let renderer = try renderer()
+        for shadow in [
+            DirectionalLightComponent.Shadow(shadowProjection: .fixed(zNear: 2, zFar: 1), depthBias: 1), .init(shadowProjection: .fixed(orthographicScale: 0), depthBias: 1),
+            .init(shadowProjection: .fixed(orthographicScale: .nan), depthBias: 1), .init(shadowProjection: .fixed(), depthBias: .nan), .init(shadowProjection: .automatic(maximumDistance: 0), depthBias: 1),
+        ] { sun(shadow, from: SIMD3(0, 5, 0), in: renderer) }
+        let frame = try frame(renderer)
+        #expect(frame.lights.count == 5 && frame.shadows.isEmpty)
+        // A flattened light shines nowhere.
+        renderer.entities[1].scale = SIMD3(0, 1, 1)
+        #expect(try self.frame(renderer).lights.count == 4)
+    }
+
     @Test func fitsAShadowToAPerspectiveView() throws {
         let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
         sun(.init(), from: SIMD3(0, 5, 0), in: renderer)
         // Far above what is seen, and still in the light's way.
         _ = add(box, SimpleMaterial(), at: SIMD3(0, 300, 8), to: renderer)
-        // None for an orthographic camera, as on Apple.
-        #expect(try frame(renderer).shadows.isEmpty)
+        // An orthographic view counts as one that widens from its near plane,
+        // here 0.01 away, as on Apple.
+        let flat = try #require(try frame(renderer).shadows.first)
+        #expect(abs(flat.offset * 1019 / (2 * 500 * Float(2).squareRoot()) - 1) < 1e-3)
         let camera = try #require(renderer.activeCamera)
         camera.components.remove(OrthographicCameraComponent.self)
         camera.components.set(PerspectiveCameraComponent(near: 0.01, far: 100, fieldOfViewInDegrees: 60))

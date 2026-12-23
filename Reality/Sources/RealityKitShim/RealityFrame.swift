@@ -132,11 +132,10 @@ import SpriteKitShim
     /// the far one.
     static func projection(of camera: Entity, aspect: Float) -> float4x4 {
         if let lens = camera.components[OrthographicCameraComponent.self] {
-            let isVertical = lens.scaleDirection == .vertical
-            let height = isVertical ? lens.scale : lens.scale / aspect
+            let half = lens.halfSize(aspect: aspect)
             let depth = lens.far - lens.near
             return float4x4(
-                SIMD4(1 / (height * aspect), 0, 0, 0), SIMD4(0, 1 / height, 0, 0),
+                SIMD4(1 / half.x, 0, 0, 0), SIMD4(0, 1 / half.y, 0, 0),
                 SIMD4(0, 0, -2 / depth, 0), SIMD4(0, 0, -(lens.far + lens.near) / depth, 1)
             )
         }
@@ -158,7 +157,7 @@ import SpriteKitShim
     private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View) {
         guard entity.isEnabled else { return }
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
-        if let light = entity.components[DirectionalLightComponent.self], let back = direction(world.columns.2.xyz) {
+        if let light = entity.components[DirectionalLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
             if let shadow = entity.components[DirectionalLightComponent.Shadow.self], lamps.count < Self.maximumShadows {
                 lamps.append(Lamp(light: lights.count, place: Self.unscaled(world), shadow: shadow))
             }
@@ -278,22 +277,28 @@ extension RealityFrame {
             // the map is as wide as the box's diagonal, and its middle the
             // box's, moved to a whole texel of the world so that shadows don't
             // crawl as the camera moves.
-            guard camera.components[OrthographicCameraComponent.self] == nil else { return }
-            let lens = camera.components[PerspectiveCameraComponent.self] ?? PerspectiveCameraComponent()
-            let depth = distance - lens.near
+            let aspect = Float(viewport.width) / Float(viewport.height), cameraNear: Float, half: SIMD2<Float>
+            if let lens = camera.components[OrthographicCameraComponent.self] {
+                // Apple takes its view for one that widens with the distance,
+                // so the map is far too wide unless the near plane is far off.
+                (cameraNear, half) = (lens.near, lens.halfSize(aspect: aspect) * (distance / lens.near))
+            } else {
+                let lens = camera.components[PerspectiveCameraComponent.self] ?? PerspectiveCameraComponent()
+                (cameraNear, half) = (lens.near, lens.halfSize(aspect: aspect) * distance)
+            }
+            let depth = distance - cameraNear
             guard depth > 0 else { return }
-            let half = lens.halfSize(aspect: Float(viewport.width) / Float(viewport.height)) * distance
             width = length(SIMD3(half.x * 2, half.y * 2, depth))
             turn.columns.3 = SIMD4(0, 0, 0, 1)
             let texel = width / Float(Self.shadowCover)
-            let middle = cameraPlace.columns.3.xyz - cameraPlace.columns.2.xyz * ((distance + lens.near) / 2)
+            let middle = cameraPlace.columns.3.xyz - cameraPlace.columns.2.xyz * ((distance + cameraNear) / 2)
             var seen = turn.transpose.transform(point: middle)
             seen.x = (seen.x / texel).rounded() * texel
             seen.y = (seen.y / texel).rounded() * texel
             turn.columns.3 = SIMD4(turn.transform(point: seen), 1)
             (near, far) = (-width / 2, width / 2)
         }
-        guard width > 0, far > near, width.isFinite, near.isFinite, far.isFinite else { return }
+        guard width > 0, far > near, width.isFinite, near.isFinite, far.isFinite, lamp.shadow.depthBias.isFinite else { return }
         let fromLight = turn.inverse
         func project(near: Float) -> float4x4 {
             float4x4(
@@ -332,6 +337,14 @@ extension PerspectiveCameraComponent {
     fileprivate func halfSize(aspect: Float) -> SIMD2<Float> {
         let half = Float(tan(Double(fieldOfViewInDegrees) * .pi / 360))
         let height = fieldOfViewOrientation == .vertical ? half : half / aspect
+        return SIMD2(height * aspect, height)
+    }
+}
+
+extension OrthographicCameraComponent {
+    /// Half of what it sees across and up.
+    fileprivate func halfSize(aspect: Float) -> SIMD2<Float> {
+        let height = scaleDirection == .vertical ? scale : scale / aspect
         return SIMD2(height * aspect, height)
     }
 }

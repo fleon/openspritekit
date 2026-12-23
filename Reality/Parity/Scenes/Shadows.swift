@@ -60,8 +60,8 @@ extension ParityScene {
         }
     }
 
-    /// A map fitted to a perspective camera's view up to six metres, and an
-    /// orthographic light's worth of casters above and beyond it.
+    /// A map fitted to a perspective camera's view up to six metres, and
+    /// casters above and beyond it.
     static let fittedShadows = ParityScene(name: "fitted-shadows", width: 256, height: 160) { renderer in
         renderer.cameraSettings.colorBackground = .color(gray(0.5))
         renderer.perspective(from: V3(1, 1.6, 6), to: V3(0, 0.6, 0), degrees: 45)
@@ -75,6 +75,24 @@ extension ParityScene {
             }
         }
         renderer.add(.generateSphere(radius: 1.5), [clay], at: V3(-20, 32, 14))
+    }
+
+    /// The same under an orthographic camera, whose near plane sets how wide
+    /// the map is; and the sun held by something stretched, which turns it.
+    static let flatFittedShadows = ParityScene(name: "flat-fitted-shadows", width: 192, height: 160) { renderer in
+        renderer.cameraSettings.colorBackground = .color(gray(0.1))
+        renderer.orthographic(from: V3(2, 8, 6), height: 6, near: 4)
+        let sun = Entity(), stretched = Entity()
+        sun.components.set(DirectionalLightComponent(intensity: 2500))
+        sun.components.set(Shadow(shadowProjection: .automatic(maximumDistance: 14), depthBias: 1))
+        sun.look(at: V3(0, 0, 0), from: V3(-3, 5, 2), relativeTo: nil)
+        stretched.scale = V3(1, 1.8, 1)
+        stretched.addChild(sun)
+        renderer.entities.append(stretched)
+        renderer.add(.generatePlane(width: 9, depth: 9), [surface(color(0.7, 0.75, 0.65), roughness: 0.9)])
+        for column in 0..<4 {
+            renderer.add(.generateBox(size: 0.7), [surface(color(0.85, 0.5, 0.3), roughness: 0.6)], at: V3(Float(column) * 1.4 - 2, 0.4 + Float(column) * 0.4, 0)).orientation = Transform(yaw: Float(column)).rotation
+        }
     }
 
     /// Ten suns with a shadow each, of which eight have one.

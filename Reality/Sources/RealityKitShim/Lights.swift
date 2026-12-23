@@ -25,8 +25,9 @@ public struct DirectionalLightComponent: Component, Equatable {
             /// A box round the light's −z, from where the light is:
             /// `orthographicScale` wide and high.
             case fixed(zNear: Float = 0.01, zFar: Float = 10, orthographicScale: Float = 1)
-            /// Fitted to what a perspective camera sees up to that far. An
-            /// orthographic camera gets no shadows from it, as on Apple.
+            /// Fitted to what the camera sees up to that far. For a perspective
+            /// camera: with an orthographic one the map is, as on Apple, so
+            /// wide that small things cast nothing.
             case automatic(maximumDistance: Float = 5)
         }
 

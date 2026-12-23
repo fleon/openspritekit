@@ -25,7 +25,7 @@ typealias V3 = SIMD3<Float>
     var outliers: Float = 0.1
     let build: (RealityRenderer) throws -> Void
 
-    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, manyShadows]
+    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, flatFittedShadows, manyShadows]
 }
 
 /// In sRGB, as every colour here is.
@@ -41,10 +41,10 @@ typealias V3 = SIMD3<Float>
 
 extension RealityRenderer {
     /// Seen from `eye`, `height` metres of the middle.
-    @MainActor func orthographic(from eye: V3, to target: V3 = V3(0, 0, 0), height: Float) {
+    @MainActor func orthographic(from eye: V3, to target: V3 = V3(0, 0, 0), height: Float, near: Float = 0.1) {
         let camera = Entity()
         var lens = OrthographicCameraComponent()
-        lens.near = 0.1
+        lens.near = near
         lens.far = 100
         lens.scale = height / 2
         camera.components.set(lens)

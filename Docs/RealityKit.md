@@ -255,7 +255,8 @@ With specular 0 unless it says otherwise (a material's default is 0.5):
 | 10,000 lm at 4 m, radius 10 | 0.0245 | 0.0245 |
 
 There is no ambient light without an environment. Directional lights add up:
-32 of them all count, and the port takes that many.
+Apple's more than 32 of them, the port's the first 32. A light shines square to
+its own x and y, which under an unevenly scaled parent isn't along its z.
 
 ### Order
 
@@ -288,8 +289,11 @@ All measured through `DirectionalLightComponent.Shadow`:
 - **`.automatic`** covers what a perspective camera sees up to
   `maximumDistance`: the map is as wide as the diagonal of the box round that
   part of the view, centred on the box, and moves by whole texels of the
-  world. Anything between the box and the light casts, however far off. Under
-  an orthographic camera it casts **no shadow at all**.
+  world. Anything between the box and the light casts, however far off.
+- **`.automatic` is for perspective cameras.** An orthographic view is taken for
+  one that widens with the distance, by `maximumDistance` / `near`. With a near
+  plane close by, the map is hundreds of metres wide and small shadows vanish:
+  use `.fixed`, or a far-off near plane.
 - **The filter** looks up five by five texels, one apart, each blended between
   four, weighted 0.033, 0.246, 0.442, 0.246 and 0.033 each way. An edge is as
   soft whatever the caster's height. The port takes the same sum in nine
@@ -414,5 +418,7 @@ Each step draws something, and has its parity scenes and its tests:
 - **Surfaces of two meshes in one place:** the later entity's shows on Apple.
   The port draws mesh by mesh, so it may be the other's. Two entities with
   one mesh do as Apple's do.
+- **The shadow of a mirrored light** (a negative scale) differs, and Apple's own
+  is odd: it blackens much of the floor.
 - **`Shadow.cascades`**, new in the 27 systems, isn't there yet.
 - **`MeshDescriptor`'s `.polygons`** isn't there yet.

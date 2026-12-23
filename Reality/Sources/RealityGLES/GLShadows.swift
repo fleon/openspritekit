@@ -23,6 +23,7 @@ final class GLShadows {
             var version: UInt64
             var offset: Int
             var count: Int
+            var topology: MTLPrimitiveType
             var culling: SurfaceDescription.Culling
         }
 
@@ -58,12 +59,14 @@ final class GLShadows {
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
     func draw(_ frame: RealityFrame, with program: () throws -> GLProgram) throws {
+        // A map no one reads needn't keep its meshes.
+        for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
         for (index, shadow) in frame.shadows.enumerated() {
             let casters = shadow.casters.map { caster in
                 Drawn.Caster(
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
                     version: caster.mesh.vertexBuffers.reduce(caster.mesh.indices.version) { $0 &+ $1.version },
-                    offset: caster.part.indexOffset, count: caster.part.indexCount, culling: caster.culling
+                    offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, culling: caster.culling
                 )
             }
             if let drawn = drawn[index], drawn.projection == shadow.projection, drawn.casters == casters { continue }
