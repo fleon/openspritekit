@@ -1,0 +1,123 @@
+import Foundation
+import RealityGLES
+import RealityKitShim
+
+/// How much a GPU draws in a frame: lit triangles, then models, raised step
+/// by step.
+@MainActor enum Benchmark {
+    static func run(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height)")
+        for (samples, scale) in [(4, 1.0), (1, 1.0), (4, 0.7)] {
+            let w = Int(Double(width) * scale), h = Int(Double(height) * scale)
+            print("\n\(w) × \(h), \(samples) samples: triangles in view, milliseconds a frame")
+            for thousands in [2, 50, 100, 200, 400, 800, 1600] {
+                let time = try measure(port, width: w, height: h, samples: samples) { renderer in try land(triangles: thousands * 1000, renderer) }
+                print("  \(thousands)k: \(format(time))")
+                if time.average > 80 { break }
+            }
+        }
+        print("\n\(width) × \(height), 4 samples: models of 500 triangles")
+        for count in [100, 400, 1000, 2000, 4000] {
+            let time = try measure(port, width: width, height: height, samples: 4) { renderer in crowd(count, renderer) }
+            print("  \(count): \(format(time))")
+            if time.average > 80 { break }
+        }
+    }
+
+    private struct Time {
+        var average: Double
+        /// What the CPU spends making and sending a frame.
+        var cpu: Double
+    }
+
+    private static func format(_ time: Time) -> String { String(format: "%.1f ms, %.1f of them the CPU's", time.average, time.cpu) }
+
+    private static func measure(_ port: Port, width: Int, height: Int, samples: Int, _ build: (RealityRenderer) throws -> Void) throws -> Time {
+        let texture = try port.texture(width: width, height: height)
+        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
+        let renderer = try RealityRenderer()
+        renderer.cameraSettings.antialiasing = samples == 4 ? .multisample4X : .none
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        try build(renderer)
+        func frame() throws -> Double {
+            let start = Date()
+            try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: output)
+            let spent = Date().timeIntervalSince(start)
+            port.renderer.wait(framesBehind: 2)
+            return spent
+        }
+        // Long enough for the clock speeds to rise to the load.
+        let warm = Date()
+        while Date().timeIntervalSince(warm) < 1.5 { _ = try frame() }
+        port.renderer.wait(framesBehind: 0)
+        let start = Date()
+        var frames = 0, cpu = 0.0
+        while Date().timeIntervalSince(start) < 3 {
+            cpu += try frame()
+            frames += 1
+        }
+        port.renderer.wait(framesBehind: 0)
+        return Time(average: Date().timeIntervalSince(start) * 1000 / Double(frames), cpu: cpu * 1000 / Double(frames))
+    }
+
+    /// Hills that fill the view, seen at a slant, in patches of 20,000
+    /// triangles laid out as a game's would be: 24 bytes a vertex.
+    private static func land(triangles: Int, _ renderer: RealityRenderer) throws {
+        renderer.orthographic(from: V3(0, 20, 14), height: 12)
+        renderer.sun(from: V3(-3, 6, 2), lux: 3000)
+        let patches = max(1, triangles / 20000), across = Int(Double(patches).squareRoot().rounded(.up)), down = (patches + across - 1) / across
+        let side = max(2, Int((Double(triangles) / Double(across * down) / 2).squareRoot()))
+        let size = SIMD2<Float>(44, 28), material = surface(color(0.5, 0.6, 0.3), roughness: 0.8)
+        for patch in 0..<across * down {
+            let corner = SIMD2(Float(patch % across) / Float(across) - 0.5, Float(patch / across) / Float(down) - 0.5) * size
+            let step = size / SIMD2(Float(across), Float(down)) / Float(side)
+            let mesh = try LowLevelMesh(descriptor: .init(
+                vertexCapacity: (side + 1) * (side + 1),
+                vertexAttributes: [.init(semantic: .position, format: .float3, offset: 0), .init(semantic: .normal, format: .char4Normalized, offset: 12), .init(semantic: .uv0, format: .float2, offset: 16)],
+                vertexLayouts: [.init(bufferIndex: 0, bufferStride: 24)], indexCapacity: side * side * 6, indexType: .uint16
+            ))
+            mesh.withUnsafeMutableBytes(bufferIndex: 0) { bytes in
+                for i in 0..<(side + 1) * (side + 1) {
+                    let x = corner.x + Float(i % (side + 1)) * step.x, z = corner.y + Float(i / (side + 1)) * step.y
+                    let normal = V3(-0.4 * cos(x * 2), 1, 0.4 * sin(z * 2)) / 1.1
+                    for (k, value) in [x, 0.2 * sin(x * 2) + 0.2 * cos(z * 2), z].enumerated() { bytes.storeBytes(of: value, toByteOffset: i * 24 + k * 4, as: Float.self) }
+                    for k in 0..<3 { bytes.storeBytes(of: Int8(max(-127, min(127, normal[k] * 127))), toByteOffset: i * 24 + 12 + k, as: Int8.self) }
+                }
+            }
+            mesh.withUnsafeMutableIndices { bytes in
+                let indices = bytes.bindMemory(to: UInt16.self)
+                var next = 0
+                for row in 0..<side {
+                    for column in 0..<side {
+                        let i = row * (side + 1) + column
+                        for corner in [i, i + side + 1, i + side + 2, i, i + side + 2, i + 1] { indices[next] = UInt16(corner); next += 1 }
+                    }
+                }
+            }
+            let far = corner + step * Float(side)
+            mesh.parts.append(.init(indexCount: side * side * 6, bounds: BoundingBox(min: V3(corner.x, -0.4, corner.y), max: V3(far.x, 0.4, far.y))))
+            renderer.add(try MeshResource(from: mesh), [material])
+        }
+    }
+
+    /// Small models all over a floor, each an entity of its own.
+    private static func crowd(_ count: Int, _ renderer: RealityRenderer) {
+        renderer.orthographic(from: V3(0, 20, 14), height: 12)
+        renderer.sun(from: V3(-3, 6, 2), lux: 3000)
+        renderer.add(.generatePlane(width: 44, depth: 28), [surface(color(0.5, 0.6, 0.3), roughness: 0.8)])
+        // A cone's 128 triangles, four to a model.
+        let cone = MeshResource.generateCone(height: 0.4, radius: 0.12)
+        let materials = (0..<4).map { surface(color(0.3 + Double($0) * 0.2, 0.4, 0.3), roughness: 0.7) }
+        let across = Int((Double(count) * 1.8).squareRoot().rounded(.up))
+        for i in 0..<count {
+            let base = Entity()
+            base.position = V3(Float(i % across) / Float(across) * 20 - 10, 0.2, Float(i / across) / Float(across) * 22 - 6)
+            for k in 0..<4 {
+                let part = ModelEntity(mesh: cone, materials: [materials[k]])
+                part.position = V3(Float(k % 2) * 0.1, Float(k) * 0.1, 0)
+                base.addChild(part)
+            }
+            renderer.entities.append(base)
+        }
+    }
+}

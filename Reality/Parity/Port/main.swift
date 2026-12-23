@@ -1,0 +1,53 @@
+// The port's half of the parity run, and its benchmark:
+//
+//   RealityParity compare <Apple's pictures> <where sheets go> [<drawn elsewhere>]
+//   RealityParity draw <folder>          draws the scenes, to compare later
+//   RealityParity bench [width height]
+//
+// `compare` needs a Mac; the others run on an Android device too, from its
+// shell (`Scripts/on-device.sh`).
+import Foundation
+
+@MainActor func run() throws -> Bool {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    let mode = arguments.first ?? "", folders = arguments.dropFirst().map { URL(fileURLWithPath: $0) }
+    #if os(macOS)
+    if mode == "compare", folders.count >= 2 { return try compare(folders[0], sheets: folders[1], drawn: folders.count > 2 ? folders[2] : nil) }
+    #endif
+    guard mode == "draw" || mode == "bench" else { print("usage: RealityParity compare | draw | bench"); return false }
+    guard let port = Port() else { print("nothing to draw with"); return false }
+    if mode == "bench" {
+        try Benchmark.run(port, width: arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height: arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720)
+    } else if let folder = folders.first {
+        for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
+        print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
+    }
+    return true
+}
+
+#if os(macOS)
+@MainActor func compare(_ pictures: URL, sheets: URL, drawn: URL?) throws -> Bool {
+    var port: Port?
+    if drawn == nil {
+        port = Port()
+        guard let port else { print("no ANGLE: Reality/Scripts/angle.sh fetches one"); return false }
+        print("on \(port.renderer.gpu)")
+    }
+    var isAlike = true
+    for scene in ParityScene.all {
+        let apple = try Picture(contentsOf: pictures.appendingPathComponent("\(scene.name).picture"))
+        guard let mine = try drawn.map({ try Picture(contentsOf: $0.appendingPathComponent("\(scene.name).picture")) }) ?? port?.draw(scene) else { continue }
+        let result = Comparison(apple: apple, port: mine, tolerance: scene.tolerance)
+        let isFine = result.outliers <= scene.outliers
+        isAlike = isAlike && isFine
+        func percent(_ v: Float) -> String { String(format: "%.2f%%", v * 100) }
+        print("\(isFine ? "alike    " : "DIFFERENT") \(scene.name): \(String(format: "%.2f", result.outliers))% of pixels off by over \(percent(scene.tolerance)); half within \(percent(result.median)), 99 in 100 within \(percent(result.most))")
+        if result.outliers > 0 { print("          worst at \(result.worst.x),\(result.worst.y): Apple \(result.worst.apple), port \(result.worst.port)") }
+        if let sheet = Picture.sheet(apple: apple, port: mine) { writePNG(sheet, to: sheets.appendingPathComponent("\(scene.name).png")) }
+    }
+    return isAlike
+}
+#endif
+
+let isDone = try MainActor.assumeIsolated { try run() }
+exit(isDone ? 0 : 1)

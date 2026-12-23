@@ -53,7 +53,10 @@ public struct MTLClearColor: Equatable, Sendable {
 public enum MTLPixelFormat: Sendable {
     case invalid
     case bgra8Unorm
+    case bgra8Unorm_srgb
     case rgba8Unorm
+    case rgba8Unorm_srgb
+    case rgba16Float
     case depth32Float_stencil8
     case stencil8
 }
@@ -117,6 +120,8 @@ public final class RuntimeTexture: MTLTexture, @unchecked Sendable {
     public let usage: MTLTextureUsage
     /// Where a render into it is written, if anywhere.
     public let pixelBuffer: CVPixelBuffer?
+    /// What a renderer keeps for it: its texture on the GPU, let go with it.
+    public var backing: AnyObject?
 
     init(width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, pixelBuffer: CVPixelBuffer?) {
         self.width = width

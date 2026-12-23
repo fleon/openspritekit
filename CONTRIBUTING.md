@@ -47,6 +47,14 @@ Open an issue with:
        -skipMacroValidation -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO
    ```
 
+   If you touch `Reality/`, run its tests and, on a Mac whose GPU runs
+   Apple's RealityKit, the parity run (`Docs/RealityKit.md`, "Parity"):
+
+   ```bash
+   swift test --package-path Reality       # needs the same folder name as Platform's
+   Reality/Scripts/parity.sh --record      # Apple's pictures drawn again, and compared
+   ```
+
    A test that only the shim can run (one that reads its draw list or
    delivers its touches, say) goes inside `#if SPRITEKIT_SHIM`; one that pins
    Apple's behaviour runs on both.

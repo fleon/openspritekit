@@ -1,7 +1,7 @@
 # The checks CONTRIBUTING.md asks of every change, and a few more: the host
-# tests, Platform/ built for each Apple platform and its tests run on Mac
-# Catalyst against Apple's SpriteKit, the runtime cross-compiled
-# for both Android ABIs, the Android library, the game templates built into
+# tests, Platform/ and Reality/ built for each Apple platform, Platform's tests
+# run on Mac Catalyst against Apple's SpriteKit, the runtime cross-compiled for
+# both Android ABIs, the Android library, the game templates built into
 # an APK that's run on an emulator (and the stand-in game they're built
 # around, for iOS), the tools' tests and shellcheck.
 #
@@ -64,6 +64,7 @@ jobs:
               - 'Tests/**'
               - 'Text/**'
               - 'Platform/**'
+              - 'Reality/**'
               - 'Vendor/build.sh'
               - 'Vendor/versions.sh'
             apple: &apple
@@ -71,6 +72,7 @@ jobs:
               - 'Package.swift'
               - 'Sources/**'
               - 'Platform/**'
+              - 'Reality/**'
             android: &android
               - *ci
               - 'Package.swift'
@@ -79,6 +81,7 @@ jobs:
               - 'Shell/**'
               - 'Text/**'
               - 'Platform/**'
+              - 'Reality/**'
               - 'Vendor/build.sh'
               - 'Vendor/versions.sh'
               - 'Scripts/config.sh'
@@ -171,6 +174,16 @@ jobs:
         run: swift test --package-path Platform
       - name: swift test --package-path Text
         run: PKG_CONFIG_PATH="$PWD/Vendor/out/host/lib/pkgconfig" swift test --package-path Text
+      # The RealityKit port, its pictures drawn through ANGLE and held to
+      # Apple's (Docs/RealityKit.md, "Parity").
+      - uses: actions/cache@v4
+        with:
+          path: Vendor/angle
+          key: angle-${{ hashFiles('Reality/Scripts/angle.sh') }}
+      - name: ANGLE
+        run: Reality/Scripts/angle.sh
+      - name: swift test --package-path Reality
+        run: swift test --package-path Reality
 
   apple:
     name: Platform on ${{ matrix.name }}
@@ -198,6 +211,15 @@ jobs:
         working-directory: Platform
         run: |
           xcodebuild build -scheme SpriteKitPlatform-Package \
+            -destination '${{ matrix.destination }}' \
+            -skipMacroValidation -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO | tail -200
+          exit "${PIPESTATUS[0]}"
+      # Where the port steps aside for Apple's RealityKit.
+      - name: Build Reality
+        working-directory: Reality
+        run: |
+          xcodebuild build -scheme RealityKitShim \
             -destination '${{ matrix.destination }}' \
             -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO | tail -200
