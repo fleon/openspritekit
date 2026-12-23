@@ -69,7 +69,7 @@ public final class RealityGLRenderer: RealityExecutor {
         // the two are put together after it. So are they if the background,
         // and nothing else, shows through something.
         let isWhole = view.x == 0 && view.y == 0 && view.width == texture.width && view.height == texture.height
-        let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.draws.contains { $0.surface.letsBackgroundThrough }
+        let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.batches.contains { frame.draws[$0.lowerBound].surface.letsBackgroundThrough }
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))

@@ -121,7 +121,15 @@ extension simd_float3x3 {
 
     /// The turn `q` makes.
     public init(_ q: Quaternion) {
-        self.init(q.act(SIMD3(1, 0, 0)), q.act(SIMD3(0, 1, 0)), q.act(SIMD3(0, 0, 1)))
+        // `act` on each axis, multiplied out: every entity's place asks for
+        // it each frame.
+        let v = q.vector, (x, y, z, r) = (v.x, v.y, v.z, v.w)
+        let (xx, yy, zz, rr) = (x * x, y * y, z * z, r * r)
+        self.init(
+            SIMD3(rr + xx - yy - zz, 2 * (x * y + r * z), 2 * (x * z - r * y)),
+            SIMD3(2 * (x * y - r * z), rr - xx + yy - zz, 2 * (y * z + r * x)),
+            SIMD3(2 * (x * z + r * y), 2 * (y * z - r * x), rr - xx - yy + zz)
+        )
     }
 
     public static func * (m: simd_float3x3, v: SIMD3<Float>) -> SIMD3<Float> {

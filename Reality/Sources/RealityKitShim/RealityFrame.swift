@@ -32,7 +32,8 @@ import SpriteKitShim
         public var part: LowLevelMesh.Part
         /// Where it is drawn, from its placement on. Nil for once, there.
         public var instances: LowLevelInstanceData?
-        public var surface: SurfaceDescription
+        let drawn: DrawnSurface
+        public var surface: SurfaceDescription { drawn.description }
         /// How far along the camera's view the middle of its box is, for
         /// sorting.
         public var depth: Float
@@ -61,7 +62,8 @@ import SpriteKitShim
         public var instances: LowLevelInstanceData?
         public var culling: SurfaceDescription.Culling
         /// For one that may have holes, which only its shader finds.
-        public var holes: SurfaceDescription?
+        public var holes: SurfaceDescription? { drawnHoles?.description }
+        let drawnHoles: DrawnSurface?
     }
 
     /// In pixels, from the top left.
@@ -101,6 +103,32 @@ import SpriteKitShim
         var shadow: DirectionalLightComponent.Shadow
     }
 
+    /// What a draw is sorted by, in numbers alone: going over thousands of
+    /// whole ones costs a phone far more.
+    private struct Look: Hashable {
+        var function: UInt, textures: UInt, mesh: UInt, part = 0, state = 0, values: UInt64 = 0
+
+        init(_ draw: Draw) {
+            let drawn = draw.drawn
+            (function, textures, mesh, part) = (drawn.function, drawn.textures, UInt(bitPattern: ObjectIdentifier(draw.mesh)), draw.part.indexOffset)
+            state = drawn.state << 1 | (draw.instances == nil ? 0 : 1)
+            values = drawn.hash
+        }
+
+        /// One number is much quicker to hash than six.
+        func hash(into hasher: inout Hasher) {
+            var mixed = values
+            func mix(_ word: UInt) { mixed = (mixed ^ UInt64(word)) &* 0x9E37_79B9_7F4A_7C15; mixed ^= mixed >> 32 }
+            mix(function)
+            mix(textures)
+            mix(mesh)
+            mix(UInt(bitPattern: part))
+            mix(UInt(bitPattern: state))
+            hasher.combine(mixed)
+        }
+    }
+
+    private var looks: [Look] = []
     private var candidates: [Candidate] = []
     private var lamps: [Lamp] = []
     /// Whether what may cast a shadow is noted, which costs time.
@@ -145,6 +173,7 @@ import SpriteKitShim
         for lamp in lamps { addShadow(of: lamp, camera, at: place) }
         lamps = []
         candidates = []
+        looks = []
     }
 
     private static func unscaled(_ world: float4x4) -> float4x4 {
@@ -180,6 +209,12 @@ import SpriteKitShim
     private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View) {
         guard entity.isEnabled else { return }
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
+        // Most carry a model and no more.
+        guard entity.hasOtherComponents else {
+            if let model = entity.modelComponent { add(model, nil, at: world, casts: isGathering, view) }
+            for child in entity.childEntities { add(child, at: world, view) }
+            return
+        }
         if let light = entity.components[DirectionalLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
             if let shadow = entity.components[DirectionalLightComponent.Shadow.self], lamps.count < Self.maximumShadows {
                 lamps.append(Lamp(light: lights.count, place: Self.unscaled(world), shadow: shadow))
@@ -193,13 +228,13 @@ import SpriteKitShim
     }
 
     private mutating func add(_ model: ModelComponent, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View) {
-        let mesh = model.mesh.storage
+        let mesh = model.mesh.storage, surfaces = model.surfaces
         var placement: Int?, isTurned = false
         #if DEBUG
         if let instances { Self.warn(of: instances, for: mesh) }
         #endif
         for (index, part) in mesh.parts.enumerated() where part.indexCount > 0 {
-            let given = model.materials.indices.contains(part.materialIndex) ? model.materials[part.materialIndex]._surface : nil
+            let given = surfaces.indices.contains(part.materialIndex) ? surfaces[part.materialIndex] : nil
             var bounds = part.bounds, data: LowLevelInstanceData?, isHidden = false
             // What has no material stands once where its entity is, as do
             // parts past the last ever set.
@@ -207,7 +242,7 @@ import SpriteKitShim
                 if let placed = instances[partIndex: index], placed.data.drawnCount > 0 {
                     data = placed.data
                     bounds = placed.bounds(of: bounds)
-                } else if given.function == nil {
+                } else if given.function == 0 {
                     // It still casts, from there.
                     isHidden = true
                 } else { continue }
@@ -231,9 +266,9 @@ import SpriteKitShim
             if mayCast {
                 // Only a shader of the game's own casts from each copy. The
                 // others cast once, from where their entity is: Apple's do.
-                let copies = surface.function == nil ? nil : data
+                let copies = surface.function == 0 ? nil : data
                 candidates.append(Candidate(
-                    caster: Caster(placement: at, mesh: mesh, part: part, instances: copies, culling: surface.culling, holes: surface.hasHoles ? surface : nil),
+                    caster: Caster(placement: at, mesh: mesh, part: part, instances: copies, culling: surface.description.culling, drawnHoles: surface.hasHoles ? surface : nil),
                     box: isAnywhere ? nil : placed
                 ))
             }
@@ -244,7 +279,7 @@ import SpriteKitShim
             guard isSeen else { continue }
             let depth = dot(placed.center - view.eye, view.forward)
             // A place that isn't a number would leave the others unsorted.
-            draws.append(Draw(placement: at, mesh: mesh, part: part, instances: data, surface: surface, depth: depth.isFinite ? depth : 0))
+            draws.append(Draw(placement: at, mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0))
         }
     }
 
@@ -283,9 +318,6 @@ import SpriteKitShim
     /// little. Those that differ stay in order of the first of each. What is
     /// seen through comes last, the farthest first.
     private mutating func sort() {
-        struct Look: Hashable {
-            var function: ObjectIdentifier?, textures: ObjectIdentifier?, mesh: ObjectIdentifier?, part = 0, state = 0, values: UInt64 = 0
-        }
         struct Group {
             /// The first draw of any with its shader and textures, then with
             /// its mesh too, then of its own.
@@ -296,12 +328,7 @@ import SpriteKitShim
         order.reserveCapacity(draws.count)
         var groups: [Group] = [], known: [Look: Int] = [:], leads: [Look: Int] = [:]
         func add(_ index: Int) {
-            let surface = draws[index].surface
-            var look = Look(
-                function: surface.function.map(ObjectIdentifier.init), textures: surface.textures.map(ObjectIdentifier.init), mesh: ObjectIdentifier(draws[index].mesh),
-                part: draws[index].part.indexOffset,
-                state: Int(surface.culling.rawValue) << 2 | (surface.isToneMapped ? 0 : 1) << 1 | (draws[index].instances == nil ? 0 : 1), values: surface.valuesHash
-            )
+            var look = looks[index]
             if let group = known[look] { groups[group].draws.append(index); return }
             known[look] = groups.count
             func lead() -> Int {
@@ -311,15 +338,15 @@ import SpriteKitShim
             }
             (look.part, look.state, look.values) = (-1, -1, 0)
             let mesh = lead()
-            look.mesh = nil
+            look.mesh = 0
             groups.append(Group(first: (lead(), mesh, index), draws: [index]))
         }
         func endRun() {
             for group in groups.sorted(by: { $0.first < $1.first }) {
                 // The later of two in one place shows, however their depths
                 // were rounded: within a thousandth they are in order.
-                func depth(_ index: Int) -> Float { (draws[index].depth * 1024).rounded() }
-                order += group.draws.count == 1 ? group.draws : group.draws.sorted { depth($0) != depth($1) ? depth($0) < depth($1) : $0 < $1 }
+                guard group.draws.count > 1 else { order.append(group.first.own); continue }
+                order += group.draws.map { (depth: (draws[$0].depth * 1024).rounded(), index: $0) }.sorted { $0 < $1 }.map(\.index)
             }
             groups.removeAll(keepingCapacity: true)
             known.removeAll(keepingCapacity: true)
@@ -327,12 +354,13 @@ import SpriteKitShim
         }
         var kinds = [[Int]](repeating: [], count: SurfaceDescription.drawnKinds), seenThrough: [Int] = []
         for index in draws.indices {
-            if draws[index].surface.isBlended { seenThrough.append(index) } else { kinds[draws[index].surface.drawnKind].append(index) }
+            if draws[index].drawn.isBlended { seenThrough.append(index) } else { kinds[draws[index].drawn.kind].append(index) }
         }
         let isLarge = draws.count > Self.inOrder
+        if isLarge { looks = draws.map(Look.init) }
         for kind in kinds {
             for index in kind {
-                if isLarge, draws[index].surface.writesDepth, draws[index].surface.readsDepth {
+                if isLarge, draws[index].drawn.usesDepth {
                     add(index)
                 } else {
                     endRun()
@@ -360,13 +388,13 @@ extension RealityFrame.Draw {
     /// Whether it is the other but for its place. One with instances is a run
     /// by itself.
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && surface == other.surface
+        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && drawn == other.drawn
     }
 }
 
 extension RealityFrame.Caster {
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && culling == other.culling && holes == other.holes
+        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && culling == other.culling && drawnHoles == other.drawnHoles
     }
 }
 
@@ -442,12 +470,12 @@ extension RealityFrame {
         }
         var casters = found.map(\.caster)
         casters.sort { a, b in
-            if (a.holes == nil) != (b.holes == nil) { return a.holes == nil }
+            if (a.drawnHoles == nil) != (b.drawnHoles == nil) { return a.drawnHoles == nil }
             if a.culling != b.culling { return a.culling.rawValue < b.culling.rawValue }
             let (x, y) = (UInt(bitPattern: ObjectIdentifier(a.mesh)), UInt(bitPattern: ObjectIdentifier(b.mesh)))
             if x != y { return x < y }
             if a.part.indexOffset != b.part.indexOffset { return a.part.indexOffset < b.part.indexOffset }
-            if let holes = a.holes?.valuesHash, let others = b.holes?.valuesHash, holes != others { return holes < others }
+            if let holes = a.drawnHoles?.hash, let others = b.drawnHoles?.hash, holes != others { return holes < others }
             return a.placement < b.placement
         }
         lights[lamp.light].shadow = shadows.count

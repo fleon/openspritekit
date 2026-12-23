@@ -123,6 +123,33 @@ public struct SurfaceDescription: Equatable, Sendable {
     }()
 }
 
+/// A material worked out once, when a model is given it, and shared by all that
+/// is drawn with it: thousands of draws a frame pass one reference about.
+final class DrawnSurface: Equatable, Sendable {
+    let description: SurfaceDescription
+    let hash: UInt64
+    // What sorting thousands of draws asks of each, where taking the
+    // description along would count its references too.
+    let kind: Int, state: Int, function: UInt, textures: UInt
+    let isBlended: Bool, usesDepth: Bool, castsShadow: Bool, hasHoles: Bool, isGone: Bool
+
+    init(_ description: SurfaceDescription) {
+        func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
+        self.description = description
+        hash = description.valuesHash
+        kind = description.drawnKind
+        state = Int(description.culling.rawValue) << 1 | (description.isToneMapped ? 0 : 1)
+        (function, textures) = (number(description.function), number(description.textures))
+        isBlended = description.isBlended
+        usesDepth = description.readsDepth && description.writesDepth
+        (castsShadow, hasHoles, isGone) = (description.castsShadow, description.hasHoles, description.isGone)
+    }
+
+    static let missing = DrawnSurface(.missing)
+
+    static func == (a: DrawnSurface, b: DrawnSurface) -> Bool { a === b || a.hash == b.hash && a.description == b.description }
+}
+
 public enum MaterialParameterTypes {
     /// Which side of a triangle isn't drawn. The front is the side its
     /// corners go round anticlockwise.

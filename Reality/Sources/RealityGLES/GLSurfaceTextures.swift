@@ -95,8 +95,8 @@ final class GLSurfaceTextures {
             guard sent.insert(ObjectIdentifier(textures)).inserted else { return }
             for entry in textures.entries { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
         }
-        for draw in frame.draws { send(draw.surface.textures) }
-        for shadow in frame.shadows { for caster in shadow.casters { send(caster.holes?.textures) } }
+        for batch in frame.batches { send(frame.draws[batch.lowerBound].surface.textures) }
+        for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].holes?.textures) } }
         bound = nil
     }
 

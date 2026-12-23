@@ -36,6 +36,7 @@ import SpriteKitShim
     var localTransform: Transform? = Transform()
     var modelComponent: ModelComponent?
     fileprivate var otherComponents: [ObjectIdentifier: any Component] = [:]
+    var hasOtherComponents: Bool { !otherComponents.isEmpty }
     /// The one that has it as a root: an entity is a root or a child, once.
     weak var renderer: RealityRenderer?
 
