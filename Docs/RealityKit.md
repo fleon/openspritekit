@@ -281,11 +281,13 @@ void brick() {
   for each function, lighting model and kind of mesh.
 - **Checking:** `Reality/Scripts/shaders.sh <folder>...` holds the `.metal` and
   `.glsl` files in a game's folders to each other, and compiles both, the GLSL
-  functions in each kind of program the port builds round one. A missing twin, one
-  of another kind and one that doesn't compile are named by file and line, and
-  the script fails: make it one of the game's checks. It needs a Mac with Xcode's
-  Metal toolchain, and its GLSL compiler is ANGLE's, as on Windows; a phone's may
-  still find something. It doesn't tell whether two twins look alike.
+  functions in each kind of program the port builds round one. A missing twin,
+  one of another kind and one that doesn't compile are named by file and line,
+  and the script fails: make it one of the game's checks. It needs a Mac with
+  Xcode's Metal toolchain, and its GLSL compiler is ANGLE's, as on Windows; a
+  phone's may still find something. It doesn't tell whether two twins look
+  alike. In GLSL, a function that takes nothing and returns nothing is one a
+  game can name: a helper that is one only by accident goes in `--except`.
 
 ### A post effect of the game's
 

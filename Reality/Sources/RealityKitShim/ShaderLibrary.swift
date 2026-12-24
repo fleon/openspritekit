@@ -118,6 +118,7 @@ public final class SurfaceFunction: Hashable, Sendable {
         let parts = Part.all(in: source)
         // Those an `#if` may leave out are taken from the port only there.
         let ownNames = Set(parts.flatMap { part in part.directives.filter { !$0.isInIf }.compactMap { macro($0.line) } + [part.isInIf ? nil : part.name].compactMap { $0 } })
+        let macros = parts.flatMap(\.macros)
         var functions: [SurfaceFunction] = [], met: [String: Bool] = [:], samplers: [TextureSlot: SamplerSettings] = [:]
         for part in parts {
             for directive in part.directives {
@@ -140,6 +141,11 @@ public final class SurfaceFunction: Hashable, Sendable {
                     isGrowing = true
                     words.formUnion(other.words)
                 }
+                // A macro comes to nothing where it isn't used.
+                for (name, comesTo) in macros where words.contains(name) && !words.isSuperset(of: comesTo) {
+                    isGrowing = true
+                    words.formUnion(comesTo)
+                }
             }
             let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1, besides: ownNames) }.joined()
             functions.append(SurfaceFunction(name: name, line: source[..<(part.named ?? part.range.lowerBound)].count { $0 == "\n" } + 1, source: text, words: words, ownNames: ownNames, samplers: samplers))
@@ -161,6 +167,8 @@ public final class SurfaceFunction: Hashable, Sendable {
         /// Whether it takes nothing and returns nothing.
         var isSurface = false
         var words: Set<String> = []
+        /// What it defines, and what is in that.
+        var macros: [(name: String, words: Set<String>)] = []
         /// The lines before it that begin with #, or in it.
         var directives: [(line: String, range: Range<String.Index>, isInIf: Bool)] = []
         /// Whether an `#if` round it says if it is there.
@@ -219,7 +227,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                         skipped = 1
                     }
                     open.directives.append((line, token.range, !branches.isEmpty))
-                    open.words.formUnion(words)
+                    if let name = SurfaceFunction.macro(line) { open.macros.append((name, Set(words))) } else { open.words.formUnion(words) }
                     switch words.first {
                     case "if", "ifdef", "ifndef":
                         branches.append((depth, head, isBody, open.name, open.isSurface))

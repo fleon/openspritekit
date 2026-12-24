@@ -26,7 +26,9 @@ public final class RealityBackdrop {
     /// doesn't wait for it.
     public var onFrame: ((TimeInterval) -> Void)?
 
-    private let picture = PictureView()
+    /// A new one each time it is shown: a layer that has been drawn in keeps
+    /// some of what it drew.
+    private var picture = PictureView()
     private weak var view: SKView?
     private var link: CADisplayLink?
     /// Kept while the renderer has none, as it does itself.
@@ -39,7 +41,9 @@ public final class RealityBackdrop {
     /// What it can draw into, that no frame under way has.
     private var idle: [Output] = []
     private var framesUnderWay = 0
-    private var hasFailed = false
+    /// How often it has been hidden: what was under way then is no longer its.
+    private var life = 0
+    private var said: Set<String> = []
 
     public init(_ renderer: RealityRenderer) { self.renderer = renderer }
 
@@ -71,7 +75,10 @@ public final class RealityBackdrop {
         isOwed = false
         wasPaused = false
         idle = []
+        framesUnderWay = 0
+        life += 1
         picture.removeFromSuperview()
+        picture = PictureView()
         guard let view else { return }
         Self.shown.removeObject(forKey: view)
         view.allowsTransparency = false
@@ -137,39 +144,40 @@ public final class RealityBackdrop {
     /// False with nothing to see it by, which leaves the picture as it is.
     private func draw(_ elapsed: TimeInterval, over screen: CGSize) throws -> Bool {
         let painter = try Painter.shared.get(), active = renderer.activeCamera
-        if let active { lastCamera = active }
-        // With no camera Apple's never says that it is done.
-        guard let camera = active ?? lastCamera else {
+        if let active, active.isCamera { lastCamera = active }
+        // By none, Apple's never says that it is done. By one that is disabled
+        // or elsewhere it does, and has drawn nothing.
+        guard let camera = lastCamera, camera.isCamera, camera.isEnabledInHierarchy, let scene = camera.scene, scene === renderer.entities.first?.scene else {
             try renderer.update(elapsed)
             return false
         }
-        if active == nil { renderer.activeCamera = camera }
-        defer { if active == nil { renderer.activeCamera = nil } }
+        if active !== camera { renderer.activeCamera = camera }
+        defer { if active !== camera { renderer.activeCamera = active } }
+        if picture.metal.device == nil { picture.metal.device = painter.device }
         let scale = min(max(renderScale, 0.25), 1)
         let output = try output(painter.device, width: max(Int(screen.width * scale), 1), height: max(Int(screen.height * scale), 1))
         let values = (0..<RealityPostEffect.valueCount).map { index in postEffect.map { $0.values.indices.contains(index) ? $0.values[index] : .zero } ?? .zero }
         let showing = Showing(texture: output.texture, layer: picture.metal, queue: painter.queue, pipeline: postEffect?.pipeline ?? painter.plain, values: values)
         // Shown once it is there, by whoever says so, and not by an event the
         // GPU waits for: one that never came would hold all it does.
-        try renderer.updateAndRender(deltaTime: elapsed, cameraOutput: output.camera, onComplete: { [weak self] _ in
+        try renderer.updateAndRender(deltaTime: elapsed, cameraOutput: output.camera, onComplete: { [weak self, life] _ in
             showing.go { error in
-                DispatchQueue.main.async { self?.isDone(output, error) }
+                DispatchQueue.main.async { self?.isDone(output, life, error) }
             }
         })
         framesUnderWay += 1
         return true
     }
 
-    private func isDone(_ output: Output, _ error: (any Error)?) {
-        framesUnderWay -= 1
-        if link != nil { idle.append(output) }
+    private func isDone(_ output: Output, _ life: Int, _ error: (any Error)?) {
         if let error { say(error) }
+        guard life == self.life else { return }
+        framesUnderWay -= 1
+        idle.append(output)
     }
 
     private func say(_ error: any Error) {
-        guard !hasFailed else { return }
-        hasFailed = true
-        print("RealityKit: \(error)")
+        if said.insert("\(error)").inserted { print("RealityKit: \(error)") }
     }
 
     private func output(_ device: any MTLDevice, width: Int, height: Int) throws -> Output {
@@ -203,7 +211,7 @@ private nonisolated struct Showing: @unchecked Sendable {
 
     func go(_ done: @escaping @Sendable ((any Error)?) -> Void) {
         Self.line.async {
-            guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return done(nil) }
+            guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return done(RealityBackdropError("a frame had nowhere on the screen to go")) }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
             pass.colorAttachments[0].loadAction = .dontCare
@@ -222,7 +230,14 @@ private nonisolated struct Showing: @unchecked Sendable {
     }
 }
 
-struct RealityBackdropError: Error, CustomStringConvertible {
+@available(iOS 18.0, tvOS 26.0, macCatalyst 18.0, *)
+extension Entity {
+    fileprivate var isCamera: Bool {
+        components.has(PerspectiveCameraComponent.self) || components.has(OrthographicCameraComponent.self) || components.has(ProjectiveTransformCameraComponent.self)
+    }
+}
+
+nonisolated struct RealityBackdropError: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
 }

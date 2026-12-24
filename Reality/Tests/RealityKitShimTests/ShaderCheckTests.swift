@@ -64,6 +64,11 @@ import Testing
         #expect(found == ["game::inside surface a.metal:11", "grade post a.metal:14", "made surface a.metal:5", "shared surface shared.h:1", "taken surface a.metal:9", "wave geometry a.metal:12"])
     }
 
+    @Test func namesFilesAsTheyAre() throws {
+        let file = try write("caf\u{E9} \"one\".metal", metal)
+        #expect(try ShaderCheck.metal(at: file).map(\.place) == [6, 7, 8].map { "\(file):\($0)" })
+    }
+
     @Test func holdsTwinsToEachOther() throws {
         _ = try #require(Port())
         func problems(_ glsl: String, metal other: String = "", excepted: Set<String> = []) throws -> [String] {
@@ -78,6 +83,8 @@ import Testing
         #expect(try problems(brick + glass + grade, metal: "[[visible]] void wave(realitykit::geometry_parameters params) {}") == ["a.metal:10: wave is a geometry modifier, which there are none of off Apple"])
         // A name of the game's own isn't the port's.
         #expect(try problems("float post_sharpness() { return 1.0; }\nvoid brick() { surface_set_roughness(post_sharpness()); }\n" + glass + grade) == [])
+        // Nor does a macro make one of all that is in its file.
+        #expect(try problems("#define OUT(c) post_set_color(c)\n" + brick + glass + "void grade() { OUT(texture(post_picture, post_uv()).rgb); }\n") == [])
         // By the file's own line.
         let broken = try problems(brick + "void glass() {\n    surface_set_opacity(nothing);\n}\n" + grade)
         #expect(!broken.isEmpty && broken.allSatisfy { $0.hasPrefix("a.glsl:3: ") && $0.hasSuffix("(in glass)") }, "\(broken)")

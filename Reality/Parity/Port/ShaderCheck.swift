@@ -38,8 +38,13 @@ struct ShaderCheck {
         var places: [String: String] = [:]
         for line in code where line.hasPrefix("define ") {
             guard let name = name(in: line), let at = after("!dbg ", in: line).flatMap({ nodes[$0] }), let number = after("line: ", in: at) else { continue }
-            let file = after("file: ", in: at).flatMap { nodes[$0] }.flatMap { after("filename: ", in: $0) }
-            places[name] = "\(file.map(String.init) ?? path):\(number)"
+            let file = after("file: ", in: at).flatMap { nodes[$0] }.flatMap { file -> String? in
+                guard let name = after("filename: ", in: file).map(unescaped) else { return nil }
+                // An absolute one has it empty.
+                let folder = after("directory: ", in: file).map(unescaped) ?? ""
+                return folder.isEmpty || name.hasPrefix("/") ? name : URL(fileURLWithPath: folder).appendingPathComponent(name).standardizedFileURL.path
+            }
+            places[name] = "\(file ?? path):\(number)"
         }
         // !air.visible = !{!26, !30}
         // !26 = !{void (%"struct.realitykit::surface::surface_data_t"*)* @brick, !27, !28}
@@ -53,7 +58,19 @@ struct ShaderCheck {
             + all("fragment") { _ in .post }
     }
 
-    private static func name(in line: Substring) -> String? { after("@", in: line).map(String.init) }
+    private static func name(in line: Substring) -> String? { after("@", in: line).map(unescaped) }
+
+    /// "\CC" is a byte of the text there.
+    private static func unescaped(_ text: Substring) -> String {
+        var bytes: [UInt8] = [], rest = Array(text.utf8)[...]
+        while let byte = rest.popFirst() {
+            if byte == UInt8(ascii: "\\"), let value = UInt8(String(decoding: rest.prefix(2), as: UTF8.self), radix: 16) {
+                bytes.append(value)
+                rest = rest.dropFirst(2)
+            } else { bytes.append(byte) }
+        }
+        return String(decoding: bytes, as: UTF8.self)
+    }
 
     /// The word, or what is in quotes, that comes after something.
     private static func after(_ mark: String, in line: Substring) -> Substring? {
