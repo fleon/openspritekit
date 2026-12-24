@@ -42,6 +42,9 @@ public final class RealityBackdrop {
     /// How often it has been hidden: what was under way then is no longer its.
     private var life = 0
     private var said: Set<String> = []
+    /// How many pictures it has asked for, and who waits for one after which.
+    private var asked = 0
+    private var waiting: [(after: Int, one: CheckedContinuation<Void, Never>)] = []
 
     public init(_ renderer: RealityRenderer) { self.renderer = renderer }
 
@@ -64,8 +67,19 @@ public final class RealityBackdrop {
 
     private static let shown = NSMapTable<SKView, RealityBackdrop>.weakToWeakObjects()
 
+    /// Waits until a picture of everything as it is now is on the screen: the
+    /// first of a scene can take seconds, while its shaders are built. Returns
+    /// too when this one hides or gives way to another, and when there is
+    /// nothing to be seen: no camera, or no way to draw. While the view is
+    /// paused, it waits.
+    public func shown() async {
+        guard view != nil else { return }
+        await withCheckedContinuation { waiting.append((asked, $0)) }
+    }
+
     /// Frees what it draws into.
     public func hide() {
+        tellWaiting()
         link?.invalidate()
         link = nil
         last = nil
@@ -132,8 +146,15 @@ public final class RealityBackdrop {
         owed = 0
         isOwed = false
         do {
-            if try draw(elapsed, over: screen), elapsed > 0 { onFrame?(elapsed) }
-        } catch { say(error) }
+            if try !draw(elapsed, over: screen) {
+                tellWaiting()
+            } else if elapsed > 0 {
+                onFrame?(elapsed)
+            }
+        } catch {
+            tellWaiting()
+            say(error)
+        }
     }
 
     /// One that the GPU draws, and one that is made ready.
@@ -153,22 +174,31 @@ public final class RealityBackdrop {
         let output = try output(painter.device, width: max(Int(screen.width * scale), 1), height: max(Int(screen.height * scale), 1))
         let values = (0..<RealityPostEffect.valueCount).map { index in postEffect.map { $0.values.indices.contains(index) ? $0.values[index] : .zero } ?? .zero }
         let showing = Showing(texture: output.texture, layer: picture.metal, queue: painter.queue, pipeline: postEffect?.pipeline ?? painter.plain, values: values)
+        asked += 1
         // Shown once it is there, by whoever says so, and not by an event the
         // GPU waits for: one that never came would hold all it does.
-        try renderer.updateAndRender(deltaTime: elapsed, cameraOutput: output.camera, onComplete: { [weak self, life] _ in
+        try renderer.updateAndRender(deltaTime: elapsed, cameraOutput: output.camera, onComplete: { [weak self, life, asked] _ in
             showing.go { error in
-                DispatchQueue.main.async { self?.isDone(output, life, error) }
+                DispatchQueue.main.async { self?.isDone(output, asked, life, error) }
             }
         })
         framesUnderWay += 1
         return true
     }
 
-    private func isDone(_ output: Output, _ life: Int, _ error: (any Error)?) {
+    private func isDone(_ output: Output, _ number: Int, _ life: Int, _ error: (any Error)?) {
         if let error { say(error) }
         guard life == self.life else { return }
         framesUnderWay -= 1
         idle.append(output)
+        tellWaiting(before: number)
+    }
+
+    /// Those that asked before a picture was asked for, or all.
+    private func tellWaiting(before number: Int = .max) {
+        let seen = waiting.filter { $0.after < number }
+        waiting.removeAll { $0.after < number }
+        for (_, one) in seen { one.resume() }
     }
 
     private func say(_ error: any Error) {

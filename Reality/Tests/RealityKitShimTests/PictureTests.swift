@@ -19,8 +19,189 @@ import Testing
     }
 
     /// What is behind an `SKView` reaches the screen as sRGB, the right way up.
-    @Test func aBackdropKeepsColoursAndPlaces() throws {
-        #expect(try #require(Port()).misplaced(.shapes) == 0)
+    /// One is drawn straight into the texture, the other over a background.
+    @Test(arguments: ["shapes", "toned"]) func aBackdropKeepsColoursAndPlaces(name: String) throws {
+        #expect(try #require(Port()).misplaced(#require(ParityScene.all.first { $0.name == name })) == 0)
+    }
+
+    /// With shadows, lamps, environments and shaders of the game's own.
+    @Test(arguments: ["shapes", "environments-apart", "moved-by-sun", "faded", "own-shaders"]) func aPictureStaysUntilTheNextIsReady(name: String) throws {
+        let port = try #require(Port()), scene = try #require(ParityScene.all.first { $0.name == name })
+        #expect(try port.buildsBeside(scene).isRight)
+        // The same by a thread of the shell's, though here it is this one.
+        let shell = Programs()
+        SKView.backdropPrograms = { shell }
+        defer { SKView.backdropPrograms = nil }
+        #expect(try port.buildsBeside(scene).isRight)
+        #expect(shell.asked.values.count { $0 == nil } > 2)
+    }
+
+    /// Builds one each time it is asked about any.
+    private final class Programs: SKViewBackdropPrograms {
+        /// By name, until they are taken.
+        var asked: [String: (vertex: String, fragment: String)?] = [:]
+        private var isBuilt: Set<String> = []
+
+        func submit(key: String, vertex: String, fragment: String) { asked[key] = (vertex, fragment) }
+        func isUnderWay(_ key: String) -> Bool { !isBuilt.insert(key).inserted ? false : true }
+        func take(_ key: String) -> UInt32? {
+            guard case let (vertex, fragment)?? = asked.updateValue(nil, forKey: key) else { return nil }
+            return Port.program(vertex: vertex, fragment: fragment)
+        }
+    }
+
+    /// Drawn with one more like it, a model takes another program, which has
+    /// been built by then.
+    @Test func oneMoreAlikeIsThereAtOnce() throws {
+        let port = try #require(Port()), reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: port.renderer), ball = MeshResource.generateSphere(radius: 0.5)
+        reality.orthographic(from: SIMD3(0, 0, 10), height: 4)
+        backdrop.buildsBeside = true
+        func isHeld() -> Bool {
+            backdrop.render(width: 32, height: 32, elapsed: 0)
+            return backdrop.isHeld
+        }
+        reality.add(ball, [surface(.white, roughness: 0.5)])
+        #expect(isHeld())
+        #expect((0..<100_000).contains { _ in !isHeld() })
+        // The other one is on its way.
+        let end = Date(timeIntervalSinceNow: 20)
+        while port.renderer.isBuildingAhead, Date() < end { #expect(!isHeld()) }
+        #expect(!port.renderer.isBuildingAhead)
+        reality.add(ball, [surface(.white, roughness: 0.5)], at: SIMD3(1, 0, 0))
+        #expect(!isHeld())
+        reality.add(ball, [surface(.white, roughness: 0.5, metallic: 1)], at: SIMD3(-1, 0, 0))
+        #expect(!isHeld())
+        reality.add(ball, [UnlitMaterial(color: .white)], at: SIMD3(-1, 1, 0))
+        #expect(isHeld())
+    }
+
+    /// What no frame waits for is begun one at a time, so that what one comes
+    /// to want has no more than that before it.
+    @Test func buildsOneAheadAtATime() throws {
+        let port = try #require(Port()), reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: port.renderer), shell = Programs()
+        SKView.backdropPrograms = { shell }
+        defer {
+            SKView.backdropPrograms = nil
+            port.renderer.contextWillGo()
+        }
+        port.renderer.contextWillGo()
+        backdrop.buildsBeside = true
+        try ParityScene.shapes.build(reality)
+        reality.add(.generateSphere(radius: 0.5), [UnlitMaterial(color: .white)])
+        func draw() { backdrop.render(width: 32, height: 32, elapsed: 0) }
+        draw()
+        let wanted = shell.asked.count
+        for _ in 0..<1000 where backdrop.isHeld { draw() }
+        #expect(!backdrop.isHeld && shell.asked.count <= wanted + 1)
+        #expect(port.renderer.isBuildingAhead)
+        for _ in 0..<1000 where port.renderer.isBuildingAhead {
+            let before = shell.asked.count
+            draw()
+            #expect(!backdrop.isHeld && shell.asked.count <= before + 1)
+        }
+        #expect(!port.renderer.isBuildingAhead && shell.asked.count > wanted + 1)
+    }
+
+    /// The time that went by without a picture, and once.
+    @Test func timeIsMadeUpFor() throws {
+        let port = try #require(Port()), reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: port.renderer)
+        reality.orthographic(from: SIMD3(0, 0, 10), height: 4)
+        port.renderer.contextWillGo()
+        backdrop.buildsBeside = true
+        let ball = reality.add(.generateSphere(radius: 0.5), [surface(.white, roughness: 0.5)])
+        ball.move(to: Transform(translation: SIMD3(100, 0, 0)), relativeTo: nil, duration: 100, timingFunction: .linear)
+        backdrop.render(width: 32, height: 32, elapsed: 0)
+        #expect(backdrop.isHeld)
+        for _ in 0..<4 { backdrop.render(width: 32, height: 32, elapsed: 0) }
+        var time = 0.0
+        while backdrop.isHeld || time < 1, time < 50 {
+            time += 1 / 1024
+            backdrop.render(width: 32, height: 32, elapsed: 1 / 1024)
+        }
+        #expect(!backdrop.isHeld)
+        #expect(abs(Double(ball.position.x) - time) < 0.01)
+        // None of it while there is nothing behind the view.
+        let shell = Programs()
+        SKView.backdropPrograms = { shell }
+        defer { SKView.backdropPrograms = nil }
+        port.renderer.contextWillGo()
+        backdrop.render(width: 32, height: 32, elapsed: 0)
+        backdrop.render(width: 32, height: 32, elapsed: 10)
+        #expect(backdrop.isHeld)
+        backdrop.wasTakenAway()
+        backdrop.render(width: 32, height: 32, elapsed: 0)
+        while backdrop.isHeld { backdrop.render(width: 32, height: 32, elapsed: 0) }
+        #expect(abs(Double(ball.position.x) - time) < 0.01)
+    }
+
+    /// Nothing of the next picture shows while only its effect isn't there.
+    @Test func aPictureStaysForItsEffect() throws {
+        #expect(try #require(Port()).staysForEffect(.shapes))
+    }
+
+    /// What the game draws meanwhile, as when a clip ends, is all there.
+    @Test func whatTheGameDrawsMeanwhileIsWhole() throws {
+        let port = try #require(Port()), reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: port.renderer)
+        port.renderer.contextWillGo()
+        backdrop.buildsBeside = true
+        try ParityScene.shapes.build(reality)
+        let ball = reality.add(.generateSphere(radius: 0.1), [surface(.white, roughness: 0.5)])
+        var inside: Picture?
+        let end = reality.subscribe(to: AnimationEvents.PlaybackCompleted.self) { _ in inside = try? port.draw(.shapes) }
+        ball.move(to: Transform(translation: SIMD3(1, 0, 0)), relativeTo: nil, duration: 0.5)
+        backdrop.render(width: 32, height: 32, elapsed: 0.25)
+        port.renderer.contextWillGo()
+        backdrop.render(width: 32, height: 32, elapsed: 1)
+        while backdrop.isHeld { backdrop.render(width: 32, height: 32, elapsed: 0) }
+        end.cancel()
+        let after = try port.draw(.shapes)
+        let picture = try #require(inside)
+        #expect(zip(picture.values, after.values).allSatisfy { abs($0 - $1) < 0.01 })
+    }
+
+    /// Where nothing can be drawn there is nothing to wait for.
+    @Test(.timeLimit(.minutes(1))) func nobodyWaitsForWhatCannotBe() async throws {
+        let port = try #require(Port()), view = SKView(bounds: .zero), backdrop = RealityBackdrop(try RealityRenderer(), gl: port.renderer), other = RealityBackdrop(try RealityRenderer(), gl: port.renderer)
+        backdrop.buildsBeside = true
+        backdrop.show(behind: view)
+        let waiting = Task { await backdrop.shown() }
+        await Task.yield()
+        // No texture is of that size.
+        backdrop.render(width: 0, height: 0, elapsed: 0)
+        await waiting.value
+        // Another has taken its place.
+        let late = Task { await backdrop.shown() }
+        await Task.yield()
+        other.show(behind: view)
+        await late.value
+        await backdrop.shown()
+        other.hide()
+    }
+
+    @Test func whoWaitsForAPictureIsTold() async throws {
+        let port = try #require(Port()), view = SKView(bounds: .zero), reality = try RealityRenderer()
+        try ParityScene.shapes.build(reality)
+        let backdrop = RealityBackdrop(reality, gl: port.renderer)
+        backdrop.buildsBeside = true
+        // There is nothing to wait for.
+        await backdrop.shown()
+        backdrop.show(behind: view)
+        var isShown = false, left = 100_000
+        let waiting = Task { await backdrop.shown(); isShown = true }
+        while !isShown, left > 0 {
+            await Task.yield()
+            backdrop.render(width: 64, height: 64, elapsed: 0)
+            #expect(!isShown || !backdrop.isHeld)
+            backdrop.present()
+            left -= 1
+        }
+        #expect(isShown)
+        await waiting.value
+        // One that waits for no picture any more goes on.
+        let other = Task { await backdrop.shown() }
+        await Task.yield()
+        backdrop.hide()
+        await other.value
     }
 
     @Test func aBackdropIsBehindOneViewAtATime() throws {

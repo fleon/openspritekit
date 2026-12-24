@@ -35,6 +35,51 @@ struct ProgramBuildsTests {
         #expect(builder.built.count == 2)
     }
 
+    @Test("One that is waited for goes before the others in line")
+    func waitedForGoesFirst() {
+        let builder = Builder()
+        let queue = DispatchQueue(label: "builder")
+        let begun = DispatchSemaphore(value: 0)
+        let builds = ProgramBuilds(schedule: { queue.async(execute: $0) }) { _, fragment in
+            begun.signal()
+            builder.gate.wait()
+            builder.lock.lock(); builder.built.append(fragment); builder.lock.unlock()
+            return 7
+        }
+        for key in ["a", "b", "c", "d"] { builds.submit(key: key, vertex: "v", fragment: key) }
+        begun.wait()
+        // "a" is in hand. All go on once "c" is being waited for.
+        let taken = DispatchSemaphore(value: 0)
+        Thread { #expect(builds.take("c") == 7); taken.signal() }.start()
+        Thread.sleep(forTimeInterval: 0.5)
+        for _ in 0..<4 { builder.gate.signal() }
+        taken.wait()
+        queue.sync {}
+        #expect(builder.built == ["a", "c", "b", "d"])
+        #expect(!builds.isUnderWay("d"))
+    }
+
+    @Test("Those cancelled aren't built, and the one in hand is given back")
+    func cancelsWaiting() {
+        let builder = Builder()
+        let queue = DispatchQueue(label: "builder")
+        let begun = DispatchSemaphore(value: 0)
+        let builds = ProgramBuilds(schedule: { queue.async(execute: $0) }) { _, fragment in
+            begun.signal()
+            builder.gate.wait()
+            builder.lock.lock(); builder.built.append(fragment); builder.lock.unlock()
+            return 7
+        }
+        for key in ["a", "b", "c"] { builds.submit(key: key, vertex: "v", fragment: key) }
+        begun.wait()
+        #expect(builds.isUnderWay("b"))
+        builds.cancelWaiting()
+        for _ in 0..<3 { builder.gate.signal() }
+        queue.sync {}
+        #expect(builder.built == ["a"])
+        #expect(builds.removeAll() == [7])
+    }
+
     @Test("Shaders handed over build ahead, and the cache takes their programs")
     func cacheTakesBuilt() {
         let device = RecordingDevice()

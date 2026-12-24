@@ -34,7 +34,23 @@ import Foundation
     func contextWillGo()
 }
 
+/// Programs built beside the frames, on a thread with a context that shares the
+/// frame's, and kept between launches.
+public protocol SKViewBackdropPrograms: AnyObject {
+    /// Builds one, once.
+    func submit(key: String, vertex: String, fragment: String)
+    /// Whether it is still to be built.
+    func isUnderWay(_ key: String) -> Bool
+    /// The program, waited for if it is still to be built, and the caller's
+    /// from then on. Nil if it doesn't build.
+    func take(_ key: String) -> UInt32?
+}
+
 extension SKView {
     /// Installed by the device itself. Nil in a game with nothing in 3D.
     public static var backdropDevice: (any SKViewBackdropDevice)?
+
+    /// The shell's, which starts them the first time a backdrop asks. They last
+    /// as long as the context. Nil where programs are built in the frame's.
+    public static var backdropPrograms: (() -> (any SKViewBackdropPrograms)?)?
 }

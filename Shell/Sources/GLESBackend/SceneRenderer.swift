@@ -91,6 +91,9 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
     private let launchStart = MediaTime.source()
     /// Where programs are linked off the frame thread, while the context lasts.
     private var builder: GLBuilderThread?
+    /// Another for what a backdrop draws with, which may be dozens of long ones
+    /// at once: the scene's own would wait behind them.
+    private var backdropBuilder: (thread: GLBuilderThread, builds: ProgramBuilds)?
     /// How much of a frame building programs and uploading pages ahead of
     /// their first draw may take (`warmAhead`): a scene's GPU work spread
     /// over the frames a loading screen shows while it builds, rather
@@ -533,15 +536,14 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         let renderer = Self.glString(GLenum(GL_RENDERER))
         let shares = !(renderer.contains("ANGLE") && renderer.contains("Direct3D11")) || DebugProperty.string("glbuilder") == "on"
         if !shares { Log.info("programs build on the frame thread: ANGLE over Direct3D 11") }
-        if shares, let builder = GLBuilderThread() {
-            let device = device
-            let builds = ProgramBuilds(schedule: { builder.async($0) }) { vertex, fragment in
-                let name = device.createProgram(vertex: vertex, fragment: fragment)
-                // Complete before the frame thread's context uses it.
-                glFinish()
-                return name
+        if shares {
+            SKView.backdropPrograms = { [weak self] in
+                guard let self else { return nil }
+                if backdropBuilder == nil { backdropBuilder = startBuilder() }
+                return backdropBuilder?.builds
             }
-            builds.waited = { FrameCosts.add(.programWaits, $0) }
+        }
+        if shares, let (builder, builds) = startBuilder() {
             self.builder = builder
             cache.programBuilds = builds
             SKShader.programWarmer = { ResourceCache.buildAhead($0, in: builds) }
@@ -569,6 +571,21 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         }
     }
 
+    /// Nil where EGL can't share the context.
+    private func startBuilder() -> (thread: GLBuilderThread, builds: ProgramBuilds)? {
+        guard let builder = GLBuilderThread() else { return nil }
+        let builds = ProgramBuilds(schedule: { builder.async($0) }) { [device] vertex, fragment in
+            // The frame thread then builds it.
+            guard builder.isCurrent else { return 0 }
+            let name = device.createProgram(vertex: vertex, fragment: fragment)
+            // Complete before the frame thread's context uses it.
+            glFinish()
+            return name
+        }
+        builds.waited = { FrameCosts.add(.programWaits, $0) }
+        return (builder, builds)
+    }
+
     public func drawableSizeDidChange(to size: CGSize) {
         drawableSize = size
         view.bounds = CGRect(origin: .zero, size: Self.points(size, scale: view.contentScaleFactor))
@@ -578,6 +595,11 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
 
     public func rendererWillStop() {
         SKView.backdropDevice?.contextWillGo()
+        SKView.backdropPrograms = nil
+        backdropBuilder?.builds.cancelWaiting()
+        backdropBuilder?.thread.stop()
+        for name in backdropBuilder?.builds.removeAll() ?? [] { device.deleteProgram(name) }
+        backdropBuilder = nil
         SKView.snapshot = nil
         SKTexture.readBack = nil
         SKTexture.pageDecoder = nil
@@ -586,6 +608,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         textureQueue.removeAll()
         SKShader.programWarmer = nil
         _ = warmQueue.removeAll()
+        cache.programBuilds?.cancelWaiting()
         builder?.stop()
         builder = nil
         for name in cache.programBuilds?.removeAll() ?? [] { device.deleteProgram(name) }

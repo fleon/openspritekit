@@ -84,9 +84,10 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
     // the renderer takes ASTC pages then and decodes them itself otherwise.
     const extensions: string[] = [];
     if (gl.getExtension("WEBGL_compressed_texture_astc")) extensions.push("GL_KHR_texture_compression_astc_ldr");
-    // What 3D draws into and reads (`Reality/`): GLES has these on once it
+    // What 3D draws into and reads, and how it hears that a program is linked
+    // without waiting for it (`Reality/`): GLES has these on once it
     // reports them, WebGL once a page asks.
-    for (const name of ["EXT_color_buffer_float", "EXT_color_buffer_half_float", "EXT_texture_filter_anisotropic"]) gl.getExtension(name);
+    for (const name of ["EXT_color_buffer_float", "EXT_color_buffer_half_float", "EXT_texture_filter_anisotropic", "KHR_parallel_shader_compile"]) gl.getExtension(name);
     for (const name of gl.getSupportedExtensions() ?? []) {
         if (name !== "WEBGL_compressed_texture_astc") extensions.push(`GL_${name}`);
     }

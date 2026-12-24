@@ -33,6 +33,13 @@ nonisolated final class GLObject: @unchecked Sendable {
         context = GLObject.context
     }
 
+    /// One made elsewhere, for the context that is current.
+    init(_ kind: Kind, taking name: GLuint) {
+        (self.kind, self.name) = (kind, name)
+        id = GLObject.ids.withLock { $0 += 1; return $0 }
+        context = GLObject.context
+    }
+
     private static let ids = Locked<UInt64>(0)
 
     /// Goes up when the context is lost, and every name in it with it.
@@ -84,6 +91,8 @@ nonisolated struct GLAbilities {
     var uniformAlignment = 256
     /// The most looks a slanting surface's texture may take. 1 without them.
     var anisotropy: Float = 1
+    /// Whether a program says that it is linked before it is waited for.
+    var linksBeside = false
     var renderer = ""
 
     init() {}
@@ -110,6 +119,7 @@ nonisolated struct GLAbilities {
         var alignment: GLint = 256
         glGetIntegerv(gl(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT), &alignment)
         abilities.uniformAlignment = max(16, Int(alignment))
+        abilities.linksBeside = names.contains("GL_KHR_parallel_shader_compile")
         if names.contains(where: { $0.hasSuffix("EXT_texture_filter_anisotropic") }) { glGetFloatv(GLenum(0x84FF), &abilities.anisotropy) }
         while glGetError() != gl(GL_NO_ERROR) {}
         return abilities

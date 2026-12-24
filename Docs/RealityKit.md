@@ -132,6 +132,37 @@ The game moves its entities in the scene's `update` and draws nothing itself.
 `Reality/Demo` is all of this at its smallest, one source for Android, the web,
 Windows and an iPhone.
 
+### The first picture
+
+A program takes a phone 5 to 200 ms to build, and the longest 0.4 s. Apple's
+builds its pipelines beside the frames, and holds the picture back until all it
+needs is there: a scene's first can take a second on a Mac, and so can the one a
+first lamp or shadow is lit in. The interface and the game go on meanwhile, and
+the time that went by is made up in the next picture. A backdrop does the same.
+The last picture stays, or none, so new things are best shown first behind a
+loading screen, which can wait for them on both sides:
+
+```swift
+renderer.entities.append(level)
+await backdrop.shown()              // A picture with all of it is on the screen.
+```
+
+- **On Android** the shell builds them on a thread of its own, in a context that
+  shares the frame's, and keeps them between launches (`ProgramCache`). The demo's
+  23 take a Galaxy M31 1.3 to 1.8 s the first time, in which the interface never
+  stands still for over 0.1 s, where it did for 1.2, and 15 ms the next time.
+- **On the web and on Windows** the driver builds them on threads of its own
+  (`GL_KHR_parallel_shader_compile`). Without that they are built one a frame.
+  What is kept is up to the browser, and on Windows nothing is.
+- **A model that is suddenly one of several alike**, or no longer, takes another
+  program here, and none on Apple. Where they are built beside the frames, it is
+  built ahead, once nothing is waited for.
+- **What isn't behind a view waits:** `updateAndRender` called by the game itself
+  has drawn all of it when it returns, and so has a film made frame by frame.
+- **A view that is paused** while its picture is held back shows it once it goes
+  on, and `shown()` waits as long. It doesn't wait where there is nothing to be
+  seen: with no camera, or on a GPU that can't draw it.
+
 The pass is drawn upside down, so its first row is the top of the picture, as
 Metal's is. `screen_position`, `dfdy` and `CameraOutput.colorTextures` then
 mean the same on both sides with no correction in a shader.
@@ -276,9 +307,7 @@ void brick() {
   begin with `#version`, and a macro may do anything but stand for a function's
   name, its braces or a whole function: the port reads the text to find them.
   One that doesn't compile draws magenta, or casts whole, and is named once in
-  the log. They are to be built ahead of their
-  first draw, as 2D's are, and kept by `ProgramCache`. Direct3D's compiler is
-  the slowest of them, so the parity run will report how long each takes there.
+  the log. They are built beside the frames ("The first picture").
 - **Lighting:** the function only describes the surface, as on Apple. The port
   adds its own vertex stage, lights and shadow round it and builds one program
   for each function, lighting model and kind of mesh.
@@ -1085,8 +1114,7 @@ An environment beside a sun (`on-device.sh <serial> environments`):
   small triangles make it dearer as they do lights.
 - **Making one takes a frame or more,** the first time it is drawn: 26 ms from a
   picture of 256 × 128, 45 from 1024 × 512 and 0.3 s from 4096 × 2048, most of
-  that spent sending the picture. The first of all builds its programs too. Show
-  each while the game loads.
+  that spent sending the picture. Show each while the game loads.
 
 ### Picking
 
@@ -1160,7 +1188,7 @@ Each step draws something, and has its parity scenes and its tests:
 6. Instancing, and alike draws sent together. *Built.*
 7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
 8. A whole scene of over a million triangles, on every platform. *Drawn on
-   Android and the web.*
+   Android and the web, its programs built beside the frames.*
 9. Skeletons, clips and blending. *Built.*
 10. Point and spot lights, picking, geometry modifiers, light from an
     environment. *Built.*
@@ -1172,6 +1200,9 @@ Each step draws something, and has its parity scenes and its tests:
   Apple's has no such end. Not there at all is what came with version 27:
   `ProjectiveTexture`, `SurroundingsLight`, `layers`, a spot light's size and its
   shadow's quality.
+- **Under a light that turns** little by little, a shadow's edge creeps in uneven
+  steps on both sides, but not in the same ones: off by a third of the map's
+  texel on Apple, as a rule, and by a fifth here.
 - **Environments:** `EnvironmentResource(named:in:)`, its `skybox`, an
   `EnvironmentLightingConfigurationComponent` (which changed nothing on Apple as
   we measured it) and a `VirtualEnvironmentProbeComponent` aren't there. A game

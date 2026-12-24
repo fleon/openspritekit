@@ -7,6 +7,8 @@ import SpriteKitShim
 /// RealityKit draws it.
 @available(iOS 26.0, macCatalyst 26.0, *)
 public enum RealityDemo {
+    /// Whether the 3D scene has been seen, and nothing covers it.
+    fileprivate(set) static var isShown = false
     private static var shown: (stage: Stage, backdrop: RealityBackdrop)?
 
     /// The interface, with the 3D scene behind the view it is for.
@@ -21,7 +23,9 @@ public enum RealityDemo {
             }()
             shown = (stage, backdrop)
             backdrop.show(behind: view)
-            return InterfaceScene(size: size, title: title, subtitle: subtitle, stage: stage)
+            let scene = InterfaceScene(size: size, title: title, subtitle: subtitle, stage: stage)
+            if !isShown { scene.wait(for: backdrop) }
+            return scene
         } catch {
             print("RealityKit: \(error)")
             return SKScene(size: size)
@@ -358,6 +362,22 @@ final class InterfaceScene: SKScene {
 
     required init?(coder: NSCoder) { nil }
 
+    /// Dark until there is something behind it. The dots go on meanwhile.
+    func wait(for backdrop: RealityBackdrop) {
+        let cover = SKSpriteNode(color: SKColor(red: 0.05, green: 0.06, blue: 0.1, alpha: 1), size: size)
+        cover.zPosition = -1
+        addChild(cover)
+        Task {
+            await backdrop.shown()
+            Self.uncover(cover)
+        }
+    }
+
+    /// Not waited for: a scene that has been made again meanwhile runs nothing.
+    private static func uncover(_ cover: SKNode) {
+        cover.run(.sequence([.fadeOut(withDuration: 0.4), .run { RealityDemo.isShown = true }, .removeFromParent()]))
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let place = touch.location(in: self)
@@ -370,6 +390,6 @@ final class InterfaceScene: SKScene {
         start = begun
         let time = currentTime - begun
         stage.move(to: min(time, hold ?? .infinity))
-        if let hold, time >= hold { view?.isPaused = true }
+        if let hold, time >= hold, RealityDemo.isShown { view?.isPaused = true }
     }
 }

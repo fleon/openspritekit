@@ -53,11 +53,13 @@ import Foundation
 
 /// Whether a picture reaches the screen as it was drawn.
 @MainActor func isPresented(_ port: Port) throws -> Bool {
-    let misplaced = try port.misplaced(.shapes)
+    let misplaced = try port.misplaced(.shapes) + port.misplaced(.toned)
     print("\(misplaced == 0 ? "alike    " : "DIFFERENT") on the screen, behind an SKView: \(misplaced) pixels off")
     let turned = try port.misplaced(.shapes, isTurned: true)
     print("\(turned == 0 ? "alike    " : "DIFFERENT") on the screen, through a function of the game's: \(turned) pixels off")
-    return misplaced == 0 && turned == 0
+    let beside = try port.buildsBeside(.shapes)
+    print("\(beside.isRight ? "alike    " : "DIFFERENT") on the screen, with programs built beside \(beside.frames) frames")
+    return misplaced == 0 && turned == 0 && beside.isRight
 }
 
 /// Whether what a scene made goes with it, and is made again in a new context.

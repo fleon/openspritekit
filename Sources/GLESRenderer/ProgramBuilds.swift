@@ -1,4 +1,5 @@
 import Foundation
+import SpriteKitShim
 
 /// Programs built on a thread of their own, in a GL context that shares the
 /// frame thread's objects (`GLBuilderThread`), by the shader source and inputs
@@ -13,7 +14,7 @@ import Foundation
 /// plays on, and the frame thread takes each
 /// finished program as the shader first draws (`take`), waiting only for one
 /// still being linked.
-public final class ProgramBuilds: @unchecked Sendable {
+public final class ProgramBuilds: SKViewBackdropPrograms, @unchecked Sendable {
     private enum State {
         case waiting
         case done(UInt32)
@@ -64,6 +65,14 @@ public final class ProgramBuilds: @unchecked Sendable {
         return states[key] != nil || held.contains(key)
     }
 
+    /// Whether `key` is being built or waiting.
+    public func isUnderWay(_ key: String) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        if case .waiting = states[key] { return true }
+        return false
+    }
+
     /// The frame thread has a program for `key`, built there: none is built here.
     public func hold(_ key: String) {
         condition.lock()
@@ -89,8 +98,9 @@ public final class ProgramBuilds: @unchecked Sendable {
         }
     }
 
-    /// The program built for `key`, waiting for it if it's still being built;
-    /// nil if it was never submitted or failed to build. The caller owns it.
+    /// The program built for `key`, waiting for it if it's still being built,
+    /// ahead of the others in line; nil if it was never submitted or failed to
+    /// build. The caller owns it.
     public func take(_ key: String) -> UInt32? {
         condition.lock()
         defer { condition.unlock() }
@@ -105,7 +115,10 @@ public final class ProgramBuilds: @unchecked Sendable {
             case nil:
                 return nil
             case .waiting:
-                if waitedSince == nil { waitedSince = .now() }
+                if waitedSince == nil {
+                    waitedSince = .now()
+                    if let index = queue.firstIndex(where: { $0.key == key }) { queue.insert(queue.remove(at: index), at: 0) }
+                }
                 condition.waitForSignal()
             case let .done(name):
                 states.removeValue(forKey: key)
@@ -113,6 +126,14 @@ public final class ProgramBuilds: @unchecked Sendable {
                 return name == 0 ? nil : name
             }
         }
+    }
+
+    /// Builds none of those in line: before the thread is stopped, which it
+    /// finishes the job in hand for. `removeAll` comes after.
+    public func cancelWaiting() {
+        condition.lock()
+        queue.removeAll()
+        condition.unlock()
     }
 
     /// Forgets everything: the context they were built in has gone. Returns

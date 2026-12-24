@@ -95,20 +95,7 @@ import SpriteKitShim
         backdrop.wasTakenAway()
         backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
 
-        var screen: GLuint = 0, colour: GLuint = 0
-        glGenRenderbuffers(1, &colour)
-        glBindRenderbuffer(GLenum(GL_RENDERBUFFER), colour)
-        glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_RGBA8), GLsizei(scene.width), GLsizei(scene.height))
-        glGenFramebuffers(1, &screen)
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), screen)
-        glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_RENDERBUFFER), colour)
-        glViewport(0, 0, GLsizei(scene.width), GLsizei(scene.height))
-        backdrop.present()
-        var shown = [UInt8](repeating: 0, count: scene.width * scene.height * 4)
-        glReadPixels(0, 0, GLsizei(scene.width), GLsizei(scene.height), GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &shown)
-        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
-        glDeleteFramebuffers(1, &screen)
-        glDeleteRenderbuffers(1, &colour)
+        let shown = screen(backdrop, scene)
 
         // Linear Display P3 to linear sRGB, a row a channel.
         let toSRGB: [SIMD3<Float>] = [SIMD3(1.22494, -0.22494, 0), SIMD3(-0.0420569, 1.0420569, 0), SIMD3(-0.0196376, -0.0786361, 1.0982735)]
@@ -127,6 +114,108 @@ import SpriteKitShim
             }
         }
         return count
+    }
+
+    /// One made outside the renderer, as the shell's thread does. 0 if it can't be.
+    static func program(vertex: String, fragment: String) -> UInt32 {
+        let program = glCreateProgram()
+        for (type, source) in [(GL_VERTEX_SHADER, vertex), (GL_FRAGMENT_SHADER, fragment)] {
+            let shader = glCreateShader(GLenum(type))
+            source.withCString { text in
+                var text: UnsafePointer<GLchar>? = text
+                glShaderSource(shader, 1, &text, nil)
+            }
+            glCompileShader(shader)
+            glAttachShader(program, shader)
+            glDeleteShader(shader)
+        }
+        glLinkProgram(program)
+        return program
+    }
+
+    /// What a backdrop puts on a screen of a scene's size, black before.
+    private func screen(_ backdrop: RealityBackdrop, _ scene: ParityScene) -> [UInt8] {
+        var screen: GLuint = 0, colour: GLuint = 0
+        glGenRenderbuffers(1, &colour)
+        glBindRenderbuffer(GLenum(GL_RENDERBUFFER), colour)
+        glRenderbufferStorage(GLenum(GL_RENDERBUFFER), GLenum(GL_RGBA8), GLsizei(scene.width), GLsizei(scene.height))
+        glGenFramebuffers(1, &screen)
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), screen)
+        glFramebufferRenderbuffer(GLenum(GL_FRAMEBUFFER), GLenum(GL_COLOR_ATTACHMENT0), GLenum(GL_RENDERBUFFER), colour)
+        glViewport(0, 0, GLsizei(scene.width), GLsizei(scene.height))
+        glClearColor(0, 0, 0, 1)
+        glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
+        backdrop.present()
+        var shown = [UInt8](repeating: 0, count: scene.width * scene.height * 4)
+        glReadPixels(0, 0, GLsizei(scene.width), GLsizei(scene.height), GLenum(GL_RGBA), GLenum(GL_UNSIGNED_BYTE), &shown)
+        glBindFramebuffer(GLenum(GL_FRAMEBUFFER), 0)
+        glDeleteFramebuffers(1, &screen)
+        glDeleteRenderbuffers(1, &colour)
+        return shown
+    }
+
+    /// Whether the last picture stays, whole, while the programs of the next are
+    /// built beside the frames, and the next is then as one that was waited for:
+    /// a scene in a new context, and one more model in it that takes others.
+    /// And how many frames went by.
+    func buildsBeside(_ scene: ParityScene) throws -> (isRight: Bool, frames: Int) {
+        renderer.contextWillGo()
+        func add(_ reality: RealityRenderer) throws {
+            var glow = surface(color(0.2, 0.6, 0.9), roughness: 0.4)
+            glow.blending = .transparent(opacity: 0.5)
+            glow.baseColor.texture = .init(try RealityParity.texture(4, 4) { x, y in SIMD4(Float(x) / 3, Float(y) / 3, 1, 1) })
+            reality.add(.generateSphere(radius: 0.7), [glow]).components.set(OpacityComponent(opacity: 0.7))
+        }
+        var frames = 0
+        func pictures(isBeside: Bool) throws -> [[UInt8]] {
+            let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+            backdrop.buildsBeside = isBeside
+            try scene.build(reality)
+            func draw() { backdrop.render(width: scene.width, height: scene.height, elapsed: 0) }
+            func finish() {
+                while backdrop.isHeld, frames < 100_000 {
+                    draw()
+                    frames += 1
+                }
+            }
+            draw()
+            var pictures = isBeside ? [screen(backdrop, scene)] : []
+            finish()
+            pictures.append(screen(backdrop, scene))
+            try add(reality)
+            draw()
+            if isBeside { pictures.append(screen(backdrop, scene)) }
+            finish()
+            return pictures + [screen(backdrop, scene)]
+        }
+        let beside = try pictures(isBeside: true), waited = try pictures(isBeside: false)
+        let none = (0..<scene.width * scene.height).flatMap { _ in [0, 0, 0, 255] as [UInt8] }
+        // ANGLE's Metal rounds a few pixels of a context's first frame otherwise.
+        func isAlike(_ a: [UInt8], _ b: [UInt8]) -> Bool { zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 2 } }
+        return (zip(beside, [none, waited[0], waited[0], waited[1]]).allSatisfy(isAlike) && !isAlike(waited[0], waited[1]) && !isAlike(waited[0], none), frames)
+    }
+
+    /// Whether the last picture stays while the next has all but the effect it
+    /// goes through.
+    func staysForEffect(_ scene: ParityScene) throws -> Bool {
+        renderer.contextWillGo()
+        let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+        backdrop.buildsBeside = true
+        try scene.build(reality)
+        func draw() { backdrop.render(width: scene.width, height: scene.height, elapsed: 0) }
+        func finish() {
+            draw()
+            for _ in 0..<100_000 where backdrop.isHeld { draw() }
+        }
+        finish()
+        let before = screen(backdrop, scene)
+        let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void redden() { post_set_color(vec3(texture(post_picture, post_uv()).r, 0.0, 0.0)); }", options: nil)
+        backdrop.postEffect = try library.map { try RealityPostEffect(named: "redden", in: $0) }
+        reality.cameraSettings.colorBackground = .color(gray(1))
+        draw()
+        let isHeld = backdrop.isHeld, meanwhile = screen(backdrop, scene)
+        finish()
+        return isHeld && meanwhile == before && screen(backdrop, scene) != before
     }
 
     /// How many pixels change when eight million triangles are drawn out of

@@ -449,10 +449,10 @@ nonisolated enum Shaders {
     static let place = """
     uniform sampler2D u_layer;
     in vec2 v_place;
+    bool port_isWhole() { return all(lessThan(abs(fwidth(v_place * vec2(textureSize(u_layer, 0))) - 1.0), vec2(0.001))); }
     vec2 port_place() {
-        vec2 size = vec2(textureSize(u_layer, 0)), texel = v_place * size;
-        bool isWhole = all(lessThan(abs(fwidth(texel) - 1.0), vec2(0.001)));
-        return isWhole ? (floor(texel) + 0.5) / size : v_place;
+        vec2 size = vec2(textureSize(u_layer, 0));
+        return port_isWhole() ? (floor(v_place * size) + 0.5) / size : v_place;
     }
 
     """
@@ -463,7 +463,10 @@ nonisolated enum Shaders {
     static let present = header + place + """
     out vec4 o_color;
     void main() {
-        vec3 p3 = texture(u_layer, port_place()).rgb;
+        // Not through the filter where nothing is stretched, for a phone's still
+        // lets a 256th of the next texel in.
+        ivec2 texel = ivec2(v_place * vec2(textureSize(u_layer, 0)));
+        vec3 p3 = port_isWhole() ? texelFetch(u_layer, texel, 0).rgb : texture(u_layer, v_place).rgb;
         vec3 color = clamp(mat3(1.224940, -0.0420569, -0.0196376, -0.224940, 1.0420569, -0.0786361, 0.0, 0.0, 1.0982735) * p3, 0.0, 1.0);
         o_color = vec4(mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color)), 1.0);
     }

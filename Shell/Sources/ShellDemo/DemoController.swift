@@ -20,6 +20,9 @@ public final class DemoController: GameHost {
     /// The scene for a view this many points across.
     nonisolated(unsafe) public static var makeScene: @MainActor (SKView, CGSize) -> SKScene = { DemoScene(size: $1) }
 
+    /// Whether all of the scene is there to be captured.
+    nonisolated(unsafe) public static var isShown: @MainActor () -> Bool = { true }
+
     public let view: SKView
     public var captureFrame: ((@escaping (RasterImage?) -> Void) -> Void)?
 
@@ -73,7 +76,13 @@ public final class DemoController: GameHost {
         // `-Capture <file>`: the frame a moment after the scene shows, as a
         // PNG, then quit.
         guard let path = ShellArguments.value(after: "-Capture") else { return }
-        view.scene?.run(.sequence([.wait(forDuration: 1.5), .run { [weak self] in self?.capture(to: path) }]))
+        capture(to: path, after: 1.5)
+    }
+
+    private func capture(to path: String, after delay: TimeInterval) {
+        view.scene?.run(.sequence([.wait(forDuration: delay), .run { [weak self] in
+            Self.isShown() ? self?.capture(to: path) : self?.capture(to: path, after: 0.5)
+        }]))
     }
 
     private func capture(to path: String) {
