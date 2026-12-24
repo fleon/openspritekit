@@ -357,8 +357,10 @@ let brick = try CustomMaterial(surfaceShader: brickShader, geometryModifier: swa
 - **It can read** the vertex (`geometry_model_position`, `geometry_world_position`,
   `geometry_normal`, `geometry_bitangent`, `geometry_color`, `geometry_uv0` to
   `geometry_uv2`, `geometry_vertex_id`, `geometry_instance_id`), and the uniforms,
-  constants and textures a surface shader can, with `uniforms_world_to_model`
-  and `uniforms_normal_to_world` besides.
+  constants and textures a surface shader can, but for `uniforms_world_to_view`,
+  with `uniforms_world_to_model` and `uniforms_normal_to_world` besides. One that
+  asks for `geometry_instance_id` has each of a mesh's `instances` drawn by
+  itself.
 - **It can set** an offset (`geometry_set_model_position_offset` or
   `geometry_set_world_position_offset`), the normal, the bitangent, the colour, the uvs and
   `geometry_set_custom_attribute`, which the surface's shader reads as
@@ -516,8 +518,8 @@ any keeps the programs it had, to the letter.
   alpha stands for it, and so counts twice.
 - **What it casts:** a lit one always, even blended, with a hole wherever it
   calls `discard_fragment()`. A threshold is only a number to it. The port
-  draws its shadow map again each frame only if such a shader reads the time or
-  the view.
+  draws its shadow map again each frame only if such a shader, or what moves the
+  vertices, reads the time.
 - **Orientation:** a shader's texture has its first row at v = 0, unlike a
   plain material's. `screen_position` counts from the top left.
 - **`time()`** is the sum of the `deltaTime`s given, this frame's included.
@@ -1130,7 +1132,7 @@ Each step draws something, and has its parity scenes and its tests:
   Apple, and so is a flattened box that is turned. Such a model has no normals.
 - **Not in a `CustomMaterial`:** clearcoat, `textureCoordinateTransform`, choosing
   the uvs of a plain material and swizzles on its slots, and in its shaders `uv3`
-  to `uv7` and the hover state. None of it compiles.
+  to `uv7`, the hover state and a surface's `instance_id`. None of it compiles.
 - **Bumps finer than a pixel** come out as each GPU rounds them.
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.

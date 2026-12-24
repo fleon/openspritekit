@@ -248,16 +248,18 @@ struct RealityFrameTests {
     /// `geometry_instance_id` is which of its mesh's places a part is of, so
     /// those that differ in it can't go together.
     @Test func aModifierIsToldWhichInstanceItIs() throws {
-        let renderer = try renderer(), library = try RuntimeLibrary(["void up() {}"])
+        let renderer = try renderer(), library = try RuntimeLibrary(["void up() {}\nvoid count() { geometry_instance_id(); }"])
         var contents = MeshResource.Contents()
         contents.models = .init([.init(id: "tile", parts: [MeshResource.Part(id: "all", materialIndex: 0).filled()])])
         contents.instances = .init([Float(-0.3), 0, 0.3].enumerated().map { .init(id: "tile \($0.offset)", model: "tile", at: Transform(translation: SIMD3($0.element, 0, 0)).matrix) })
-        let mesh = try MeshResource.generate(from: contents), own = try CustomMaterial(from: SimpleMaterial(), geometryModifier: .init(named: "up", in: library))
+        let mesh = try MeshResource.generate(from: contents), own = try CustomMaterial(from: SimpleMaterial(), geometryModifier: .init(named: "count", in: library))
         let model = add(mesh, own, at: SIMD3(0, 0, 0), to: renderer)
         #expect(try frame(renderer).draws.map(\.counts.y).sorted() == [0, 1, 2] && frame(renderer).batches.count == 3)
         // Nobody else asks.
-        model.model?.materials = [SimpleMaterial()]
-        #expect(try frame(renderer).draws.allSatisfy { $0.counts == SIMD2() } && frame(renderer).batches.count == 1)
+        for other in [try CustomMaterial(from: SimpleMaterial(), geometryModifier: .init(named: "up", in: library)), SimpleMaterial()] as [any Material] {
+            model.model?.materials = [other]
+            #expect(try frame(renderer).draws.allSatisfy { $0.counts == SIMD2() } && frame(renderer).batches.count == 1)
+        }
     }
 
     private func sun(_ shadow: DirectionalLightComponent.Shadow?, from: SIMD3<Float>, in renderer: RealityRenderer) {

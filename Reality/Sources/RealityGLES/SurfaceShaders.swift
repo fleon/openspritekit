@@ -281,7 +281,7 @@ nonisolated extension Shaders {
 
     /// Words that only a geometry modifier has a use for.
     static let modifierWords = Set(modifying.map(\.word).filter { $0.hasPrefix("geometry_set_") } + [
-        "uniforms_world_to_model", "uniforms_normal_to_world", "geometry_vertex_id", "geometry_instance_id", "geometry_model_position_offset", "geometry_world_position_offset",
+        "uniforms_world_to_model", "uniforms_normal_to_world", "geometry_vertex_id", "geometry_model_position_offset", "geometry_world_position_offset",
     ])
 
     /// Who looks: the camera or, in its shadow map, the light, as on Apple.
@@ -456,7 +456,6 @@ nonisolated extension Shaders {
     vec4 uniforms_custom_parameter() { return u_custom; }
     mat4 uniforms_model_to_world() { return port_model; }
     mat4 uniforms_model_to_view() { return port_view * port_model; }
-    mat4 uniforms_world_to_view() { return port_view; }
     mat4 uniforms_view_to_projection() { return port_projection; }
     mat4 uniforms_projection_to_view() { return port_unprojection; }
     vec3 material_constants_base_color_tint() { return u_base.rgb; }
@@ -473,6 +472,7 @@ nonisolated extension Shaders {
     """
 
     private static let accessors = """
+    mat4 uniforms_world_to_view() { return port_view; }
     // From the output's top left, and 1 at the near plane.
     vec4 geometry_screen_position() { return vec4(gl_FragCoord.xy + vec2(u_lightCount.zw), 1.0 - gl_FragCoord.z, 1.0); }
     mediump vec3 surface_base_color() { return port_base; }

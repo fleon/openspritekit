@@ -431,7 +431,7 @@ import SpriteKitShim
             let lacks = detail?.skin?.lacks ?? []
             var counts = surface.modifier != 0 && mesh.counts.indices.contains(index) ? mesh.counts[index] : SIMD2()
             // Copies are counted by themselves.
-            if data != nil { counts.y = 0 }
+            if data != nil || !surface.asksForInstance { counts.y = 0 }
             if mayCast {
                 let copies = surface.isOwn ? data : nil
                 candidates.append(Candidate(

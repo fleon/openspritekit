@@ -138,7 +138,7 @@ final class Stage {
         // Two flags whose vertices a shader of the game's own moves, their
         // surface RealityKit's own.
         let cloth = try Self.cloth(), pole = MeshResource.generateCylinder(height: 3.4, radius: 0.04), wood = Self.plain(SKColor(red: 0.75, green: 0.72, blue: 0.68, alpha: 1), roughness: 0.6)
-        for (x, tint) in [(Float(-4), SKColor(red: 0.95, green: 0.4, blue: 0.3, alpha: 1)), (2.7, SKColor(red: 0.3, green: 0.6, blue: 0.95, alpha: 1))] {
+        for (x, tint) in [(Float(-1.95), SKColor(red: 0.95, green: 0.4, blue: 0.3, alpha: 1)), (0.45, SKColor(red: 0.3, green: 0.6, blue: 0.95, alpha: 1))] {
             var waving = try CustomMaterial(from: Self.plain(tint, roughness: 0.8), geometryModifier: .init(named: "flag", in: library))
             waving.faceCulling = .none
             let flag = ModelEntity(mesh: cloth, materials: [waving]), stand = ModelEntity(mesh: pole, materials: [wood])

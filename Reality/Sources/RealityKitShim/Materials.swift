@@ -153,6 +153,9 @@ final class DrawnSurface: Equatable, Sendable {
     /// Whether only its own shaders know what it hides from a light: which of
     /// it is there, or where.
     let shapesItself: Bool
+    /// Whether it tells its mesh's instances apart, which then can't be drawn
+    /// together.
+    let asksForInstance: Bool
 
     init(_ description: SurfaceDescription) {
         func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
@@ -162,6 +165,7 @@ final class DrawnSurface: Equatable, Sendable {
         state = Int(description.culling.rawValue) << 1 | (description.isToneMapped ? 0 : 1)
         (function, modifier, textures) = (number(description.function), number(description.modifier), number(description.textures))
         isOwn = description.isOwn
+        asksForInstance = description.modifier?.asksForInstance ?? false
         isBlended = description.isBlended
         usesDepth = description.readsDepth && description.writesDepth
         (castsShadow, shapesItself, isGone) = (description.castsShadow, description.hasHoles || modifier != 0, description.isGone)

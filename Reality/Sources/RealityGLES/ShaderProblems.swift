@@ -10,14 +10,14 @@ extension SurfaceFunction {
         case geometry = "geometry modifier"
     }
 
-    /// What it can be, by what it calls of the port's. More than one where it
-    /// calls nothing that tells.
-    package var uses: Set<Use> {
+    /// What it is, by what it calls of the port's: `wanted` if that can be, as
+    /// where it calls nothing that tells a surface shader from a modifier.
+    package func use(as wanted: Use) -> Use {
         let called = words.subtracting(ownNames)
-        if !called.isDisjoint(with: ["post_picture", "post_uv", "post_value", "post_set_color"]) { return [.post] }
-        if !called.isDisjoint(with: Shaders.modifierWords) { return [.geometry] }
+        if !called.isDisjoint(with: ["post_picture", "post_uv", "post_value", "post_set_color"]) { return .post }
+        if !called.isDisjoint(with: Shaders.modifierWords) { return .geometry }
         let isSurface = called.contains { $0.hasPrefix("surface_") } || !called.isDisjoint(with: ["geometry_view_direction", "geometry_tangent", "geometry_screen_position", "uniforms_world_to_view", "discard_fragment", "discard"])
-        return isSurface ? [.surface] : [.surface, .geometry]
+        return !isSurface && wanted == .geometry ? .geometry : .surface
     }
 
     /// What this GPU's compiler says against it, in each of the kinds of

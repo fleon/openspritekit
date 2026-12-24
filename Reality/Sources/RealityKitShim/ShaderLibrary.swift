@@ -86,6 +86,7 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// Whether a shadow may look otherwise a moment later, with nothing changed
     /// but the time.
     package let readsTime: Bool
+    let asksForInstance: Bool
 
     private init(name: String, line: Int, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
@@ -97,6 +98,7 @@ public final class SurfaceFunction: Hashable, Sendable {
         discards = words.contains("discard_fragment") || words.contains("discard")
         setsOpacity = words.contains("surface_set_opacity")
         readsTime = words.contains("uniforms_time")
+        asksForInstance = words.contains("geometry_instance_id")
     }
 
     public static func == (a: SurfaceFunction, b: SurfaceFunction) -> Bool { a === b }

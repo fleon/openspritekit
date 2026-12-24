@@ -131,13 +131,12 @@ struct ShaderCheck {
                 problems.append("\(function.place): the \(function.kind.rawValue) \(function.name) has no twin in GLSL")
                 continue
             }
-            let kinds = twin.function.uses
-            if !kinds.contains(function.kind) { problems.append("\(function.place): \(function.name) is a \(function.kind.rawValue) in Metal and a \((kinds.first ?? .surface).rawValue) in \(twin.file.name)") }
+            let kind = twin.function.use(as: function.kind)
+            if kind != function.kind { problems.append("\(function.place): \(function.name) is a \(function.kind.rawValue) in Metal and a \(kind.rawValue) in \(twin.file.name)") }
         }
         for (name, twin) in twins.sorted(by: { $0.key < $1.key }) {
             if isReadable, named[name] == nil, !excepted.contains(name) { problems.append("\(twin.file.name):\(twin.function.line): \(name) has no twin in Metal") }
-            let kinds = twin.function.uses, kind = named[name]?.kind ?? .surface
-            if let problem = twin.function.problem(as: kinds.contains(kind) ? kind : kinds.first ?? .surface) { problems += said(problem, name, twin.file) }
+            if let problem = twin.function.problem(as: twin.function.use(as: named[name]?.kind ?? .surface)) { problems += said(problem, name, twin.file) }
         }
         return problems
     }
