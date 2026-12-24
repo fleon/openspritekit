@@ -109,7 +109,9 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         var shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         let layer = needsLayer ? layer(shape) : output
         let first = depthIndices(of: frame)
-        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount + first <= Self.mostIndicesInTiles
+        // What fades goes twice.
+        let faded = frame.fades.reduce(0) { $0 + frame.draws[$1.solid].reduce(0) { $0 + $1.indexCount } }
+        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount + first + faded <= Self.mostIndicesInTiles
         var target = target(shape)
 
         // First, as it binds what it sends.
@@ -222,12 +224,17 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 if fade >= 0, !frame.fades[fade].solid.isEmpty {
                     if !reads { glDepthFunc(gl(GL_LEQUAL)) }
                     if !writes { glDepthMask(1) }
+                    Mix.none.set(after: mix, needsLayer: needsLayer)
+                    mix = .none
                     let end = frame.batches[index...].firstIndex { $0.lowerBound >= frame.fades[fade].solid.upperBound } ?? frame.batches.count
                     try drawDepth(of: frame, index..<end, isFade: true, stride: stride, place: place, hasSamples: hasSamples, hasShadows: hasShadows)
                     (program, mesh, bound, culling, reads, writes) = (nil, nil, nil, nil, true, true)
                 }
             }
             let part = fade < 0 ? 1 : frame.fades[fade].opacity
+            // As Apple's: one that lets the background through is blended with
+            // whatever is behind it, once it fades.
+            let isBlended = surface.isBlended || part < 1 && surface.letsBackgroundThrough
             let wanted = try programs.program(kind(of: surface, isFaded: part < 1, hasShadows: hasShadows, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
@@ -235,7 +242,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             }
             if !surface.isPlain {
                 textures.bind(surface, for: wanted, abilities)
-                if surface.isBlended, part < 1 { glUniform1f(wanted.place(of: "u_part"), part) }
+                if isBlended, part < 1 { glUniform1f(wanted.place(of: "u_part"), part) }
             }
             if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
@@ -246,7 +253,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 culling = surface.culling
                 surface.culling.set()
             }
-            let wantedMix = Mix(isCut: hasSamples && surface.isCutOut, isBlended: surface.isBlended, part: part)
+            let wantedMix = Mix(isCut: hasSamples && surface.isCutOut, isBlended: isBlended, part: part)
             if wantedMix != mix {
                 wantedMix.set(after: mix, needsLayer: needsLayer)
                 mix = wantedMix
@@ -280,7 +287,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func kind(of surface: SurfaceDescription, isFaded: Bool, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) -> GLPrograms.Kind {
         guard surface.isPlain else {
             var look = SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, way)
-            look.isFaded = isFaded && surface.isBlended
+            look.isFaded = isFaded && (surface.isBlended || surface.letsBackgroundThrough)
             return .surface(look)
         }
         return surface.shading == .lit ? .lit(hasShadows: hasShadows, way) : .unlit(isToneMapped: surface.isToneMapped, way)

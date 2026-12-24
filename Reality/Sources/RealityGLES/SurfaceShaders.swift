@@ -14,7 +14,7 @@ nonisolated struct SurfaceLook: Hashable {
     var isCutOut = false
     var hasSamples = false
     var letsBackgroundThrough = false
-    /// Whether there is only part of what is blended anyway.
+    /// Whether there is only part of what says itself how much there is.
     var isFaded = false
     var isToneMapped = true
     var hasShadows = false
@@ -414,7 +414,7 @@ nonisolated extension Shaders {
         let start = look.function != nil ? "port_opacity = u_finish.y;" : ""
         if look.isCaster { return "void main() { \(start) \(call) }\n" }
         // A cut-out's says which samples it is in, and isn't kept.
-        let alpha = look.isBlended ? "port_opacity\(look.isFaded ? " * u_part" : "")" : look.letsBackgroundThrough ? "1.0 - port_opacity" : look.hasSamples ? "port_covered" : "float(u_lightCount.y)"
+        let alpha = look.isFaded ? "port_opacity * u_part" : look.isBlended ? "port_opacity" : look.letsBackgroundThrough ? "1.0 - port_opacity" : look.hasSamples ? "port_covered" : "float(u_lightCount.y)"
         guard look.shading == .lit else {
             // The game's own shows what it emits, a plain one its colour.
             let color = look.function != nil ? "port_emissive" : look.isToneMapped ? "port_base" : "port_untone(port_base)"

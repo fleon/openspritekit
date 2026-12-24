@@ -83,6 +83,15 @@ struct RealityFrameTests {
         #expect(try frame(renderer).draws.map { ($0.depth * 10).rounded() } == [103, 100])
     }
 
+    @Test func whatFadesIsBatched() throws {
+        let renderer = try renderer(), meshes = [MeshResource.generateBox(size: 0.1), .generateBox(size: 0.05)], one = Entity(components: OpacityComponent(opacity: 0.5))
+        for index in 0..<60 { one.addChild(ModelEntity(mesh: meshes[index % 2], materials: [SimpleMaterial()])) }
+        renderer.entities.append(one)
+        let frame = try frame(renderer)
+        #expect(frame.batches == [0..<30, 30..<60])
+        #expect(frame.fades.map(\.solid) == [0..<60])
+    }
+
     @Test func whatFadesAsOneStaysTogether() throws {
         let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
         let glass = SimpleMaterial(color: SKColor(red: 1, green: 0, blue: 0, alpha: 0.5), isMetallic: false)

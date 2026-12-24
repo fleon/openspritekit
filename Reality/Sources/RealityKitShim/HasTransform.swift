@@ -117,14 +117,17 @@ extension HasTransform {
         let local = fromReference(referenceEntity)
         let place = local.transform(point: position)
         let away = place - local.transform(point: target)
-        self.position = place
+        // At once: one that is told to move only takes what it was last given.
+        var transform = transform
+        defer { self.transform = transform }
+        transform.translation = place
         guard let z = direction(forward == .negativeZ ? away : -away) else { return }
         // An up along the line of sight says nothing about the roll: the
         // entity's own up stands in, then its back.
-        let turn = simd_float3x3(orientation).columns
+        let turn = simd_float3x3(transform.rotation).columns
         for up in [local.transform(direction: upVector), turn.1, turn.2] {
             guard let up = direction(up), let x = direction(cross(up, z), longerThan: 1e-5) else { continue }
-            orientation = simd_quatf(simd_float3x3(x, cross(z, x), z))
+            transform.rotation = simd_quatf(simd_float3x3(x, cross(z, x), z))
             return
         }
     }

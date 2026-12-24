@@ -254,7 +254,16 @@ extension Entity {
         to target: float4x4, relativeTo referenceEntity: Entity?, duration: TimeInterval, timingFunction: AnimationTimingFunction = .default
     ) -> AnimationPlaybackController {
         guard root.renderer != nil else { return AnimationPlaybackController() }
-        let target = Transform(matrix: fromReference(referenceEntity) * target), from = target.matrix.inverse * (player?.own ?? transform).matrix
+        var target = Transform(matrix: fromReference(referenceEntity) * target)
+        // As Apple's: nothing goes to a scale of 0, which there's no way back
+        // from, but to the least there is.
+        let least = Float.ulpOfOne, size = target.scale
+        if min(size.x.magnitude, size.y.magnitude, size.z.magnitude) < least {
+            func kept(_ size: Float) -> Float { size < 0 ? min(size, -least) : max(size, least) }
+            target.scale = SIMD3(kept(size.x), kept(size.y), kept(size.z))
+            target = Transform(matrix: target.matrix)
+        }
+        let from = target.matrix.inverse * (player?.own ?? transform).matrix
         let way = FromToByAnimation<Transform>(from: Transform(matrix: from), to: .identity, duration: duration, timing: timingFunction, isAdditive: true, bindTarget: .transform)
         guard let clip = try? Clip.lay(out: way) else { return AnimationPlaybackController() }
         let new = AnimationPlaybackController(clip, on: self, transition: 0, layer: 0, isHeld: false, handoff: .compose, target: target)
@@ -349,13 +358,46 @@ extension Entity {
 
     // MARK: A frame
 
+    private static var isUpdating = false
+    /// Whether it left its scene as those who listen were told of a clip.
+    private var hasLeft = false
+
+    /// Entities may have left their scenes: their clips are over at once, and
+    /// they are where their own transforms have them. Or they are back, and
+    /// their clips wait to start again.
+    static func settle() {
+        for player in all {
+            if player.renderer == nil, player.clips.contains(where: { $0.state == .left }), player.entity?.root.renderer != nil {
+                for clip in player.clips where clip.state == .left { clip.state = .waiting }
+            }
+            guard let renderer = player.renderer, let entity = player.entity, entity.root.renderer !== renderer else { continue }
+            if isUpdating {
+                player.restore(entity)
+                player.hasLeft = true
+            } else {
+                player.leave(renderer)
+            }
+        }
+    }
+
     static func update(_ renderer: RealityRenderer, by elapsed: TimeInterval) {
         guard !all.isEmpty else { return }
+        isUpdating = true
+        defer { isUpdating = false }
         for player in all { player.advance(renderer, by: elapsed) }
         for player in all where player.entity == nil && (player.renderer == nil || player.renderer === renderer) { player.endAll() }
         // With those that were played since, by the game as it was told of one.
         for player in all { player.join(renderer) }
-        for player in all where player.renderer === renderer { player.show(renderer) }
+        for player in all where player.renderer === renderer && !player.hasLeft { player.show(renderer) }
+        for player in all where player.hasLeft {
+            player.hasLeft = false
+            // As Apple's: back already, it doesn't start them again.
+            let isBack = player.entity?.root.renderer === renderer, completed = player.clips.filter(\.hasCompleted)
+            player.leave(player.renderer)
+            guard isBack else { continue }
+            for clip in player.clips { (clip.state, clip.now) = (.told, 0) }
+            for clip in completed { player.forget(clip) }
+        }
         all.removeAll { player in
             player.isListed = !player.clips.isEmpty
             return !player.isListed
@@ -374,6 +416,8 @@ extension Entity {
         begin()
         let isEnabled = entity.isEnabledInHierarchy
         for clip in clips {
+            // Taken away by one who heard of the last: the rest is for `leave`.
+            if hasLeft { return }
             if clip.state == .told { forget(clip) }
             guard let content = clip.clip else { continue }
             if clip.isHeldOutside { clip.isHeld = false }
@@ -397,6 +441,9 @@ extension Entity {
                 if clip.before != nil { end(clip, renderer); continue }
             } else if !clip.hasCompleted, isStill ? reached(before) > content.duration : reached(before) >= content.duration {
                 complete(clip, renderer)
+                // As Apple's: one whose entity leaves as it completes starts
+                // again when that is back.
+                if hasLeft { return }
                 if !content.isFilled {
                     clip.clock = before + elapsed * TimeInterval(pace ?? 0)
                     end(clip, renderer)
@@ -453,13 +500,16 @@ extension Entity {
 
     private func complete(_ clip: AnimationPlaybackController, _ renderer: RealityRenderer) {
         clip.hasCompleted = true
+        // Nothing moves it any more, so what the game sets as it hears of it
+        // is seen at once.
+        if let entity, clip.fade == nil, clip.clip?.isFilled == false, !clips.contains(where: { $0 !== clip && $0.clip != nil && !$0.isOver && $0.moved.contains(.transform) }) { restore(entity) }
         if let entity { renderer.tell(AnimationEvents.PlaybackCompleted(playbackController: clip), of: entity) }
     }
 
     private func end(_ clip: AnimationPlaybackController, _ renderer: RealityRenderer) {
         clip.state = .told
         if let entity { renderer.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: entity) }
-        forget(clip)
+        if hasLeft { clip.now = 0 } else { forget(clip) }
     }
 
     private func forget(_ clip: AnimationPlaybackController) {
@@ -482,7 +532,7 @@ extension Entity {
         isApart = false
         (baseTransform, baseJoints, baseOpacity) = (nil, nil, nil)
         for clip in clips {
-            if clip.isFromOutside, !clip.hasBeenSeen, !clip.isOver { continue }
+            if clip.state == .told || clip.isFromOutside && !clip.hasBeenSeen && !clip.isOver { continue }
             let hadStarted = clip.hadStarted
             if clip.isOver, !hadStarted { forget(clip) } else if clip.isOver || clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {
                 clip.state = .left
@@ -599,7 +649,8 @@ extension Entity {
             // As Apple's: of one that was stopped just then, nothing is seen.
             if isApart { (baseTransform, going) = (nil, going.filter { !$0.isStopped }) } else if let bare = isBare(.transform) { baseTransform = bare ? .identity : entity.transform }
         }
-        if let target { own = target }
+        // Under a parent of no size there's nowhere to go.
+        if let target, (target.scale + target.translation).sum().isFinite { own = target }
         var base = baseTransform ?? (isApart ? own : nil) ?? entity.transform
         let taken = pieces(of: .transform, taken: true)
         for piece in taken ?? [] { add(piece, to: &base) }
@@ -610,7 +661,7 @@ extension Entity {
     /// To its own transform, where clips were seen over that.
     private func restore(_ entity: Entity) {
         guard isApart, let own else { return }
-        entity.localTransform = own
+        if entity.localTransform != nil { entity.localTransform = own }
         self.own = nil
     }
 
@@ -631,15 +682,14 @@ extension Entity {
     }
 
     /// The game has set the entity's transform. While it is told to move, that
-    /// is only seen from the next frame on.
+    /// is only seen from the next frame on. One given back to an entity that had
+    /// none is only seen until then.
     func place(_ transform: Transform) -> Bool {
-        guard own != nil else { return false }
+        guard own != nil, entity?.localTransform != nil else { return false }
         own = transform
         return true
     }
 
-    /// The game has taken it away.
-    func displace() { own = nil }
 
     private func showOpacity(on entity: Entity) {
         let taken = pieces(of: .opacity, taken: true), going = pieces(of: .opacity, taken: false), bare = isBare(.opacity)

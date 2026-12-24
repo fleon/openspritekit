@@ -447,7 +447,7 @@ import SpriteKitShim
         }
         let isLarge = draws.count > Self.inOrder
         if isLarge { looks = draws.map(Look.init) }
-        for kind in kinds {
+        func lineUp(_ kind: some Sequence<Int>) {
             for index in kind {
                 if isLarge, draws[index].drawn.usesDepth {
                     add(index)
@@ -458,6 +458,7 @@ import SpriteKitShim
             }
             endRun()
         }
+        for kind in kinds { lineUp(kind) }
         func farthestFirst(_ some: [Int]) -> [Int] { some.sorted { draws[$0].depth != draws[$1].depth ? draws[$0].depth > draws[$1].depth : $0 < $1 } }
         guard !fades.isEmpty else {
             order += farthestFirst(seenThrough)
@@ -472,9 +473,15 @@ import SpriteKitShim
         }
         for one in all.sorted(by: { $0.depth != $1.depth ? $0.depth > $1.depth : $0.index < $1.index }) {
             guard one.fade >= 0 else { order.append(one.index); continue }
-            let solid = faded[one.fade].solid.sorted { (draws[$0].drawn.kind, $0) < (draws[$1].drawn.kind, $1) }
-            fades[one.fade].solid = order.count..<order.count + solid.count
-            order += solid + farthestFirst(faded[one.fade].rest)
+            var solid = faded[one.fade].solid.sorted { (draws[$0].drawn.kind, $0) < (draws[$1].drawn.kind, $1) }[...]
+            let start = order.count
+            while let first = solid.first {
+                let kind = solid.prefix { draws[$0].drawn.kind == draws[first].drawn.kind }
+                lineUp(kind)
+                solid = solid.dropFirst(kind.count)
+            }
+            fades[one.fade].solid = start..<order.count
+            order += farthestFirst(faded[one.fade].rest)
         }
         draws = order.map { draws[$0] }
     }

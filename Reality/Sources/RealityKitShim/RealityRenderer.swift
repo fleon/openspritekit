@@ -30,6 +30,7 @@ public class RealityRenderer {
                 renderer.roots.insert(entity, at: index)
                 index += 1
             }
+            AnimationPlayer.settle()
         }
 
         public mutating func append<S>(contentsOf sequence: S) where S: Sequence, S.Element: Entity { insert(contentsOf: sequence, beforeIndex: endIndex) }
@@ -40,8 +41,8 @@ public class RealityRenderer {
 
         /// The last one takes its place, as on Apple.
         public mutating func remove(at index: Int) {
-            renderer.roots.swapAt(index, renderer.roots.count - 1)
-            renderer.roots.removeLast().renderer = nil
+            renderer.takeRoot(at: index)
+            AnimationPlayer.settle()
         }
 
         public mutating func removeAll() {
@@ -116,6 +117,16 @@ public class RealityRenderer {
     }
 
     fileprivate(set) var roots: [Entity] = []
+
+    @MainActor fileprivate func takeRoot(at index: Int) {
+        roots.swapAt(index, roots.count - 1)
+        roots.removeLast().renderer = nil
+    }
+
+    @MainActor func take(_ root: Entity) {
+        if let index = roots.firstIndex(where: { $0 === root }) { takeRoot(at: index) }
+    }
+
     /// The camera last drawn from, which goes on being used while there is
     /// no other, as Apple's does.
     private var lastCamera: Entity?

@@ -193,7 +193,6 @@ extension Entity {
         public func remove(_ componentType: any Component.Type) {
             if componentType == Transform.self {
                 entity.localTransform = nil
-                entity.player?.displace()
             } else if componentType == ModelComponent.self {
                 entity.modelComponent = nil
             } else if componentType == OpacityComponent.self {
@@ -208,7 +207,6 @@ extension Entity {
         public func removeAll() {
             entity.leavePose()
             entity.localTransform = nil
-            entity.player?.displace()
             entity.modelComponent = nil
             entity.opacityComponent = nil
             entity.otherComponents = [:]
@@ -266,20 +264,20 @@ extension HasHierarchy {
     }
 
     public func removeFromParent(preservingWorldTransform: Bool = false) {
-        guard let parent = parentEntity else { return }
+        guard parentEntity != nil else { return }
         if preservingWorldTransform { transform = Transform(matrix: transformMatrix(relativeTo: nil)) }
-        // Cleared first: the array may hold the last reference to it.
-        parentEntity = nil
-        parent.childEntities.removeAll { $0 === self }
+        leaveHierarchy()
+        AnimationPlayer.settle()
     }
 
-    /// Out of the parent or the renderer that has it.
+    /// Out of the parent or the renderer that has it, on its way to another.
     func leaveHierarchy() {
-        removeFromParent()
-        if let renderer {
-            var roots = renderer.entities
-            roots.remove(self)
+        if let parent = parentEntity {
+            // Cleared first: the array may hold the last reference to it.
+            parentEntity = nil
+            parent.childEntities.removeAll { $0 === self }
         }
+        renderer?.take(self)
     }
 
     fileprivate func insertChild(_ entity: Entity, at index: Int, preservingWorldTransform: Bool) {
@@ -294,6 +292,7 @@ extension HasHierarchy {
         entity.leaveHierarchy()
         childEntities.insert(entity, at: min(index, childEntities.count))
         entity.parentEntity = self
+        AnimationPlayer.settle()
         if let world { entity.setTransformMatrix(world, relativeTo: nil) }
     }
 }

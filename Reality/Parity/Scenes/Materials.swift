@@ -58,7 +58,7 @@ private func corners(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> SIMD4<F
 }
 
 extension ParityScene {
-    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings, frameOfBumps, kindsInOrder, sheetsInOrder, faded, fadedShadows]
+    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings, frameOfBumps, kindsInOrder, sheetsInOrder, faded, fadedHoles, fadedShadows]
 
     /// Each of a plain material's textures, on a ball and a square.
     static let textures = ParityScene(name: "textures", width: 320, height: 160) { renderer in
@@ -668,6 +668,29 @@ extension ParityScene {
                 (material.blending, material.writesDepth) = (.transparent(opacity: 0.6), false)
                 renderer.add(.generatePlane(width: x == 0 ? 0.6 : 5.6, height: x == 0 ? 0.3 : 0.12), [material], at: V3(1 + way * x, -1.7 - Float(index) * 0.35, z))
             }
+        }
+    }
+
+    /// Cut-outs whose samples their alpha picks, one after another, fading or
+    /// not; and an opaque shader of the game's own that says how much there is.
+    static let fadedHoles = ParityScene(name: "faded-holes", width: 320, height: 128) { renderer in
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        renderer.orthographic(from: V3(0, 0, 10), height: 2)
+        renderer.sun(from: V3(-3, 5, 6), lux: 1200)
+        renderer.add(.generatePlane(width: 4.8, height: 0.3), [UnlitMaterial(color: color(0.1, 0.1, 0.4))], at: V3(0, 0, -3))
+        let soft = try texture(16, 16) { x, y in
+            let d = SIMD2(Float(x) - 7.5, Float(y) - 7.5)
+            return SIMD4(0.4 + Float(x) / 30, 0.7, 0.2 + Float(y) / 30, max(0, 1 - (d.x * d.x + d.y * d.y).squareRoot() / 9))
+        }
+        var leaf = PBR()
+        leaf.baseColor = .init(texture: .init(soft))
+        leaf.roughness = 0.6
+        leaf.opacityThreshold = 0.3
+        let square = MeshResource.generatePlane(width: 0.7, height: 0.7), clay = surface(color(0.85, 0.5, 0.3), roughness: 0.4)
+        let own = try ShaderPairs.material("fading") { $0.baseColor.tint = color(0.3, 0.4, 0.9) }
+        for (index, (material, opacity)) in ([(leaf, 1), (leaf, 0.6), (leaf, 0.8), (clay, 0.6), (leaf, 0.4), (own, 1), (own, 0.6), (clay, 0.8), (own, 0.3), (leaf, 0.6)] as [(any Material, Float)]).enumerated() {
+            let model = renderer.add(square, [material], at: V3(Float(index % 5) * 0.95 - 1.9, index < 5 ? 0.45 : -0.45, Float(index) * 0.1))
+            if opacity < 1 { model.components.set(OpacityComponent(opacity: opacity)) }
         }
     }
 

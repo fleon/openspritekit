@@ -350,6 +350,8 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   behind them all. Its highlights fade with it. Opacities multiply down the
   hierarchy, and each entity with one of its own is a thing by itself. It is
   drawn among what is seen through, by the middle of the box around all of it.
+  A shader of the game's own that sets an opacity on something opaque, which
+  otherwise shows the background through, then shows what is behind it too.
   Its shadow doesn't fade, until an opacity of 0 takes both away. What fades is
   drawn twice, first for its depth.
 - **Tone mapping** runs once a pixel's samples are resolved, on what was
@@ -575,8 +577,10 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   and `by`, it starts `by` before `to`.
 - **`move(to:relativeTo:duration:)`** sets the entity's own transform to the
   target on the next update, and shows it getting there. So `stop()` jumps to the
-  target; a transform set meanwhile moves the target, and only shows on the next
-  update; and in no scene it does nothing at all.
+  target, as does taking the entity out of its scene; a transform set meanwhile
+  moves the target, and only shows on the next update, so of two properties set
+  one after the other only the second counts: set `transform` once. In no scene
+  a move does nothing at all.
 - **Don't fade a move out, nor move an entity while a clip moves it.** After
   `stop(blendOutDuration:)` on a move, or a move begun during a clip that moves
   the same entity, Apple's leaves the entity where it is seen: its transform can
@@ -586,6 +590,8 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   a quarter of a second before that, and it is over at its start.
 - **Two that overlap in an `AnimationGroup`** and move the same thing fade from
   one to the other over the time they share.
+- **Taken out of its scene as a clip completes,** an entity plays that clip again
+  when it is back, unless it is told to `stopAllAnimations()` as it goes.
 - **Disabling an entity,** or taking it out of the scene, starts its clips again
   from 0 when it is back. A paused one is lost when its entity is taken out.
   One paused while its entity is in no scene, `startsPaused` too, plays once it is

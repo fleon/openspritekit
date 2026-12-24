@@ -480,6 +480,107 @@ import simd
             stage.move(to: place(50), for: 0.5)
             try stage.steps(6) { if $0 == 3 { stage.entity.components.remove(Transform.self) } }
         },
+        "moved, its transform back": { stage in
+            stage.move(to: place(50), for: 0.5)
+            try stage.steps(10) { step in
+                if step == 2 { stage.entity.components.remove(Transform.self) }
+                if step == 4 {
+                    stage.entity.components.set(place(20, 0.5, 2))
+                    stage.note()
+                }
+            }
+        },
+        "moved to no size and back": { stage in
+            stage.move(to: place(20, 0.5, 0), for: 0.25)
+            try stage.steps(6)
+            stage.move(to: place(0, 1, 2), for: 0.25)
+            try stage.steps(6)
+        },
+        "moved, facing": { stage in
+            stage.move(to: place(50), for: 0.5)
+            try stage.steps(10) { if $0 == 3 { stage.entity.look(at: V3(30, 5, 0), from: V3(30, 0, 0), relativeTo: nil) } }
+        },
+        "moved, away and placed": { stage in
+            for isBack in [false, true] {
+                stage.move(to: place(20, 0.5, 2), for: 0.5)
+                try stage.steps(8) { step in
+                    guard step == 3 else { return }
+                    stage.entity.position.y = 3
+                    stage.renderer.entities.remove(stage.entity)
+                    stage.note()
+                    stage.entity.position.x = 40
+                    stage.entity.scale = V3(3, 3, 3)
+                    stage.note()
+                    if isBack { stage.renderer.entities.append(stage.entity) }
+                }
+                if !isBack { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "to other parents": { stage in
+            let parents = [Entity(), Entity()]
+            (parents[0].position.y, parents[1].position.y) = (1, 2)
+            stage.renderer.entities.append(contentsOf: parents)
+            for isMoved in [true, false] {
+                if isMoved { stage.move(to: place(20, 0.5, 2), for: 1) } else { stage.play(try walk()) }
+                try stage.steps(20) { step in
+                    switch step {
+                    case 2: parents[0].addChild(stage.entity)
+                    case 4: parents[1].addChild(stage.entity, preservingWorldTransform: true)
+                    case 6: stage.renderer.entities.append(stage.entity)
+                    case 8: parents[0].addChild(stage.entity)
+                    case 10:
+                        stage.entity.removeFromParent()
+                        stage.note()
+                        parents[1].addChild(stage.entity)
+                    case 12:
+                        stage.renderer.entities.remove(parents[1])
+                        stage.note()
+                    case 14: stage.renderer.entities.append(parents[1])
+                    default: return
+                    }
+                    stage.note()
+                }
+            }
+        },
+        "taken away on hearing of it": { stage in
+            for isMoved in [true, false] {
+                for event in 0..<3 {
+                    for (isBack, isPlaced) in [(false, false), (true, false), (false, true)] {
+                        if isMoved { stage.move(to: place(20, 0.5, 2), for: 0.125) } else { stage.play(try walk(count: 3)) }
+                        var isDone = false
+                        @MainActor func hear() {
+                            guard !isDone else { return }
+                            isDone = true
+                            stage.renderer.entities.remove(stage.entity)
+                            if isPlaced { stage.entity.position.x = 60 }
+                            stage.write(stage.entity.transform)
+                            if isBack { stage.renderer.entities.append(stage.entity) }
+                        }
+                        let subscription: Any = switch event {
+                        case 0: stage.renderer.subscribe(to: AnimationEvents.PlaybackStarted.self) { _ in hear() }
+                        case 1: stage.renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { _ in hear() }
+                        default: stage.renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { _ in hear() }
+                        }
+                        try stage.steps(8)
+                        if !isBack { stage.renderer.entities.append(stage.entity) }
+                        try stage.steps(8)
+                        withExtendedLifetime(subscription) {}
+                        stage.entity.stopAllAnimations()
+                        try stage.steps(1)
+                        stage.entity.transform = place(0)
+                    }
+                }
+            }
+        },
+        "placed on hearing of the end": { stage in
+            stage.move(to: place(20), for: 0.125)
+            let subscription = stage.renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { _ in
+                stage.entity.position.x = 60
+                stage.write(stage.entity.transform)
+            }
+            try stage.steps(6)
+            withExtendedLifetime(subscription) {}
+        },
         "copied as it moves": { stage in
             stage.move(to: place(50), for: 0.5)
             try stage.steps(3)
