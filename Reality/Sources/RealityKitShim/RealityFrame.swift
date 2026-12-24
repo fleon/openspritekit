@@ -63,9 +63,6 @@ import SpriteKitShim
         package var pose = -1
         /// Which values a posed one's shader reads its posed place for.
         package var lacks: LackingValues = []
-        /// Which local lights reach it: how many, and 256 times where they begin
-        /// in `nearby`, in fours.
-        package var near = 0
         /// Copies counted.
         package var indexCount: Int { part.indexCount * (instances?.drawnCount ?? 1) }
     }
@@ -143,7 +140,13 @@ import SpriteKitShim
     /// Whether there are any, in view or not: then the shaders that look for
     /// them are used, rather than all change as one comes into view.
     public var hasLocalLights = false
-    /// Runs of them for draws, each beginning at a multiple of four.
+    /// The picture in squares, for each pixel to go through few of them: how many
+    /// pixels wide, how many side by side and, row by row from the top, which
+    /// lights may reach what is in each: how many, and 256 times where they
+    /// begin in `nearby`.
+    package var tile = 0
+    package var tilesAcross = 0
+    package var tiles: [UInt32] = []
     package var nearby: [UInt8] = []
     public var shadows: [Shadow] = []
     public var placements: [Placement] = []
@@ -180,14 +183,6 @@ import SpriteKitShim
         var shadow: SpotLightComponent.Shadow
     }
 
-    /// What costs time to note, and so is only if the last frame wanted it.
-    struct Expected {
-        /// What may cast a shadow, if a light asks for one.
-        var shadows = false
-        /// The box round each draw, if there are local lights.
-        var lights = false
-    }
-
     /// What a draw is sorted by, in numbers alone: going over thousands of
     /// whole ones costs a phone far more.
     private struct Look: Hashable {
@@ -217,16 +212,15 @@ import SpriteKitShim
     private var candidates: [Candidate] = []
     private var lamps: [Lamp] = []
     private var spotLamps: [SpotLamp] = []
-    /// Round each draw's part, in the order they are found in. Empty for one
-    /// that may be anywhere.
-    private var boxes: [BoundingBox] = []
-    private var expected: Expected
-    /// What the next frame is to expect.
-    private(set) var wanted = Expected()
+    /// Whether what may cast a shadow is noted, which costs time.
+    private var isGathering: Bool
+    /// Whether a light asks for a shadow, and so whether the next frame is to
+    /// expect some.
+    private(set) var hasShadowLights = false
 
-    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, time: Float, expected: Expected) {
+    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, time: Float, expectsShadows: Bool) {
         self.time = time
-        self.expected = expected
+        isGathering = expectsShadows
         func pixels(_ part: Double, of whole: Int) -> Int { Int((part * Double(whole)).rounded()) }
         viewport = (
             pixels(relative.originX, of: width), pixels(relative.originY, of: height),
@@ -247,23 +241,22 @@ import SpriteKitShim
         projection = Self.projection(of: camera, aspect: Float(viewport.width) / Float(viewport.height))
         let view = View(frustum: Frustum(viewProjection), eye: cameraPosition, forward: -place.columns.2.xyz)
         for root in roots { add(root, at: .identity, view) }
-        wanted = Expected(shadows: !lamps.isEmpty || !spotLamps.isEmpty, lights: !localLights.isEmpty)
-        if wanted.shadows && !expected.shadows || wanted.lights && !expected.lights {
-            // The first since the last frame: once more, with an eye to what
-            // casts them and to where all is.
-            self.expected = wanted
-            (lights, localLights, placements, joints, draws, fades, lamps, spotLamps, candidates, boxes) = ([], [], [], [], [], [], [], [], [], [])
+        hasShadowLights = !lamps.isEmpty || !spotLamps.isEmpty
+        if hasShadowLights, !isGathering {
+            // The first shadow since the last frame: once more, with an eye to
+            // what casts it.
+            isGathering = true
+            (lights, localLights, placements, joints, draws, fades, lamps, spotLamps) = ([], [], [], [], [], [], [], [])
             for root in roots { add(root, at: .identity, view) }
         }
         for lamp in lamps { addShadow(of: lamp, camera, at: place) }
         for lamp in spotLamps.prefix(max(0, Self.maximumShadows - lamps.count)) { addShadow(of: lamp, seenIn: view.frustum) }
         hasLocalLights = !localLights.isEmpty
-        if hasLocalLights { findNearby(in: view) }
+        if hasLocalLights { spreadLights(in: view) }
         sort()
         batches = Self.batches(of: draws.count) { draws[$0].isAlike(draws[$1]) }
         lamps = []
         spotLamps = []
-        boxes = []
         candidates = []
         looks = []
     }
@@ -319,7 +312,7 @@ import SpriteKitShim
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
         // Most carry a model and no more.
         guard entity.hasOtherComponents else {
-            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: expected.shadows, view, opacity) }
+            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view, opacity) }
             for child in entity.childEntities { add(child, at: world, view, opacity) }
             return
         }
@@ -346,7 +339,7 @@ import SpriteKitShim
             }
         }
         if let model = entity.modelComponent {
-            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: expected.shadows && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity)
+            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity)
         }
         for child in entity.childEntities { add(child, at: world, view, opacity) }
     }
@@ -436,7 +429,6 @@ import SpriteKitShim
             }
             guard isSeen else { continue }
             let away = placed.center - view.eye, depth = surface.isBlended ? length(away) : dot(away, view.forward)
-            if expected.lights { boxes.append(surface.description.shading == .lit ? isAnywhere ? .empty : placed : Self.unlit) }
             // A place that isn't a number would leave the others unsorted.
             draws.append(Draw(
                 placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, pose: pose, lacks: lacks
@@ -598,10 +590,9 @@ extension RealityFrame {
     /// The most that light one picture, of those that reach what it shows.
     /// Apple's has no such end.
     public nonisolated static let maximumLocalLights = 255
+    package nonisolated static let maximumTiles = 1024
     /// How many places `nearby` has.
-    package nonisolated static let maximumNearby = 16384
-    /// In place of a box: no light reaches it.
-    private static let unlit = BoundingBox(min: SIMD3(repeating: .nan), max: SIMD3(repeating: .nan))
+    package nonisolated static let maximumNearby = 12288
 
     /// Whether it gives any light.
     @discardableResult private mutating func add(_ light: LocalLight) -> Bool {
@@ -612,50 +603,93 @@ extension RealityFrame {
         return true
     }
 
-    /// Leaves out the lights that reach nothing in view, and notes which reach
-    /// each draw.
-    private mutating func findNearby(in view: View) {
-        var kept = localLights.filter { light in
-            let reach = SIMD3(repeating: light.radius)
-            return !light.radius.isFinite || view.frustum.mayShow(BoundingBox(min: light.place - reach, max: light.place + reach))
+    /// Leaves out the lights that reach nothing in view, and notes for each part
+    /// of the picture which may reach what is there.
+    private mutating func spreadLights(in view: View) {
+        let size = SIMD2(Float(viewport.width), Float(viewport.height))
+        var kept = localLights.compactMap { light -> (light: LocalLight, low: SIMD2<Float>, high: SIMD2<Float>)? in
+            let ball = light.ball
+            guard !ball.radius.isFinite || view.frustum.mayShow(BoundingBox(min: ball.middle - ball.radius, max: ball.middle + ball.radius)) else { return nil }
+            // A pixel more, for one that is a little in is shaded in its middle.
+            let (low, high) = span(ball.middle, ball.radius), top = (1 - high.y) / 2 * size.y - 1, bottom = (1 - low.y) / 2 * size.y + 1
+            let (left, right) = ((low.x + 1) / 2 * size.x - 1, (high.x + 1) / 2 * size.x + 1)
+            guard right >= 0, bottom >= 0, left < size.x, top < size.y else { return nil }
+            return (light, SIMD2(max(left, 0), max(top, 0)), SIMD2(min(right, size.x - 1), min(bottom, size.y - 1)))
         }
         if kept.count > Self.maximumLocalLights {
             // Those that are brightest from the eye, in their order.
-            let bright = kept.map { $0.color.max() / max(dot($0.place - view.eye, $0.place - view.eye), 1e-4) }
+            let bright = kept.map { $0.light.color.max() / max(dot($0.light.place - view.eye, $0.light.place - view.eye), 1e-4) }
             kept = bright.indices.sorted { bright[$0] > bright[$1] }.prefix(Self.maximumLocalLights).sorted().map { kept[$0] }
         }
-        localLights = kept
+        localLights = kept.map(\.light)
         guard !kept.isEmpty else { return }
-        var known: [[UInt8]: Int] = [:], reaching: [UInt8] = []
-        for index in draws.indices {
-            let box = boxes[index]
-            guard !box.min.x.isNaN else { continue }
-            reaching.removeAll(keepingCapacity: true)
-            let middle = box.center, size = box.boundingRadius
-            for (number, light) in kept.enumerated() where box.isEmpty || light.mayReach(box, middle: middle, size: size) { reaching.append(UInt8(number)) }
-            guard !reaching.isEmpty else { continue }
-            if let near = known[reaching] { draws[index].near = near; continue }
-            // With no room for more, as many as there is room for.
-            let count = min(reaching.count, Self.maximumNearby - nearby.count)
-            let near = ((nearby.count / 4) << 8) | count
-            known[reaching] = near
-            draws[index].near = near
-            nearby += reaching.prefix(count)
-            nearby += [UInt8](repeating: 0, count: -nearby.count & 3)
+        let most = Int(Float(Self.maximumTiles).squareRoot())
+        tile = max(8, (max(viewport.width, viewport.height) + most - 1) / most)
+        // Wider ones, should there be too many different runs.
+        while !spread(kept.map { ($0.low, $0.high) }) { tile *= 2 }
+    }
+
+    /// Whether there was room for it.
+    private mutating func spread(_ spans: [(low: SIMD2<Float>, high: SIMD2<Float>)]) -> Bool {
+        tilesAcross = (viewport.width + tile - 1) / tile
+        // A bit for each light.
+        var reaching = [SIMD4<UInt64>](repeating: SIMD4(), count: tilesAcross * ((viewport.height + tile - 1) / tile))
+        for (number, span) in spans.enumerated() {
+            let bit = UInt64(1) << UInt64(number & 63)
+            for row in Int(span.low.y) / tile...Int(span.high.y) / tile {
+                for column in Int(span.low.x) / tile...Int(span.high.x) / tile { reaching[row * tilesAcross + column][number >> 6] |= bit }
+            }
         }
+        var known: [SIMD4<UInt64>: UInt32] = [SIMD4(): 0]
+        tiles = []
+        nearby = []
+        tiles.reserveCapacity(reaching.count)
+        for lights in reaching {
+            if let run = known[lights] { tiles.append(run); continue }
+            let first = nearby.count
+            for part in 0..<4 {
+                var bits = lights[part]
+                while bits != 0 {
+                    nearby.append(UInt8(part * 64 + bits.trailingZeroBitCount))
+                    bits &= bits - 1
+                }
+            }
+            guard nearby.count <= Self.maximumNearby else { return false }
+            let run = UInt32((first << 8) + (nearby.count - first))
+            known[lights] = run
+            tiles.append(run)
+        }
+        return true
+    }
+
+    /// From where to where a ball is seen, from −1 to 1 across the picture and up it.
+    private func span(_ middle: SIMD3<Float>, _ radius: Float) -> (low: SIMD2<Float>, high: SIMD2<Float>) {
+        let everywhere = (low: SIMD2<Float>(-1, -1), high: SIMD2<Float>(1, 1))
+        guard radius.isFinite else { return everywhere }
+        let seen = view.transform(point: middle), scale = SIMD2(projection.columns.0.x, projection.columns.1.y)
+        if projection.columns.2.w == 0 { return (SIMD2(seen.x - radius, seen.y - radius) * scale, SIMD2(seen.x + radius, seen.y + radius) * scale) }
+        var (low, high) = everywhere
+        let depth = -seen.z
+        for axis in 0..<2 {
+            // By the two lines from the eye that touch it; one that goes
+            // behind the eye doesn't bound it.
+            let off = seen[axis], touch = off * off + depth * depth - radius * radius
+            guard touch > 0 else { continue }
+            let along = touch.squareRoot(), (lower, upper) = (depth * along + off * radius, depth * along - off * radius)
+            if lower > 0 { low[axis] = max(-1, (off * along - depth * radius) / lower * scale[axis]) }
+            if upper > 0 { high[axis] = min(1, (off * along + depth * radius) / upper * scale[axis]) }
+        }
+        return (low, high)
     }
 }
 
 extension RealityFrame.LocalLight {
-    /// False only if none of it gets to the box, of this middle and half this
-    /// size across its corners.
-    fileprivate func mayReach(_ box: BoundingBox, middle: SIMD3<Float>, size: Float) -> Bool {
-        guard box.distanceSquared(toPoint: place) < radius * radius else { return false }
-        // The ball round the box, against a cone that isn't wider than half
-        // of all there is.
-        guard direction != SIMD3(), outer > 0 else { return true }
-        let way = middle - place, along = -dot(way, direction), across = max(0, dot(way, way) - along * along).squareRoot()
-        return outer * across - (1 - outer * outer).squareRoot() * along <= size
+    /// The ball round all it reaches.
+    fileprivate var ball: (middle: SIMD3<Float>, radius: Float) {
+        guard direction != SIMD3(), outer > 0, radius.isFinite else { return (place, radius) }
+        // Through a narrow cone's tip and rim, or as wide as a wide one's.
+        if outer * outer > 0.5 { return (place - direction * (radius / (2 * outer)), radius / (2 * outer)) }
+        return (place - direction * (radius * outer), radius * (1 - outer * outer).squareRoot())
     }
 }
 

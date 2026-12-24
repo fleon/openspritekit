@@ -67,7 +67,7 @@ final class GLProgram {
 /// The programs the port draws with, each built when it is first wanted.
 final class GLPrograms {
     enum Kind: Hashable {
-        case lit(hasShadows: Bool, Shaders.Way)
+        case lit(Shaders.Lights, Shaders.Way)
         case unlit(isToneMapped: Bool, Shaders.Way)
         /// One with textures, or a shader of the game's own.
         case surface(SurfaceLook)
@@ -87,7 +87,7 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case let .lit(hasShadows, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(hasShadows: hasShadows, way))
+        case let .lit(lights, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(lights))
         case let .unlit(isToneMapped, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
@@ -118,7 +118,7 @@ final class GLPrograms {
         } catch {
             guard let function = look.function else { throw error }
             print("Shaders: \(function.name): \(error)")
-            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended, readsNear: look.way.readsNear))
+            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }
 }

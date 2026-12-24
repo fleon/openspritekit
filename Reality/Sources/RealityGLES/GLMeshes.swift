@@ -152,10 +152,9 @@ final class GLMesh {
                 glEnableVertexAttribArray(location)
                 glVertexAttribDivisor(location, 1)
             }
-            // Of the columns' fourth numbers only the first two say anything:
-            // where a copy's joints begin, and which lights reach it
-            // (`RealityFrame.world`).
-            glVertexAttribPointer(location, column < 2 ? 4 : 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
+            // Of a column's four numbers only the first's last says anything:
+            // where a copy's joints begin (`RealityFrame.world`).
+            glVertexAttribPointer(location, column == 0 ? 4 : 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
         }
         self.instances = instances
     }

@@ -17,18 +17,18 @@ nonisolated struct SurfaceLook: Hashable {
     /// Whether there is only part of what says itself how much there is.
     var isFaded = false
     var isToneMapped = true
-    var hasShadows = false
+    var lights = Shaders.Lights()
     /// Whether it only leaves its holes in a shadow map.
     var isCaster = false
     var way: Shaders.Way
 
-    init(_ surface: SurfaceDescription, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) {
+    init(_ surface: SurfaceDescription, _ lights: Shaders.Lights, hasSamples: Bool, _ way: Shaders.Way) {
         self.way = way
         shading = surface.shading
         function = surface.function
         isBlended = surface.isBlended
         letsBackgroundThrough = surface.letsBackgroundThrough
-        self.hasShadows = hasShadows && surface.shading == .lit
+        if surface.shading == .lit { self.lights = lights }
         guard function == nil else { return }
         slots = surface.textures?.entries.reduce(0) { $0 | 1 << $1.slot.rawValue } ?? 0
         isCutOut = surface.isCutOut
@@ -37,7 +37,7 @@ nonisolated struct SurfaceLook: Hashable {
     }
 
     init(caster surface: SurfaceDescription, _ way: Shaders.Way) {
-        self.init(surface, hasShadows: false, hasSamples: false, way)
+        self.init(surface, .init(), hasSamples: false, way)
         isBlended = false
         letsBackgroundThrough = false
         isCaster = true
@@ -169,7 +169,7 @@ nonisolated extension Shaders {
 
     static func surfaceVertex(_ look: SurfaceLook) -> String {
         let asked = asked(look), attributes = Set(asked.compactMap(\.attribute).flatMap { $0.split(separator: "\n") }).sorted()
-        return header + blocks(readsNear: look.way.readsNear) + placing(look.way) + """
+        return header + blocks + placing(look.way) + """
         \(attributes.joined(separator: "\n"))
         \(asked.map { "\(interface("out", $0))" }.joined(separator: "\n"))
         \(look.isCaster ? "uniform mat4 u_place;" : "invariant gl_Position;")
@@ -177,7 +177,6 @@ nonisolated extension Shaders {
             port_ready();
             vec4 stood = port_stood(port_posed(a_position)), world = u_world * stood;
             \(asked.map(\.code).joined(separator: "\n    "))
-            port_say();
             gl_Position = \(look.isCaster ? "u_place * stood" : "u_viewProjection * world");
         }
         """
@@ -186,7 +185,7 @@ nonisolated extension Shaders {
     static func surfaceFragment(_ look: SurfaceLook) -> String {
         let words = surfaceWords(look), isLit = look.shading == .lit
         let slots = TextureSlot.allCases.filter { look.function == nil ? look.has($0) : words.contains("textures_\($0.name)") }
-        var text = header + blocks(readsNear: look.way.readsNear) + nearby(look.way) + asked(look).map { interface("in", $0) + "\n" }.joined()
+        var text = header + blocks + asked(look).map { interface("in", $0) + "\n" }.joined()
         text += slots.map { "uniform \($0 == .custom ? "highp " : "")sampler2D textures_\($0.name);\n" }.joined()
         text += """
         // Zero has no direction, and stays zero.
@@ -201,8 +200,8 @@ nonisolated extension Shaders {
         text += geometry.filter { words.contains($0.word) }.map { $0.code + "\n" }.joined()
         if !look.isCaster {
             if !look.isToneMapped { text += tone }
-            if look.hasShadows { text += shadow(hasSpots: look.way.readsNear) }
-            if isLit { text += lighting(hasShadows: look.hasShadows, readsNear: look.way.readsNear) }
+            if look.lights.haveShadows { text += shadow(hasSpots: look.lights.areLocal) }
+            if isLit { text += lighting(look.lights) }
         }
         if let function = look.function {
             // The game's comes last, so that no macro of its own reaches the
@@ -405,7 +404,7 @@ nonisolated extension Shaders {
 
     /// For a surface whose own shader doesn't compile: what a part with no
     /// material shows.
-    static func missingFragment(isBlended: Bool, readsNear: Bool) -> String { header + blocks(readsNear: readsNear) + """
+    static func missingFragment(isBlended: Bool) -> String { header + blocks + """
     out vec4 o_color;
     void main() { o_color = vec4(1.0, 0.0, 1.0, \(isBlended ? "1.0" : "float(u_lightCount.y)")); }
     """ }

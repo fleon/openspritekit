@@ -53,18 +53,17 @@ extension GLProgram {
 }
 
 extension RealityFrame {
-    /// Where something of a run stands and, in numbers that say nothing else,
-    /// where its joints begin and which lights reach it.
-    func world(_ placement: Int, pose: Int, near: Int = 0) -> float4x4 {
+    /// Where something of a run stands and, in a number that says nothing
+    /// else, where its joints begin.
+    func world(_ placement: Int, pose: Int) -> float4x4 {
         var world = placements[placement].world
         if pose >= 0 { world.columns.0.w = Float(pose) }
-        world.columns.1.w = Float(near)
         return world
     }
 }
 
 extension LowLevelMesh {
     /// How something of it is to be drawn, as a pose has it or not.
-    func way(isInstanced: Bool, pose: Int, _ lacks: LackingValues, readsNear: Bool = false) -> Shaders.Way { .init(isInstanced: isInstanced, joints: pose < 0 ? 0 : skin?.perVertex ?? 0, lacks: lacks, readsNear: readsNear) }
+    func way(isInstanced: Bool, pose: Int, _ lacks: LackingValues) -> Shaders.Way { .init(isInstanced: isInstanced, joints: pose < 0 ? 0 : skin?.perVertex ?? 0, lacks: lacks) }
 }
 #endif

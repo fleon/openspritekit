@@ -317,35 +317,80 @@ struct RealityFrameTests {
         return light
     }
 
-    /// The numbers of the lights that reach each draw, by where it is.
-    private func reaching(_ frame: RealityFrame) -> [Float: [UInt8]] {
-        Dictionary(uniqueKeysWithValues: frame.draws.map { draw in
-            let first = (draw.near >> 8) * 4
-            return (frame.placements[draw.placement].world.columns.3.x, Array(frame.nearby[first..<(first + (draw.near & 255))]))
-        })
+    /// The lights a pixel that shows this place goes through. Nil if none does.
+    private func reaching(_ place: SIMD3<Float>, _ frame: RealityFrame) -> [Int]? {
+        let at = frame.viewProjection * SIMD4(place, 1), flat = at.xyz / at.w
+        guard at.w > 0, abs(flat.x) < 1, abs(flat.y) < 1, abs(flat.z) < 1 else { return nil }
+        let column = Int((flat.x + 1) / 2 * Float(frame.viewport.width)) / frame.tile, row = Int((1 - flat.y) / 2 * Float(frame.viewport.height)) / frame.tile
+        let run = Int(frame.tiles[row * frame.tilesAcross + column])
+        return frame.nearby[(run >> 8)..<((run >> 8) + (run & 255))].map(Int.init)
     }
 
-    @Test func givesEachDrawTheLightsThatReachIt() throws {
-        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
-        for x in [Float(-0.9), -0.4, 0, 0.4, 0.9] { _ = add(box, SimpleMaterial(), at: SIMD3(x, 0, 0), to: renderer) }
-        _ = add(box, UnlitMaterial(color: .red), at: SIMD3(0.1, 0, 0), to: renderer)
+    @Test func givesEachPartOfThePictureItsLights() throws {
+        let renderer = try renderer()
         #expect(try !frame(renderer).hasLocalLights)
-        // Six over the left of it, one over all, and one out of view between.
-        for _ in 0..<3 { _ = point(0.6, at: SIMD3(-0.9, 0, 0), in: renderer) }
+        for _ in 0..<6 { _ = point(0.3, at: SIMD3(-0.6, 0.5, 0), in: renderer) }
         _ = point(at: SIMD3(-9, 0, 0), in: renderer)
-        for _ in 0..<3 { _ = point(0.6, at: SIMD3(-0.9, 0, 0), in: renderer) }
         let wide = point(.infinity, at: SIMD3(0, 50, 0), in: renderer)
-        // As the first frame with them has it, and as the next.
-        for _ in 0..<2 {
-            let frame = try frame(renderer)
-            #expect(frame.localLights.count == 7 && frame.hasLocalLights && frame.nearby.count == 12)
-            #expect(reaching(frame) == [-0.9: [0, 1, 2, 3, 4, 5, 6], -0.4: [0, 1, 2, 3, 4, 5, 6], 0: [6], 0.4: [6], 0.9: [6], 0.1: []])
-        }
+        let lit = try frame(renderer)
+        #expect(lit.localLights.count == 7 && lit.hasLocalLights && lit.nearby.count == 8 && lit.tile == 8 && lit.tiles.count == 13 * 13)
+        #expect(reaching(SIMD3(-0.6, 0.5, 0), lit) == [0, 1, 2, 3, 4, 5, 6])
+        #expect(reaching(SIMD3(-0.6, -0.5, 0), lit) == [6])
         // Out of view they still count for which shaders are used.
         renderer.entities.remove(at: try #require(renderer.entities.firstIndex { $0 === wide }))
-        for index in renderer.entities.indices.reversed() where renderer.entities[index] is PointLight && renderer.entities[index].position.x == -0.9 { renderer.entities.remove(at: index) }
-        let frame = try frame(renderer)
-        #expect(frame.hasLocalLights && frame.localLights.isEmpty && frame.nearby.isEmpty)
+        for index in renderer.entities.indices.reversed() where renderer.entities[index] is PointLight && renderer.entities[index].position.x == -0.6 { renderer.entities.remove(at: index) }
+        let dark = try frame(renderer)
+        #expect(dark.hasLocalLights && dark.localLights.isEmpty && dark.nearby.isEmpty)
+    }
+
+    /// Whatever a light reaches is in a part of the picture that has it, and it
+    /// isn't in every part.
+    @Test(arguments: [false, true]) func missesNoLight(isPerspective: Bool) throws {
+        var random = SystemRandomNumberGenerator(), checked = 0, had = 0, all = 0
+        func next(_ range: ClosedRange<Float>) -> Float { .random(in: range, using: &random) }
+        func way() -> SIMD3<Float> {
+            while true {
+                let v = SIMD3(next(-1...1), next(-1...1), next(-1...1))
+                if dot(v, v) < 1, dot(v, v) > 0.01 { return v / dot(v, v).squareRoot() }
+            }
+        }
+        for _ in 0..<150 {
+            let renderer = try renderer(), camera = try #require(renderer.activeCamera)
+            if isPerspective {
+                camera.components.remove(OrthographicCameraComponent.self)
+                camera.components.set(PerspectiveCameraComponent(near: 0.1, far: 40, fieldOfViewInDegrees: next(20...110)))
+            } else { camera.components[OrthographicCameraComponent.self]?.scale = 5 }
+            camera.look(at: SIMD3(next(-3...3), 0, 0), from: SIMD3(next(-5...5), next(1...8), next(3...9)), relativeTo: nil)
+            for index in 0..<12 {
+                let place = SIMD3(next(-8...8), next(-8...8), next(-8...8))
+                if index % 2 == 0 { _ = point(next(0.2...4), at: place, in: renderer); continue }
+                let light = spot(nil, next(50...200), from: place, to: place + way(), in: renderer)
+                light.light.attenuationRadius = next(0.2...6)
+                light.light.innerAngleInDegrees = 10
+            }
+            let frame = try frame(renderer, width: 173)
+            for (number, light) in frame.localLights.enumerated() {
+                for _ in 0..<60 {
+                    let out = way()
+                    if light.direction != SIMD3(), -dot(out, light.direction) < light.outer { continue }
+                    guard let lights = reaching(light.place + out * light.radius * next(0...1).squareRoot(), frame) else { continue }
+                    checked += 1
+                    #expect(lights.contains(number))
+                }
+            }
+            for run in frame.tiles { had += Int(run & 255) }
+            all += frame.tiles.count * frame.localLights.count
+        }
+        #expect(checked > 10000 && Float(had) < 0.4 * Float(all))
+    }
+
+    /// Too many runs of them make for wider parts, and none is left out.
+    @Test func hasRoomForManyLights() throws {
+        let renderer = try renderer()
+        for index in 0..<250 { _ = point(0.35, at: SIMD3(Float(index % 25) / 12 - 1, Float(index / 25) / 5 - 1, 0), in: renderer) }
+        let frame = try #require(renderer.makeFrame(width: 1280, height: 1280))
+        #expect(frame.tile == 40 && frame.nearby.count <= RealityFrame.maximumNearby)
+        for (number, light) in frame.localLights.enumerated() where abs(light.place.x) < 1 && abs(light.place.y) < 1 { #expect(try #require(reaching(light.place, frame)).contains(number)) }
     }
 
     @Test func leavesOutLightsThatGiveNone() throws {
@@ -360,24 +405,13 @@ struct RealityFrameTests {
         #expect(try frame(renderer).localLights.map(\.exponent) == [0, 2])
     }
 
-    @Test func leavesOutWhatASpotShinesPast() throws {
-        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
-        for x in [Float(-0.9), -0.4, 0, 0.4, 0.9] { _ = add(box, SimpleMaterial(), at: SIMD3(x, 0, 0), to: renderer) }
-        spot(nil, 50, from: SIMD3(-1.1, 1, 0), to: SIMD3(-1.1, 0, 0), in: renderer)
-        // Away from all of them, and wide enough for all.
-        spot(nil, 50, from: SIMD3(0, 1, 0), to: SIMD3(0, 2, 0), in: renderer)
-        spot(nil, 170, from: SIMD3(0, 0.3, 0), in: renderer)
-        #expect(try reaching(frame(renderer)) == [-0.9: [0, 2], -0.4: [2], 0: [2], 0.4: [2], 0.9: [2]])
-    }
-
     /// Past as many as there can be, the brightest from here in their order.
     @Test func keepsTheBrightestLights() throws {
         let renderer = try renderer()
         for index in 0..<300 { point(.infinity, at: SIMD3(0, 0, 0), in: renderer).light.intensity = index % 10 == 0 ? 1 : Float(1000 + index) }
-        _ = add(.generateBox(size: 0.1), SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer)
         let frame = try frame(renderer), kept = frame.localLights.map(\.color.x)
         #expect(kept.count == 255 && kept == kept.sorted() && kept[0] > 5 * kept[254] / 10)
-        #expect(frame.draws[0].near == 255)
+        #expect(frame.tiles.allSatisfy { $0 == 255 })
     }
 
     /// Suns come first wherever they are, then spots, those nobody sees too.

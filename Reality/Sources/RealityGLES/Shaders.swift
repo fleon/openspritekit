@@ -39,9 +39,7 @@ nonisolated enum Shaders {
 
     """
 
-    static let blocks = blocks(readsNear: false)
-
-    static func blocks(readsNear: Bool) -> String { """
+    static let blocks = """
     layout(std140) uniform Frame {
         mat4 u_viewProjection;
         // For the game's shaders, as Apple's are.
@@ -67,19 +65,26 @@ nonisolated enum Shaders {
         vec4 u_emissive;
         vec4 u_finish;
         vec4 u_custom;
-        \(readsNear ? "// Which local lights reach it, or -1 where each copy says.\n    ivec4 u_near;" : "")
     };
 
-    """ }
+    """
+
+    /// What a lit surface may be lit by, apart from suns without shadows.
+    struct Lights: Hashable {
+        var haveShadows = false
+        /// Whether there are point or spot lights.
+        var areLocal = false
+    }
 
     /// Four values a local light: its place and one over its radius squared; its
     /// colour and the power of the distance's square it falls with; the way
     /// back along a spot light's axis; and the cosine it begins at, by how much
-    /// that then grows, and its shadow map or -1. Then runs of their numbers,
-    /// a byte each.
-    static let localLights = """
-    layout(std140) uniform Local { vec4 u_local[\(localValues)]; };
-    layout(std140) uniform Nearby { uvec4 u_nearby[\(RealityFrame.maximumNearby / 16)]; };
+    /// that then grows, and its shadow map or -1. Then how many tiles there are
+    /// to a pixel, and across. For each tile, which run of lights may reach what
+    /// it shows; and the runs, a byte a light.
+    private static let localLights = """
+    layout(std140) uniform Local { vec4 u_local[\(localValues)]; vec4 u_tiling; };
+    layout(std140) uniform Nearby { uvec4 u_tiles[\(RealityFrame.maximumTiles / 4)]; uvec4 u_nearby[\(RealityFrame.maximumNearby / 16)]; };
 
     """
     static let localValues = RealityFrame.maximumLocalLights * 4
@@ -92,8 +97,6 @@ nonisolated enum Shaders {
         var joints = 0
         /// What a posed vertex's place is read for.
         var lacks: LackingValues = []
-        /// Whether local lights may reach it.
-        var readsNear = false
 
         /// For a pass that reads nothing but places.
         var placesOnly: Way { Way(isInstanced: isInstanced, joints: joints) }
@@ -107,15 +110,13 @@ nonisolated enum Shaders {
     /// its joints have it. Each `main` begins with `port_ready()`.
     static func placing(_ way: Way) -> String {
         let place = "layout(location = \(Location.position.rawValue)) in vec3 a_position;\n"
-        // Which lights reach it, for `port_lit`.
-        let near = !way.readsNear ? "#define port_say()\n" : way.isInstanced ? "flat out int v_near;\n#define port_say() v_near = u_near.x < 0 ? int(a_instance1.w) : u_near.x\n" : "#define port_say()\n"
-        let copied = place + near + (way.isInstanced ? """
-        \(way.joints == 0 && !way.readsNear ? "layout(location = \(Location.instance.rawValue)) in mat4x3 a_instance;" : """
+        let copied = place + (way.isInstanced ? """
+        \(way.joints == 0 ? "layout(location = \(Location.instance.rawValue)) in mat4x3 a_instance;" : """
         layout(location = \(Location.instance.rawValue)) in vec4 a_instance0;
-        layout(location = \(Location.instance.rawValue + 1)) in vec4 a_instance1;
+        layout(location = \(Location.instance.rawValue + 1)) in vec3 a_instance1;
         layout(location = \(Location.instance.rawValue + 2)) in vec3 a_instance2;
         layout(location = \(Location.instance.rawValue + 3)) in vec3 a_instance3;
-        #define a_instance mat4x3(a_instance0.xyz, a_instance1.xyz, a_instance2, a_instance3)
+        #define a_instance mat4x3(a_instance0.xyz, a_instance1, a_instance2, a_instance3)
         """)
         vec4 port_stood(vec3 p) { return vec4(a_instance * vec4(p, 1.0), 1.0); }
         // By the inverse transposed, but for its size.
@@ -173,7 +174,7 @@ nonisolated enum Shaders {
         """
     }
 
-    static func vertex(_ way: Way) -> String { header + blocks(readsNear: way.readsNear) + placing(way) + """
+    static func vertex(_ way: Way) -> String { header + blocks + placing(way) + """
     layout(location = 1) in vec3 a_normal;
     out vec3 v_position;
     out vec3 v_normal;
@@ -183,7 +184,6 @@ nonisolated enum Shaders {
         vec4 world = u_world * port_stood(port_posed(a_position));
         v_position = world.xyz;
         v_normal = u_normal * port_turned(port_normal_posed(a_normal));
-        port_say();
         gl_Position = u_viewProjection * world;
     }
     """ }
@@ -287,9 +287,11 @@ nonisolated enum Shaders {
 
     /// Point and spot lights.
     private static func nearbyLighting(hasShadows: Bool) -> String { """
-        for (int i = 0, first = port_near >> 8, count = port_near & 255; i < count; i++) {
-                int four = first + (i >> 2);
-                int at = int(u_nearby[four >> 2][four & 3] >> uint((i & 3) << 3) & 255u) * 4;
+        ivec2 tile = ivec2(gl_FragCoord.xy * u_tiling.x);
+            int here = tile.y * int(u_tiling.y) + tile.x;
+            uint run = u_tiles[here >> 2][here & 3];
+            for (int i = int(run >> 8), end = i + int(run & 255u); i < end; i++) {
+                int at = int(u_nearby[i >> 4][i >> 2 & 3] >> uint((i & 3) << 3) & 255u) * 4;
                 vec4 place = u_local[at];
                 vec3 way = place.xyz - v_position;
                 float far2 = dot(way, way), part = far2 * place.w;
@@ -309,7 +311,7 @@ nonisolated enum Shaders {
             }
     """ }
 
-    static func lighting(hasShadows: Bool, readsNear: Bool) -> String { """
+    static func lighting(_ lights: Lights) -> String { (lights.areLocal ? localLights : "") + """
     uniform sampler2D u_shine;
     mediump float port_fifth(mediump float x) { mediump float x2 = x * x; return x2 * x2 * x; }
     // G is the mesh's own normal, and N the one the surface has. What comes
@@ -348,28 +350,22 @@ nonisolated enum Shaders {
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
             mediump float through = 1.0;
-            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
+            \(lights.haveShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
         \(shine("u_lights[i * 2 + 1].rgb"))
         }
-    \(readsNear ? nearbyLighting(hasShadows: hasShadows) : "")
+    \(lights.areLocal ? nearbyLighting(hasShadows: lights.haveShadows) : "")
         return sum;
     }
 
     """ }
 
-    /// What `port_lit` finds the lights by.
-    static func nearby(_ way: Way) -> String {
-        guard way.readsNear else { return "" }
-        return localLights + (way.isInstanced ? "flat in int v_near;\n#define port_near v_near\n" : "#define port_near u_near.x\n")
-    }
-
-    static func litFragment(hasShadows: Bool, _ way: Way) -> String {
-        header + blocks(readsNear: way.readsNear) + nearby(way) + """
+    static func litFragment(_ lights: Lights) -> String {
+        header + blocks + """
     in vec3 v_position;
     in vec3 v_normal;
 
-    """ + (hasShadows ? shadow(hasSpots: way.readsNear) : "") + lighting(hasShadows: hasShadows, readsNear: way.readsNear) + litMain
+    """ + (lights.haveShadows ? shadow(hasSpots: lights.areLocal) : "") + lighting(lights) + litMain
     }
 
     private static let litMain = """
