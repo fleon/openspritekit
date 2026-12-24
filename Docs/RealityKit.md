@@ -339,7 +339,8 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   several kinds its sort shuffles those of one kind. The port keeps up to 24 in
   order, and of more it moves together what shares a mesh and a material.
   Don't rely on either: move one surface off the other.
-- **A renderer's root** that is removed is replaced by the last one.
+- **A renderer's root** that is removed is replaced by the last one. Its
+  `removeFromParent()` takes it out of the renderer.
 - **What is seen through** comes after everything else, the farthest first, by
   how far the middle of its box is from the camera, even an orthographic one:
   of two wide sheets the one whose middle is off to the side counts as further.
@@ -871,6 +872,9 @@ Each step draws something, and has its parity scenes and its tests:
   back, or that fades then, may tell its start or a loop a frame off, and one
   with an offset may be a frame off itself.
 - **An eased clip with both a trim and an offset** is eased a little otherwise.
+- **As a clip is heard to have ended,** what other clips move may still be where it
+  was a frame before; on Apple all are in this frame's place by then.
+- **A root's `parent`** is nil; on Apple it is an anchor of the renderer's.
 - **Not there yet, of animation:** `OrbitAnimation`, `BlendTreeAnimation`, clips
   of parameters, `AnimationLibraryComponent` and `store(in:)`,
   playing on another clock (`clock:`) or without moving the entity

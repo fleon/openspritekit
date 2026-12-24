@@ -358,46 +358,68 @@ extension Entity {
 
     // MARK: A frame
 
-    private static var isUpdating = false
-    /// Whether it left its scene as those who listen were told of a clip.
-    private var hasLeft = false
+    /// Whether its clips are being gone through: who hears of one then may take
+    /// the entity away.
+    private var isBusy = false
+    /// Those it had when it was taken away then.
+    private var leaving: [AnimationPlaybackController]?
+    private var hasLeft: Bool { leaving != nil }
 
-    /// Entities may have left their scenes: their clips are over at once, and
-    /// they are where their own transforms have them. Or they are back, and
-    /// their clips wait to start again.
-    static func settle() {
-        for player in all {
-            if player.renderer == nil, player.clips.contains(where: { $0.state == .left }), player.entity?.root.renderer != nil {
-                for clip in player.clips where clip.state == .left { clip.state = .waiting }
-            }
-            guard let renderer = player.renderer, let entity = player.entity, entity.root.renderer !== renderer else { continue }
-            if isUpdating {
-                player.restore(entity)
-                player.hasLeft = true
+    static var isAnyPlaying: Bool { !all.isEmpty }
+
+    /// This and all under it have left a scene, or come into one. The clips of
+    /// what left are over at once, and it is where its own transform has it;
+    /// those of what is back wait to start again.
+    static func settle(_ entity: Entity) {
+        var players: [AnimationPlayer] = []
+        func find(_ entity: Entity) {
+            if let player = entity.player, player.isListed { players.append(player) }
+            for child in entity.childEntities { find(child) }
+        }
+        find(entity)
+        for player in players { player.settle() }
+    }
+
+    private func settle() {
+        let now = entity?.root.renderer
+        if let renderer, renderer !== now, !hasLeft {
+            if isBusy {
+                if let entity { restore(entity) }
+                // Those just played are none of them.
+                leaving = clips.filter { $0.handoff == nil }
             } else {
-                player.leave(renderer)
+                leave(renderer)
             }
         }
+        if renderer == nil, now != nil { for clip in clips where clip.state == .left { clip.state = .waiting } }
+    }
+
+    /// Goes through its clips. If its entity was taken away meanwhile, that
+    /// ends them after, and as on Apple they don't start again if it is back
+    /// already; those played since do.
+    private func whileBusy(_ body: () -> Void) {
+        let wasBusy = isBusy
+        isBusy = true
+        body()
+        isBusy = wasBusy
+        guard !wasBusy, let gone = leaving else { return }
+        leaving = nil
+        let isBack = renderer != nil && entity?.root.renderer === renderer, completed = gone.filter(\.hasCompleted)
+        leave(renderer, isBack ? gone : nil)
+        guard isBack else { return }
+        for clip in gone where clip.state != .gone { (clip.state, clip.now) = (.told, 0) }
+        for clip in completed { forget(clip) }
+        clips.removeAll { $0.state == .gone }
     }
 
     static func update(_ renderer: RealityRenderer, by elapsed: TimeInterval) {
         guard !all.isEmpty else { return }
-        isUpdating = true
-        defer { isUpdating = false }
-        for player in all { player.advance(renderer, by: elapsed) }
+        for player in all { player.whileBusy { player.advance(renderer, by: elapsed) } }
         for player in all where player.entity == nil && (player.renderer == nil || player.renderer === renderer) { player.endAll() }
-        // With those that were played since, by the game as it was told of one.
+        // With those that were played since, by the game as it was told of one,
+        // or that it took away and put back.
         for player in all { player.join(renderer) }
-        for player in all where player.renderer === renderer && !player.hasLeft { player.show(renderer) }
-        for player in all where player.hasLeft {
-            player.hasLeft = false
-            // As Apple's: back already, it doesn't start them again.
-            let isBack = player.entity?.root.renderer === renderer, completed = player.clips.filter(\.hasCompleted)
-            player.leave(player.renderer)
-            guard isBack else { continue }
-            for clip in player.clips { (clip.state, clip.now) = (.told, 0) }
-            for clip in completed { player.forget(clip) }
-        }
+        for player in all where player.renderer === renderer { player.whileBusy { player.show(renderer) } }
         all.removeAll { player in
             player.isListed = !player.clips.isEmpty
             return !player.isListed
@@ -492,9 +514,10 @@ extension Entity {
 
     /// Those played as the others moved on are in this frame already.
     private func join(_ renderer: RealityRenderer) {
-        guard clips.contains(where: { $0.handoff != nil }), let entity, entity.root.renderer === renderer, entity.isEnabledInHierarchy else { return }
+        guard self.renderer == nil && !clips.isEmpty || clips.contains(where: { $0.handoff != nil }), let entity, entity.root.renderer === renderer, entity.isEnabledInHierarchy else { return }
         self.renderer = renderer
         begin()
+        for clip in clips where clip.isHeldOutside { clip.isHeld = false }
         for clip in clips where clip.isNew && !clip.isOver { (clip.isNew, clip.pace, clip.isBackwards) = (false, clip.isHeld ? nil : clip.speed, clip.speed < 0) }
     }
 
@@ -526,12 +549,14 @@ extension Entity {
         clips = []
     }
 
-    private func leave(_ renderer: RealityRenderer?) {
+    private func leave(_ renderer: RealityRenderer?, _ gone: [AnimationPlaybackController]? = nil) {
         self.renderer = nil
+        // Where one was to go that was never seen to is for when it is back.
+        target = target == nil ? nil : clips.first { $0.target != nil && !$0.hasBeenSeen && !$0.isOver && $0.handoff == nil }?.target
         if let entity { restore(entity) }
         isApart = false
         (baseTransform, baseJoints, baseOpacity) = (nil, nil, nil)
-        for clip in clips {
+        for clip in gone ?? clips {
             if clip.state == .told || clip.isFromOutside && !clip.hasBeenSeen && !clip.isOver { continue }
             let hadStarted = clip.hadStarted
             if clip.isOver, !hadStarted { forget(clip) } else if clip.isOver || clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {

@@ -264,10 +264,18 @@ extension HasHierarchy {
     }
 
     public func removeFromParent(preservingWorldTransform: Bool = false) {
-        guard parentEntity != nil else { return }
+        // A renderer's root comes out of the renderer, as on Apple.
+        guard parentEntity != nil || renderer != nil else { return }
         if preservingWorldTransform { transform = Transform(matrix: transformMatrix(relativeTo: nil)) }
-        leaveHierarchy()
-        AnimationPlayer.settle()
+        betweenScenes { leaveHierarchy() }
+    }
+
+    /// Runs what takes it, and all under it, to another place in a hierarchy.
+    func betweenScenes(_ change: () -> Void) {
+        guard AnimationPlayer.isAnyPlaying else { return change() }
+        let before = root.renderer
+        change()
+        if root.renderer !== before { AnimationPlayer.settle(self) }
     }
 
     /// Out of the parent or the renderer that has it, on its way to another.
@@ -289,10 +297,11 @@ extension HasHierarchy {
         // One that is here already keeps its place.
         guard entity.parentEntity !== self else { return }
         let world = preservingWorldTransform ? entity.transformMatrix(relativeTo: nil) : nil
-        entity.leaveHierarchy()
-        childEntities.insert(entity, at: min(index, childEntities.count))
-        entity.parentEntity = self
-        AnimationPlayer.settle()
+        entity.betweenScenes {
+            entity.leaveHierarchy()
+            childEntities.insert(entity, at: min(index, childEntities.count))
+            entity.parentEntity = self
+        }
         if let world { entity.setTransformMatrix(world, relativeTo: nil) }
     }
 }
@@ -324,7 +333,8 @@ extension EntityCollection {
     }
 
     public mutating func removeAll(where shouldBeRemoved: (Entity) throws -> Bool) rethrows {
-        for index in Array(indices).reversed() where try shouldBeRemoved(self[index]) { remove(at: index) }
+        // Those who hear that its clips have ended may remove others.
+        for entity in try filter(shouldBeRemoved).reversed() { remove(entity) }
     }
 
     public mutating func replaceAll<S>(_ entities: S) where S: Sequence, S.Element: Entity {

@@ -572,6 +572,84 @@ import simd
                 }
             }
         },
+        "others taken away on hearing of it": { stage in
+            typealias Act = @MainActor (_ first: Entity, _ other: Entity, _ next: AnimationResource) -> Void
+            let renderer = stage.renderer, parent = Entity(), next = try walk(30, count: 4)
+            renderer.entities.append(parent)
+            let acts: [Act] = [
+                { first, _, next in renderer.entities.remove(first); renderer.entities.append(first); first.playAnimation(next) },
+                { first, _, next in renderer.entities.remove(first); first.playAnimation(next); renderer.entities.append(first) },
+                { first, _, next in first.playAnimation(next); renderer.entities.remove(first); renderer.entities.append(first) },
+                { _, other, _ in renderer.entities.remove(other); renderer.entities.append(other) },
+                { _, other, _ in parent.addChild(other); renderer.entities.append(other); other.removeFromParent(); parent.addChild(other) },
+                { _, other, _ in renderer.entities.remove(other); parent.addChild(other) },
+                { _, other, next in other.playAnimation(next) },
+                { first, other, _ in renderer.entities.removeAll { $0 === first || $0 === other }; other.transform = place(5) },
+            ]
+            for isMoved in [false, true] {
+                for (isOver, act) in [false, true].flatMap({ isOver in acts.map { (isOver, $0) } }) {
+                    let first = Entity(), other = Entity()
+                    renderer.entities.append(contentsOf: [first, other])
+                    if isMoved {
+                        first.move(to: place(10), relativeTo: nil, duration: 0.125, timingFunction: .linear)
+                        other.move(to: place(20), relativeTo: nil, duration: 0.5, timingFunction: .linear)
+                    } else {
+                        first.playAnimation(try walk(count: 2))
+                        other.playAnimation(try walk(10, count: 5))
+                    }
+                    var isDone = false
+                    @MainActor func hear(_ entity: Entity?) {
+                        guard entity === first, !isDone else { return }
+                        isDone = true
+                        act(first, other, next)
+                    }
+                    let subscription: Any = isOver
+                        ? renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { hear($0.playbackController.entity) }
+                        : renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { hear($0.playbackController.entity) }
+                    for _ in 0..<18 {
+                        try stage.step()
+                        stage.write(first.transform)
+                        stage.write(other.transform)
+                    }
+                    withExtendedLifetime(subscription) {}
+                    first.removeFromParent()
+                    other.removeFromParent()
+                    renderer.entities.removeAll { $0 === first || $0 === other }
+                }
+            }
+        },
+        "all taken away at once": { stage in
+            let some = (0..<3).map { _ in Entity() }
+            stage.renderer.entities.append(contentsOf: some)
+            for one in some { one.playAnimation(try walk()) }
+            try stage.steps(1)
+            let subscription = stage.renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { event in
+                if event.playbackController.entity === some[2] { stage.renderer.entities.remove(some[0]) }
+            }
+            stage.renderer.entities.removeAll()
+            stage.log.append(Float(stage.renderer.entities.count))
+            try stage.steps(1)
+            withExtendedLifetime(subscription) {}
+        },
+        "taken away before it moved": { stage in
+            stage.play(try walk(count: 2))
+            var isDone = false
+            let subscription = stage.renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { _ in
+                guard !isDone else { return }
+                isDone = true
+                stage.renderer.entities.remove(stage.entity)
+                stage.entity.stopAllAnimations()
+            }
+            for step in 0..<8 {
+                if step == 4 { stage.move(to: place(50), for: 0.25) }
+                try stage.renderer.update(1.0 / 16)
+            }
+            stage.renderer.entities.append(stage.entity)
+            stage.entity.transform = place(0)
+            stage.move(to: place(10), for: 0.25)
+            try stage.steps(8)
+            withExtendedLifetime(subscription) {}
+        },
         "placed on hearing of the end": { stage in
             stage.move(to: place(20), for: 0.125)
             let subscription = stage.renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { _ in

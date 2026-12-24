@@ -25,12 +25,13 @@ public class RealityRenderer {
             for entity in Array(sequence) {
                 // One that is here already keeps its place.
                 if entity.renderer === renderer { continue }
-                entity.leaveHierarchy()
-                entity.renderer = renderer
-                renderer.roots.insert(entity, at: index)
+                entity.betweenScenes {
+                    entity.leaveHierarchy()
+                    entity.renderer = renderer
+                    renderer.roots.insert(entity, at: Swift.min(index, renderer.roots.count))
+                }
                 index += 1
             }
-            AnimationPlayer.settle()
         }
 
         public mutating func append<S>(contentsOf sequence: S) where S: Sequence, S.Element: Entity { insert(contentsOf: sequence, beforeIndex: endIndex) }
@@ -41,12 +42,15 @@ public class RealityRenderer {
 
         /// The last one takes its place, as on Apple.
         public mutating func remove(at index: Int) {
-            renderer.takeRoot(at: index)
-            AnimationPlayer.settle()
+            renderer.roots[index].betweenScenes { renderer.takeRoot(at: index) }
         }
 
         public mutating func removeAll() {
-            for index in indices.reversed() { remove(at: index) }
+            let gone = renderer.roots
+            renderer.roots = []
+            for entity in gone { entity.renderer = nil }
+            guard AnimationPlayer.isAnyPlaying else { return }
+            for entity in gone.reversed() { AnimationPlayer.settle(entity) }
         }
 
         public mutating func replaceAll<S>(_ children: S) where S: Sequence, S.Element: Entity {
