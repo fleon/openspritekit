@@ -16,6 +16,8 @@ nonisolated final class GLBuilderThread: @unchecked Sendable {
     private var stopping = false
     private var stopped = false
     private let share: UnsafeMutableRawPointer
+    /// Whether it has its context: for its jobs, which run without one too.
+    private(set) var isCurrent = false
 
     /// Made on the frame thread with its context current; nil where EGL
     /// can't share it.
@@ -53,8 +55,8 @@ nonisolated final class GLBuilderThread: @unchecked Sendable {
         #if canImport(Android)
         setpriority(PRIO_PROCESS, 0, Self.niceness)
         #endif
-        let current = ska_gl_share_make_current(share) == 1
-        if !current { Log.error("the GL builder's context couldn't be made current") }
+        isCurrent = ska_gl_share_make_current(share) == 1
+        if !isCurrent { Log.error("the GL builder's context couldn't be made current") }
         while true {
             condition.lock()
             while jobs.isEmpty, !stopping { condition.wait() }
@@ -64,7 +66,7 @@ nonisolated final class GLBuilderThread: @unchecked Sendable {
             }
             let job = jobs.removeFirst()
             condition.unlock()
-            if current { job() }
+            job()
         }
         ska_gl_share_release(share)
         condition.lock()
