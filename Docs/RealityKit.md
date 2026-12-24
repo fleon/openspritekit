@@ -28,12 +28,13 @@ public SDK interfaces and headers, published papers, and those measurements.
 
 | First | Soon after | Not planned |
 |---|---|---|
-| `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | Skeletons, `SkeletalPosesComponent`, `AnimationResource`, blending | Physics, collision response |
+| `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | `AnimationResource`, blending | Physics, collision response |
 | `ModelComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | `PerspectiveCameraComponent`, picking | AR, anchors, `ARView`, `RealityView` |
 | `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers, transparency, `OpacityComponent` | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `PointLightComponent`, `SpotLightComponent` | Shader graph materials |
 | `DirectionalLightComponent` and `Shadow` (`.fixed` and `.automatic`) | `EnvironmentResource` | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
+| `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
 | `OrthographicCameraComponent`, `RealityRenderer` | | |
 
 Models arrive through `LowLevelMesh` and `MeshResource.Contents`, both of which
@@ -480,11 +481,48 @@ All measured through `DirectionalLightComponent.Shadow`:
   don't, where 166 do. Splitting the mesh into parts doesn't raise it. The
   port draws them, and says in a debug build that Apple wouldn't.
 
+### Meshes from their contents
+
+- **An instance** places a model within the mesh, as a transform of its own:
+  the shader's `model_position` is as it was before it. With no instances, or
+  none that names a model there is, each model stands once at the middle.
+- **A `MeshInstancesComponent`'s copies replace those places.** A model that
+  stands in several is then drawn for one, though a plain material still casts
+  from each. Parts are counted through every model, used or not.
+- **Two alike ids** in a collection: the last one is kept.
+- **A part with no indices** is read three vertices at a time, and one with no
+  positions isn't drawn.
+- **A part with no normals, bitangents or texture coordinates** has its
+  positions read for them. Too few normals or joint influences stop the
+  program, on Apple.
+
+### Skeletons
+
+- **A vertex goes** where its joints take it, each by its weight: the joint's
+  pose in the model, times `inverseBindPoseMatrix`. Weights aren't made to come
+  to 1: with a sum of 0.7 it goes 0.7 of the way from the entity's middle. A
+  joint there isn't takes its share to the middle too.
+- **Normals and tangents** take the same matrices, not their inverses
+  transposed, and are then made 1 long: a joint that is stretched unevenly
+  leans its light. The tangent is squared up to the normal and the bitangent
+  worked out from both, whatever the mesh has.
+- **At rest until posed.** A `ModelEntity` whose mesh has skeletons has a
+  `SkeletalPosesComponent`, a pose for each in their order. Fewer
+  transforms than joints leave the others at rest. New `jointNames` pick
+  joints by name, and one the skeleton doesn't have gets a transform of zeros.
+- **One part with no skeleton or influences keeps its whole model at rest.** Put
+  what isn't to move in a model of its own.
+- **`Skeleton(...)` is nil** if a joint comes before its parent, or has one there
+  isn't.
+- **What is in view** is asked of the pose, not of the mesh at rest: a joint may
+  carry a model far from its entity.
+- **Copies take the entity's one pose.** A crowd is a few posed entities with
+  many instances each.
+- **Up to eight joints a vertex** here; of more, the eight that weigh most take
+  the others' share.
+
 ### Things that surprise
 
-- **Instancing and skinning combine,** and every instance takes the entity's
-  one pose. A crowd is thus a few posed entities with many instances each,
-  which suits ES 3 just as well.
 - **Texture slots differ:** `base_color` and `emissive_color` decode sRGB even
   from a `rgba8Unorm` texture. `roughness`, `metallic`, `normal`, `specular`,
   `ambient_occlusion`, `opacity` and `custom` read what is stored, and decode
@@ -613,13 +651,18 @@ Behind an `SKView`, whose interface stays at the screen's 1080 × 2340
 | 0.7 | 756 × 1638 | 20.9 | 48 |
 | 0.5 | 540 × 1170 | 16.7 | 60 |
 
-Skinned characters join with their slice.
+Characters of 30 joints with up to four to a vertex, on a lit floor that fills the view, every
+joint moving in every frame (`on-device.sh <serial> characters`), at
+1600 × 720 on the faster clock:
 
+@@TABLE@@
 What the design already leans on:
 
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
-- Skinning happens in the vertex shader, from a texture of joint matrices, one
-  row a pose; nothing is skinned on the CPU.
+- Skinning happens in the vertex shader, from a texture that holds
+  the frame's joints, three rows of a matrix each; nothing is skinned on the
+  CPU, which works out each pose only when it changed. Posed entities that share
+  a mesh and its materials go in one draw.
 - Draws are sorted by the state they need, by mesh, and front to back; those
   that ignore depth keep their place among the rest.
 - A shadow map is drawn again only when a caster or its light moved, and a
@@ -667,14 +710,13 @@ Each step draws something, and has its parity scenes and its tests:
 7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
-9. Skeletons, clips and blending.
+9. Skeletons, clips and blending. *Skeletons are built.*
 10. Picking, perspective, point lights, transparency, the rest of the subset.
 11. `PlatformReality` and the shader pair checker.
 
 ## Not matched
 
-- **Instances of the first part alone,** of a mesh with more than one model, are
-  taken for the other models' too on Apple. Here those are drawn once.
+- **`MeshResource.contents`** can't be read back, nor its contents be replaced.
 - **A ball flattened to exactly nothing** is black here and lit by half on
   Apple, and so is a flattened box that is turned. Such a model has no normals.
 - **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,

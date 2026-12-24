@@ -34,7 +34,14 @@ import SpriteKitShim
     // Read by `deinit`, which may run on any thread.
     nonisolated(unsafe) fileprivate(set) var childEntities: [Entity] = []
     var localTransform: Transform? = Transform()
-    var modelComponent: ModelComponent?
+    var modelComponent: ModelComponent? {
+        didSet {
+            guard let skin = modelComponent?.mesh.storage.skin, otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] == nil else { return }
+            components.set(SkeletalPosesComponent(poses: zip(skin.skeletons, skin.names).map { SkeletalPose(id: $0.id, names: $1, transforms: $0.joints.map(\.restPoseTransform)) }))
+        }
+    }
+    /// The pose as the last frame had it.
+    var posedSkin: PosedSkin?
     fileprivate var otherComponents: [ObjectIdentifier: any Component] = [:]
     var hasOtherComponents: Bool { !otherComponents.isEmpty }
     /// The one that has it as a root: an entity is a root or a child, once.

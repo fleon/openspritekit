@@ -150,7 +150,7 @@ extension HasTransform {
         if let model = modelComponent {
             if let instances = components[MeshInstancesComponent.self] {
                 for (index, part) in model.mesh.storage.parts.enumerated() {
-                    if let placed = instances[partIndex: index] { bounds.formUnion(placed.bounds(of: part.bounds).transformed(by: matrix)) }
+                    if let placed = instances[partIndex: model.mesh.storage.detail(of: index)?.index ?? index] { bounds.formUnion(placed.bounds(of: part.bounds).transformed(by: matrix)) }
                 }
             } else {
                 bounds.formUnion(model.mesh.bounds.transformed(by: matrix))

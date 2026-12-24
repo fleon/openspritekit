@@ -30,6 +30,7 @@ final class GLShadows {
             var offset: Int
             var count: Int
             var topology: MTLPrimitiveType
+            var pose: UInt64
             var instances: ObjectIdentifier?
             var instanceCount: Int
             var culling: SurfaceDescription.Culling
@@ -73,7 +74,7 @@ final class GLShadows {
                 Drawn.Caster(
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
                     version: caster.mesh.version &+ (caster.instances?.bytes.version ?? 0),
-                    offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology,
+                    offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, pose: caster.poseVersion,
                     instances: caster.instances.map(ObjectIdentifier.init), instanceCount: caster.instances?.drawnCount ?? 1, culling: caster.culling,
                     holes: caster.holes, texels: caster.holes?.textures?.texels.map { .init(storage: ObjectIdentifier($0.storage), version: $0.version) } ?? []
                 )
@@ -130,35 +131,38 @@ final class GLShadows {
         let scale = Float(cover) / Float(texels), projection = float4x4(diagonal: SIMD4(scale, scale, 1, 1)) * shadow.projection
         let batches = shadow.batches.map { batch in batch.filter { chosen?[$0] ?? true } }
         var current: GLProgram?, block = pass.first
-        var mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, wasWhole = false, culling: SurfaceDescription.Culling?, placement = -1
+        var mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, culling: SurfaceDescription.Culling?, placement = -1
         // One of a run keeps to the run's way, which its uniforms are for.
-        let worlds = zip(shadow.batches, batches).flatMap { all, some in all.count > 1 ? some.map { frame.placements[shadow.casters[$0].placement].world } : [] }
+        let worlds = zip(shadow.batches, batches).flatMap { all, some in all.count > 1 ? some.map { frame.world(shadow.casters[$0].placement, pose: shadow.casters[$0].pose) } : [] }
         if !worlds.isEmpty {
             glBindBuffer(gl(GL_ARRAY_BUFFER), places.name)
             worlds.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }
         }
         var next = 0
         for (batch, some) in zip(shadow.batches, batches) {
-            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.holes == nil
+            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.holes == nil, way = caster.mesh.way(isInstanced: isInstanced, pose: caster.pose, caster.lacks)
             defer { if !isWhole { block += 1 } }
             guard !some.isEmpty else { continue }
-            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, isInstanced: isInstanced)) } ?? .shadow(isInstanced: isInstanced))
+            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way))
             if wanted !== current {
                 current = wanted
                 placement = -1
                 glUseProgram(wanted.object.name)
             }
             if let surface = caster.holes { pass.prepare(wanted, surface, block) }
-            if caster.mesh !== mesh || isInstanced != wasInstanced || isWhole != wasWhole {
+            // Joints need all of a vertex.
+            let hasOutline = isWhole && way.joints == 0
+            if caster.mesh !== mesh || isInstanced != wasInstanced || hasOutline != hadOutline {
                 mesh = caster.mesh
                 wasInstanced = isInstanced
-                wasWhole = isWhole
-                bound = isWhole ? GLMesh.bindOutline(of: caster.mesh, isInstanced: isInstanced, &joining) : GLMesh.bind(caster.mesh, isInstanced: isInstanced)
+                hadOutline = hasOutline
+                bound = hasOutline ? GLMesh.bindOutline(of: caster.mesh, isInstanced: isInstanced, &joining) : GLMesh.bind(caster.mesh, isInstanced: isInstanced)
             }
             if caster.culling != culling {
                 culling = caster.culling
                 caster.culling.set()
             }
+            if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : caster.pose) }
             if batch.count > 1 {
                 placement = -1
                 var matrix = projection

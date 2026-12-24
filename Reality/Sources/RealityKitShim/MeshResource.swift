@@ -8,15 +8,15 @@ import SpriteKitShim
     private nonisolated let isLowLevel: Bool
     /// What it was made of, by name: a model for each descriptor. Set while it
     /// is made, and never after.
-    private nonisolated(unsafe) var made: [Model] = []
+    nonisolated(unsafe) var made: [Named] = []
 
-    struct Model {
+    struct Named {
         var id: String
         var parts: [String]
     }
 
-    nonisolated var models: [Model] {
-        isLowLevel ? [Model(id: "Model", parts: (0..<storage.partCount).map { "Part\($0)" })] : made
+    nonisolated var models: [Named] {
+        isLowLevel ? [Named(id: "Model", parts: (0..<storage.partCount).map { "Part\($0)" })] : made
     }
 
     /// Which of all its parts that one is, for `MeshInstancesComponent`.
@@ -37,19 +37,27 @@ import SpriteKitShim
     /// The mesh it was made from. Nil if it was made from anything else.
     public var lowLevelMesh: LowLevelMesh? { isLowLevel ? storage : nil }
 
-    public var bounds: BoundingBox { storage.parts.reduce(into: .empty) { $0.formUnion($1.bounds) } }
+    /// As it was made, whatever its joints do.
+    public var bounds: BoundingBox {
+        storage.parts.indices.reduce(into: .empty) { bounds, index in
+            let box = storage.parts[index].bounds
+            bounds.formUnion(storage.detail(of: index)?.place.map(box.transformed) ?? box)
+        }
+    }
 
     /// One more than the highest material its parts name.
     public var expectedMaterialCount: Int { (storage.parts.map(\.materialIndex).max() ?? -1) + 1 }
 
     public static func generate(from descriptors: [MeshDescriptor]) throws -> MeshResource {
         let parts = try descriptors.map { try MeshData.parts(of: $0) }
-        let mesh = try MeshResource(parts.flatMap { $0 })
+        var details: [LowLevelMesh.Detail] = []
+        if parts.count > 1 { for model in parts { for index in model.indices { details.append(.init(data: details.count, index: details.count, local: index)) } } }
+        let mesh = try MeshResource(parts.flatMap { $0 }, details: details)
         mesh.made = zip(descriptors, parts).reduce(into: []) { models, made in
             let (descriptor, parts) = made
             let isOne = if case .allFaces = descriptor.materials { true } else { false }
             let name = descriptor.name.isEmpty ? "MeshModel" : descriptor.name
-            models.append(Model(
+            models.append(Named(
                 id: unique(name, among: models.map(\.id)),
                 parts: isOne && !descriptor.name.isEmpty ? [name] : partNames(parts.count)
             ))
@@ -100,7 +108,7 @@ import SpriteKitShim
     private static func generated(_ parts: [MeshData]) -> MeshResource {
         do {
             let mesh = try MeshResource(parts)
-            mesh.made = [Model(id: "MeshModel", parts: partNames(parts.count))]
+            mesh.made = [Named(id: "MeshModel", parts: partNames(parts.count))]
             return mesh
         } catch {
             preconditionFailure("a generated mesh is always one that can be made: \(error)")
@@ -109,8 +117,8 @@ import SpriteKitShim
 
     /// Lays the parts out in two buffers: the positions by themselves, which
     /// is all that a shadow map or a tiled GPU's first pass reads, and the
-    /// rest.
-    init(_ parts: [MeshData]) throws {
+    /// rest. With `details`, each says which of the parts to draw and where.
+    init(_ parts: [MeshData], details: [LowLevelMesh.Detail] = [], skeletons: [MeshResource.Skeleton] = []) throws {
         let hasTangents = parts.contains { !$0.tangents.isEmpty || !$0.bitangents.isEmpty }
         let hasCoordinates = parts.contains { !$0.coordinates.isEmpty }
         var attributes = [
@@ -153,16 +161,20 @@ import SpriteKitShim
             var offset = 0
             for part in parts {
                 for i in part.positions.indices {
-                    put(part.normals[i], bytes, offset)
-                    if hasTangents, !part.tangents.isEmpty || !part.bitangents.isEmpty {
+                    // What this one lacks reads as its position, as it does
+                    // where no part has any.
+                    let position = part.positions[i], normal = part.normals.isEmpty ? position : part.normals[i]
+                    put(normal, bytes, offset)
+                    if hasTangents {
                         // One given without the other makes it.
-                        let normal = part.normals[i]
-                        put(part.tangents.isEmpty ? cross(part.bitangents[i], normal) : part.tangents[i], bytes, offset + 12)
-                        put(part.bitangents.isEmpty ? cross(normal, part.tangents[i]) : part.bitangents[i], bytes, offset + 24)
+                        let isBare = part.tangents.isEmpty && part.bitangents.isEmpty
+                        put(isBare ? position : part.tangents.isEmpty ? cross(part.bitangents[i], normal) : part.tangents[i], bytes, offset + 12)
+                        put(isBare ? position : part.bitangents.isEmpty ? cross(normal, part.tangents[i]) : part.bitangents[i], bytes, offset + 24)
                     }
-                    if hasCoordinates, !part.coordinates.isEmpty {
-                        bytes.storeBytes(of: part.coordinates[i].x, toByteOffset: offset + stride - 8, as: Float.self)
-                        bytes.storeBytes(of: part.coordinates[i].y, toByteOffset: offset + stride - 4, as: Float.self)
+                    if hasCoordinates {
+                        let uv = part.coordinates.isEmpty ? SIMD2(position.x, position.y) : part.coordinates[i]
+                        bytes.storeBytes(of: uv.x, toByteOffset: offset + stride - 8, as: Float.self)
+                        bytes.storeBytes(of: uv.y, toByteOffset: offset + stride - 4, as: Float.self)
                     }
                     offset += stride
                 }
@@ -183,11 +195,14 @@ import SpriteKitShim
                 first += UInt32(part.positions.count)
             }
         }
-        var start = 0
+        var start = 0, laid: [LowLevelMesh.Part] = []
         for part in parts {
-            storage.parts.append(.init(indexOffset: start * indexSize, indexCount: part.indices.count, materialIndex: part.material, bounds: part.bounds))
+            laid.append(.init(indexOffset: start * indexSize, indexCount: part.indices.count, materialIndex: part.material, bounds: part.bounds))
             start += part.indices.count
         }
+        storage.parts.append(contentsOf: details.isEmpty ? laid : details.map { laid[$0.data] })
+        storage.details = details
+        if !skeletons.isEmpty { storage.skin = MeshSkin(parts, skeletons: skeletons) }
     }
 }
 #endif

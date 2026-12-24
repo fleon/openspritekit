@@ -159,6 +159,7 @@ import simd
         }
         record("meshes that can be made", [isMade(3, [place], 3), isMade(0, [place], 3), isMade(3, [other3], 3), isMade(3, [place], 0)])
         try measureInstances(record, box)
+        try measurePoses(record, box)
         return results
     }
 }
@@ -200,6 +201,79 @@ extension Behaviour {
         record("the box given for them", box(entity.visualBounds(relativeTo: nil)))
         entity.components.set(MeshInstancesComponent())
         record("a box round none", box(entity.visualBounds(relativeTo: nil)))
+    }
+}
+
+extension Behaviour {
+    private static func measurePoses(_ record: (String, [Float]) -> Void, _ box: (BoundingBox) -> [Float]) throws {
+        typealias Skeleton = MeshResource.Skeleton
+        func height(_ transforms: some Sequence<Transform>) -> [Float] { transforms.map(\.translation.y) }
+        func up(_ y: Float) -> Transform { Transform(translation: V3(0, y, 0)) }
+        let reed = Reed(joints: 3), mesh = try reed.mesh(), model = ModelEntity(mesh: mesh, materials: [])
+        func numbers(_ names: [String]) -> [Float] { names.map { Float($0.split(separator: " ").last ?? "") ?? -1 } }
+        record("a model's joints", numbers(model.jointNames) + height(model.jointTransforms))
+        model.jointTransforms = [up(5), up(6)]
+        record("joints, too few set", height(model.jointTransforms))
+        model.jointTransforms = [up(7), up(8), up(9), up(10)]
+        record("joints, too many set", height(model.jointTransforms))
+        record("a box round what is posed", box(mesh.bounds) + box(model.visualBounds(relativeTo: nil)))
+        record("a copy's joints", height(model.clone(recursive: true).jointTransforms))
+        model.model = ModelComponent(mesh: try Reed(joints: 2).mesh(), materials: [])
+        record("joints, another mesh set", height(model.jointTransforms))
+        let plain = Entity()
+        record("poses, before a model", [plain.components.has(SkeletalPosesComponent.self) ? 1 : 0])
+        plain.components.set(ModelComponent(mesh: mesh, materials: []))
+        record("poses, after one", (plain.components[SkeletalPosesComponent.self]?.poses).map { [Float($0.count)] + height($0.first?.jointTransforms ?? []) } ?? [])
+        plain.components.remove(SkeletalPosesComponent.self)
+        record("poses, taken away", [plain.components.has(SkeletalPosesComponent.self) ? 1 : 0])
+        let without = ModelEntity(mesh: .generateBox(size: 1), materials: [])
+        without.jointTransforms = [up(1)]
+        record("a model without joints", [Float(without.jointNames.count), Float(without.jointTransforms.count)])
+
+        // One whose child comes before its parent.
+        var contents = MeshResource.Contents()
+        contents.models = [.init(id: "reed", parts: [reed.part()])]
+        contents.skeletons = [.init(id: "chain", joints: reed.skeleton.joints.reversed().enumerated().map { index, joint in .init(name: joint.name, parentIndex: index == 2 ? nil : index + 1, inverseBindPoseMatrix: joint.inverseBindPoseMatrix, restPoseTransform: joint.restPoseTransform) })]
+        record("joints, children first", [Float(ModelEntity(mesh: try .generate(from: contents), materials: []).jointNames.count)])
+
+        let bind = [Transform(translation: V3(0, -1, 0)).matrix, Transform(scale: V3(2, 2, 2), translation: V3(0, -3, 0)).matrix]
+        func isMade(_ rest: [Transform]?, _ parents: [Int?]?) -> Float { Skeleton(id: "s", jointNames: ["a", "b"], inverseBindPoseMatrices: bind, restPoseTransforms: rest, parentIndices: parents) == nil ? 0 : 1 }
+        record("skeletons that can be made", [isMade(nil, nil), isMade([up(1)], nil), isMade([up(1), up(2)], [nil]), isMade([up(1), up(2)], [nil, 0]), isMade([up(1), up(2)], [1, 7])])
+        let made = Skeleton(id: "s", jointNames: ["a", "b"], inverseBindPoseMatrices: bind)
+        record("a skeleton's rest", made.map { $0.joints.flatMap { [$0.restPoseTransform.translation.y, $0.restPoseTransform.scale.y, Float($0.parentIndex ?? -1)] } } ?? [])
+
+        var pose = SkeletalPose(id: "p", joints: [("a", up(1)), ("b", up(2))])
+        func said() -> [Float] { height(pose.jointTransforms) + [Float(pose.jointNames.count), pose["a"]?.translation.y ?? -1, pose["b"]?.translation.y ?? -1, pose["c"]?.translation.y ?? -1] }
+        var all = said()
+        pose["a"] = up(3)
+        pose["c"] = up(4)
+        pose["b"] = nil
+        all += said()
+        pose.jointNames = ["b", "c"]
+        all += said()
+        record("a pose, joint by joint", all)
+        var set = SkeletalPosesComponent(poses: [pose, SkeletalPose(id: "q", joints: [("a", up(8))])]).poses
+        func held() -> [Float] { [Float(set.count)] + set.map { $0.jointTransforms.first?.translation.y ?? -1 } + [set.default?.jointTransforms.first?.translation.y ?? -1, Float(set.index(of: "q") ?? -1), set.contains("p") ? 1 : 0, set.contains("r") ? 1 : 0] }
+        all = held()
+        set.default = SkeletalPose(id: "r", joints: [("a", up(5))])
+        all += held()
+        set.default = nil
+        set["q"] = SkeletalPose(id: "q", joints: [("a", up(6))])
+        set["x"] = SkeletalPose(id: "x", joints: [("a", up(6))])
+        all += held() + [set.set(SkeletalPose(id: "y", joints: [])) == nil ? 0 : 1, set.set(SkeletalPose(id: "q", joints: [("a", up(9))]))?.jointTransforms.first?.translation.y ?? -1]
+        all += held()
+        record("a set of poses", all)
+        var none = SkeletalPoseSet()
+        none.default = pose
+        record("a set of none", [Float(none.count)])
+
+        var parts = MeshPartCollection([.init(id: "p", materialIndex: 1), .init(id: "q", materialIndex: 2), .init(id: "p", materialIndex: 3)])
+        func listed() -> [Float] { parts.map { Float($0.materialIndex) } + [-1] }
+        all = listed() + [parts.insert(.init(id: "p", materialIndex: 4)) ? 1 : 0] + listed()
+        all += [Float(parts.update(.init(id: "p", materialIndex: 5))?.materialIndex ?? -1)] + listed() + [Float(parts.update(.init(id: "r", materialIndex: 6))?.materialIndex ?? -1)] + listed()
+        // Apple's stops at a name looked up once one before it was removed.
+        all += [Float(parts["q"]?.materialIndex ?? -1), Float(parts["s"]?.materialIndex ?? -1), Float(parts.remove(id: "r")?.materialIndex ?? -1), Float(parts.remove(id: "s")?.materialIndex ?? -1)] + listed()
+        record("parts by name", all)
     }
 }
 

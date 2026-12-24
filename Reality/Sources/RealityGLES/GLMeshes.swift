@@ -131,6 +131,7 @@ final class GLMesh {
             guard let location = attribute.semantic.location else { continue }
             mine.read(attribute, of: mesh, at: location)
         }
+        mine.hang(mesh)
         // A mesh without these has its positions read for them, as on Apple.
         if let position = attributes.first(where: { $0.semantic == .position }) {
             for semantic in [LowLevelMesh.VertexSemantic.normal, .bitangent, .tangent, .uv0, .uv1] where !attributes.contains(where: { $0.semantic == semantic }) {
@@ -151,10 +152,27 @@ final class GLMesh {
                 glEnableVertexAttribArray(location)
                 glVertexAttribDivisor(location, 1)
             }
-            // The last of a column's four numbers says nothing.
-            glVertexAttribPointer(location, 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
+            // Of a column's four numbers only the first's last says anything:
+            // where a copy's joints begin (`RealityFrame.world`).
+            glVertexAttribPointer(location, column == 0 ? 4 : 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
         }
         self.instances = instances
+    }
+
+    /// Has its vertices' joints and weights read, if they have any.
+    private func hang(_ mesh: LowLevelMesh) {
+        guard let skin = mesh.skin, let vertices = skin.vertices else { return }
+        GLBytes.bind(vertices, to: gl(GL_ARRAY_BUFFER))
+        for group in 0..<skin.perVertex / 4 {
+            let joints = Shaders.Location.joints.rawValue + GLuint(group * 2)
+            glEnableVertexAttribArray(joints)
+            glVertexAttribPointer(joints, 4, gl(skin.hasShortJoints ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE), 0, GLsizei(skin.stride), UnsafeRawPointer(bitPattern: group * (skin.hasShortJoints ? 8 : 4)))
+            glEnableVertexAttribArray(joints + 1)
+            glVertexAttribPointer(
+                joints + 1, 4, gl(skin.hasFloatWeights ? GL_FLOAT : GL_UNSIGNED_SHORT), GLboolean(skin.hasFloatWeights ? 0 : 1),
+                GLsizei(skin.stride), UnsafeRawPointer(bitPattern: skin.weightsOffset + group * (skin.hasFloatWeights ? 16 : 8))
+            )
+        }
     }
 
     private func read(_ attribute: LowLevelMesh.Attribute, of mesh: LowLevelMesh, at location: GLuint) {

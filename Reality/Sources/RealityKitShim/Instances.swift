@@ -51,7 +51,8 @@ public final class LowLevelInstanceData {
     /// The box round `box` at every place there is one. Worked out again only
     /// when they change.
     func bounds(of box: BoundingBox) -> BoundingBox {
-        if boxesVersion != bytes.version { (boxes, boxesVersion) = ([:], bytes.version) }
+        // A posed mesh has another box in every frame.
+        if boxesVersion != bytes.version || boxes.count > 16 { (boxes, boxesVersion) = ([:], bytes.version) }
         if let bounds = boxes[box] { return bounds }
         var bounds = BoundingBox.empty
         withTransforms { for transform in $0.prefix(drawnCount) { bounds.formUnion(box.transformed(by: transform)) } }
@@ -86,7 +87,14 @@ public struct MeshInstancesComponent: Component {
     }
 
     private var parts: [Part?] = []
-    var partCount: Int { parts.count }
+
+    /// Whose copies a part of a mesh has, past all of which there are none. A
+    /// later model's part that is past them has those of the first model's in
+    /// its place, as on Apple.
+    func number(of index: Int, _ detail: LowLevelMesh.Detail?) -> Int? {
+        let index = detail?.index ?? index
+        return index < parts.count ? index : detail.flatMap { $0.local < parts.count ? $0.local : nil }
+    }
 
     public init() {}
 

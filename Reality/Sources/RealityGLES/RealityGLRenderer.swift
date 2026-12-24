@@ -19,6 +19,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var targets: [GLTarget.Shape: GLTarget] = [:]
     private var layers: [GLTarget.Shape: GLTexture] = [:]
     private var shadows: GLShadows?
+    private var joints: GLJoints?
     private var shine: GLObject?
     private var tone: GLObject?
     private var frameBuffer: GLObject?
@@ -65,6 +66,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         targets = [:]
         layers = [:]
         shadows = nil
+        joints = nil
         textures.contextLost()
     }
 
@@ -75,6 +77,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         targets = [:]
         layers = [:]
         shadows = nil
+        joints = nil
         GLObject.deleteDropped()
     }
 
@@ -113,6 +116,11 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         textures.send(frame)
         setState()
         let stride = send(frame, needsLayer: needsLayer)
+        if !frame.joints.isEmpty {
+            let held = joints ?? GLJoints()
+            joints = held
+            held.send(frame.joints)
+        }
         try drawShadows(of: frame, stride: stride)
         do {
             try target.begin(into: layer.object)
@@ -149,6 +157,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glUseProgram(0)
         glBindVertexArray(0)
         textures.unbind()
+        joints?.unbind()
         glActiveTexture(gl(GL_TEXTURE0))
         glBindFramebuffer(gl(GL_FRAMEBUFFER), 0)
     }
@@ -206,11 +215,11 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
         for (index, batch) in frame.batches.enumerated() {
-            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
+            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
             let wanted = try programs.program(
-                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, isInstanced: isInstanced))
-                    : surface.shading == .lit ? .lit(hasShadows: hasShadows, isInstanced: isInstanced)
-                    : .unlit(isToneMapped: surface.isToneMapped, isInstanced: isInstanced)
+                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, way))
+                    : surface.shading == .lit ? .lit(hasShadows: hasShadows, way)
+                    : .unlit(isToneMapped: surface.isToneMapped, way)
             )
             if wanted !== program {
                 program = wanted
@@ -246,6 +255,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 writes = surface.writesDepth
                 glDepthMask(GLboolean(writes ? 1 : 0))
             }
+            if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : draw.pose) }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
@@ -283,26 +293,30 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func drawDepth(of frame: RealityFrame, stride: Int) throws {
         glColorMask(0, 0, 0, 0)
         defer { glColorMask(1, 1, 1, 1) }
-        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, place = 0
         var culling: SurfaceDescription.Culling?
         for (index, batch) in frame.batches.enumerated() {
-            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
+            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
             defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
             guard Self.isSolid(surface) else { continue }
-            let wanted = try programs.program(.depth(isInstanced: isInstanced))
+            let wanted = try programs.program(.depth(way))
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
             }
-            if draw.mesh !== mesh || isInstanced != wasInstanced {
+            // Joints need all of a vertex.
+            let hasOutline = way.joints == 0
+            if draw.mesh !== mesh || isInstanced != wasInstanced || hasOutline != hadOutline {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
-                bound = GLMesh.bindOutline(of: draw.mesh, isInstanced: isInstanced, &joining)
+                hadOutline = hasOutline
+                bound = hasOutline ? GLMesh.bindOutline(of: draw.mesh, isInstanced: isInstanced, &joining) : GLMesh.bind(draw.mesh, isInstanced: isInstanced)
             }
             if surface.culling != culling {
                 culling = surface.culling
                 surface.culling.set()
             }
+            if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : draw.pose) }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
@@ -385,7 +399,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     }
 
     private func sendPlaces(of frame: RealityFrame) {
-        let worlds = frame.batches.flatMap { $0.count > 1 ? frame.draws[$0].map { frame.placements[$0.placement].world } : [] }
+        let worlds = frame.batches.flatMap { $0.count > 1 ? frame.draws[$0].map { frame.world($0.placement, pose: $0.pose) } : [] }
         guard !worlds.isEmpty else { return }
         glBindBuffer(gl(GL_ARRAY_BUFFER), placeBuffer?.name ?? 0)
         worlds.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }

@@ -116,6 +116,32 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
     public var vertexCapacity: Int { descriptor.vertexCapacity }
     public var indexCapacity: Int { descriptor.indexCapacity }
 
+    /// What is known of the parts of a mesh made of several models or of
+    /// contents. Empty for any other: the game may change a low-level one's.
+    struct Detail {
+        /// Which of the parts laid out it is.
+        var data: Int
+        /// Its place among all the models' parts, and among its own's.
+        var index: Int
+        var local: Int
+        /// Whether it is a model's second instance, or a later one.
+        var isRepeat = false
+        /// Where it stands in its entity. Nil for in its middle.
+        var place: float4x4?
+        var skin: Skin?
+
+        struct Skin {
+            var skeleton: Int
+            /// As `VertexInfluences` has them.
+            var boxes: [(joint: Int, box: BoundingBox)]
+            var isWhole: Bool
+            var lacks: LackingValues
+        }
+    }
+
+    var details: [Detail] = []
+    func detail(of part: Int) -> Detail? { details.isEmpty ? nil : details[part] }
+    package var skin: MeshSkin?
     package let vertexBuffers: [MeshBytes]
     package let indices: MeshBytes
     /// What the renderer keeps for the whole mesh.
@@ -157,6 +183,14 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
     public func withUnsafeIndices(_ callback: (UnsafeRawBufferPointer) -> Void) { callback(indices.bytes) }
     public func withUnsafeMutableIndices(_ callback: (UnsafeMutableRawBufferPointer) -> Void) { indices.modify(callback) }
     public func replaceUnsafeMutableIndices(_ callback: (UnsafeMutableRawBufferPointer) -> Void) { indices.modify(callback) }
+}
+
+/// What a mesh's vertices were made without: their positions are read for it,
+/// as on Apple.
+package struct LackingValues: OptionSet, Hashable, Sendable {
+    package let rawValue: UInt8
+    package init(rawValue: UInt8) { self.rawValue = rawValue }
+    package static let normals = Self(rawValue: 1), frame = Self(rawValue: 2), coordinates = Self(rawValue: 4)
 }
 
 struct LowLevelMeshError: Error, CustomStringConvertible {

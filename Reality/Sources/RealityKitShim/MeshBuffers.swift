@@ -12,6 +12,8 @@ public enum MeshBuffers {
         public static let tangents = Identifier(name: "vertexTangent")
         public static let bitangents = Identifier(name: "vertexBitangent")
         public static let textureCoordinates = Identifier(name: "vertexUV")
+        public static let triangleIndices = Identifier(name: "indexTriangles")
+        public static let jointInfluences = Identifier(name: "skinnedAnimationJointInfluences")
     }
 
     public typealias Positions = MeshBuffer<SIMD3<Float>>
@@ -19,6 +21,7 @@ public enum MeshBuffers {
     public typealias Tangents = MeshBuffer<SIMD3<Float>>
     public typealias TextureCoordinates = MeshBuffer<SIMD2<Float>>
     public typealias TriangleIndices = MeshBuffer<UInt32>
+    public typealias JointInfluences = MeshBuffer<MeshJointInfluence>
 }
 
 /// One value a vertex.
@@ -43,6 +46,11 @@ extension MeshBuffer where Element == SIMD2<Float> {
 extension MeshBuffer where Element == UInt32 {
     public init(_ array: [Element]) { elements = array }
     public init<S>(_ sequence: S) where S: Sequence, S.Element == UInt32 { elements = Array(sequence) }
+}
+
+extension MeshBuffer where Element == MeshJointInfluence {
+    public init(_ array: [Element]) { elements = array }
+    public init<S>(_ sequence: S) where S: Sequence, S.Element == MeshJointInfluence { elements = Array(sequence) }
 }
 
 /// A mesh as plain arrays, for `MeshResource.generate(from:)`.

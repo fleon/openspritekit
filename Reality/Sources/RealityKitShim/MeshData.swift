@@ -12,6 +12,19 @@ struct MeshData {
     var coordinates: [SIMD2<Float>] = []
     var indices: [UInt32] = []
     var material = 0
+    /// What moves its vertices, if joints do, and whose those are.
+    var influences: VertexInfluences?
+    var skeleton = 0
+
+    init() {}
+
+    var lacks: LackingValues {
+        var lacks: LackingValues = []
+        if normals.isEmpty { lacks.insert(.normals) }
+        if tangents.isEmpty, bitangents.isEmpty { lacks.insert(.frame) }
+        if coordinates.isEmpty { lacks.insert(.coordinates) }
+        return lacks
+    }
 
     var bounds: BoundingBox { positions.reduce(into: .empty) { $0.formUnion($1) } }
 
