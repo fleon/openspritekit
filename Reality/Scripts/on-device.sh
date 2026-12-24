@@ -7,6 +7,7 @@
 #
 #   Reality/Scripts/on-device.sh <serial> parity    # draw there, compare here
 #   Reality/Scripts/on-device.sh <serial> bench [width height]
+#   Reality/Scripts/on-device.sh <serial> characters [width height]
 #
 # ABI=x86_64 for an emulator on an Intel Mac.
 
@@ -31,13 +32,14 @@ device() { timeout "${LIMIT:-60}" adb -s "$serial" "$@"; }
 device shell "rm -rf $there && mkdir -p $there/pictures"
 device push "$staged/." "$there/" >/dev/null
 trap 'rm -rf "$staged"; device shell "rm -rf $there"' EXIT
-if [ "$mode" = bench ]; then
-    LIMIT=600 device shell "cd $there && LD_LIBRARY_PATH=. ./RealityParity bench $*"
+if [ "$mode" != parity ]; then
+    LIMIT=600 device shell "cd $there && LD_LIBRARY_PATH=. ./RealityParity $mode $*"
 else
     device shell "cd $there && LD_LIBRARY_PATH=. ./RealityParity draw pictures"
     mine="$(mktemp -d)"
     device pull "$there/pictures" "$mine/" >/dev/null
     swift build --package-path "$reality" --product RealityParity
-    "$reality/.build/debug/RealityParity" compare "$reality/Parity/Pictures" "$mine" "$mine/pictures"
+    "$reality/.build/debug/RealityParity" compare "$reality/Parity/Pictures" "$mine" "$mine/pictures" || status=$?
     echo "sheets in $mine"
+    exit "${status:-0}"
 fi

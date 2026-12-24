@@ -37,7 +37,7 @@ final class GLProgram {
             if index != GLuint.max { glUniformBlockBinding(object.name, index, binding) }
         }
         glUseProgram(object.name)
-        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit), ("u_shadows", Shaders.shadowUnit)] {
+        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit), ("u_shadows", Shaders.shadowUnit), ("u_joints", Shaders.jointUnit)] {
             let place = glGetUniformLocation(object.name, sampler)
             if place >= 0 { glUniform1i(place, unit) }
         }
@@ -67,8 +67,8 @@ final class GLProgram {
 /// The programs the port draws with, each built when it is first wanted.
 final class GLPrograms {
     enum Kind: Hashable {
-        case lit(hasShadows: Bool, isInstanced: Bool)
-        case unlit(isToneMapped: Bool, isInstanced: Bool)
+        case lit(hasShadows: Bool, Shaders.Way)
+        case unlit(isToneMapped: Bool, Shaders.Way)
         /// One with textures, or a shader of the game's own.
         case surface(SurfaceLook)
         case composite(isToneMapped: Bool)
@@ -77,9 +77,9 @@ final class GLPrograms {
         /// The same by the game's own function.
         case post(SurfaceFunction)
         /// How far from a light things are.
-        case shadow(isInstanced: Bool)
+        case shadow(Shaders.Way)
         /// How far from the eye they are.
-        case depth(isInstanced: Bool)
+        case depth(Shaders.Way)
     }
 
     private var built: [Kind: GLProgram] = [:]
@@ -87,14 +87,14 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case let .lit(hasShadows, isInstanced): try GLProgram(vertex: Shaders.vertex(isInstanced: isInstanced), fragment: Shaders.litFragment(hasShadows: hasShadows))
-        case let .unlit(isToneMapped, isInstanced): try GLProgram(vertex: Shaders.vertex(isInstanced: isInstanced), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
+        case let .lit(hasShadows, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(hasShadows: hasShadows))
+        case let .unlit(isToneMapped, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
         case .present: try GLProgram(vertex: Shaders.presentVertex, fragment: Shaders.present)
         case let .post(function): try post(function)
-        case let .shadow(isInstanced): try GLProgram(vertex: Shaders.shadowVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
-        case let .depth(isInstanced): try GLProgram(vertex: Shaders.depthVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
+        case let .shadow(way): try GLProgram(vertex: Shaders.shadowVertex(way), fragment: Shaders.shadowFragment)
+        case let .depth(way): try GLProgram(vertex: Shaders.depthVertex(way), fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program
@@ -118,7 +118,7 @@ final class GLPrograms {
         } catch {
             guard let function = look.function else { throw error }
             print("Shaders: \(function.name): \(error)")
-            return look.isCaster ? try program(.shadow(isInstanced: look.isInstanced)) : try GLProgram(vertex: Shaders.vertex(isInstanced: look.isInstanced), fragment: Shaders.missingFragment(isBlended: look.isBlended))
+            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }
 }

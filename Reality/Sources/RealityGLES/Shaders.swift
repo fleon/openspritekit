@@ -11,6 +11,8 @@ nonisolated enum Shaders {
         /// Where a copy stands. It takes four.
         case instance
         case tangent = 11
+        /// Which joints move a vertex and by how much, then four more of each.
+        case joints, weights, moreJoints, moreWeights
     }
 
     /// Texture units.
@@ -18,6 +20,8 @@ nonisolated enum Shaders {
     static let toneUnit: Int32 = 1
     static let layerUnit: Int32 = 2
     static let shadowUnit: Int32 = 3
+    /// Past those of a surface's own.
+    static let jointUnit = unit(of: .baseColor) + Int32(TextureSlot.allCases.count)
 
     static let frameBinding: UInt32 = 0
     static let drawBinding: UInt32 = 1
@@ -63,38 +67,101 @@ nonisolated enum Shaders {
 
     """
 
-    /// A vertex's place, normal and bitangent in its entity's space: the
-    /// mesh's own or, drawn many times at once, one copy's.
-    static func placing(isInstanced: Bool) -> String {
-        guard isInstanced else { return """
-        #define port_placed(p) vec4(p, 1.0)
-        #define port_turned(n) (n)
-        #define port_carried(b) (b)
+    /// How a mesh's vertices come to stand in their entity's space.
+    struct Way: Hashable {
+        /// Whether it is drawn many times at once.
+        var isInstanced: Bool
+        /// How many joints may move a vertex: none, 4 or 8.
+        var joints = 0
+        /// What a posed vertex's place is read for.
+        var lacks: LackingValues = []
 
-        """ }
-        return """
-        layout(location = \(Location.instance.rawValue)) in mat4x3 a_instance;
-        vec4 port_placed(vec3 p) { return vec4(a_instance * vec4(p, 1.0), 1.0); }
+        /// For a pass that reads nothing but places.
+        var placesOnly: Way { Way(isInstanced: isInstanced, joints: joints) }
+    }
+
+    /// Three rows of four numbers a joint, 256 joints a row of texels.
+    static let jointsAcross = 256
+
+    /// A vertex's place, normal and bitangent in its entity's space: the
+    /// mesh's own or, drawn many times at once, one copy's, and before that as
+    /// its joints have it. Each `main` begins with `port_ready()`.
+    static func placing(_ way: Way) -> String {
+        let place = "layout(location = \(Location.position.rawValue)) in vec3 a_position;\n"
+        let copied = place + (way.isInstanced ? """
+        \(way.joints == 0 ? "layout(location = \(Location.instance.rawValue)) in mat4x3 a_instance;" : """
+        layout(location = \(Location.instance.rawValue)) in vec4 a_instance0;
+        layout(location = \(Location.instance.rawValue + 1)) in vec3 a_instance1;
+        layout(location = \(Location.instance.rawValue + 2)) in vec3 a_instance2;
+        layout(location = \(Location.instance.rawValue + 3)) in vec3 a_instance3;
+        #define a_instance mat4x3(a_instance0.xyz, a_instance1, a_instance2, a_instance3)
+        """)
+        vec4 port_stood(vec3 p) { return vec4(a_instance * vec4(p, 1.0), 1.0); }
         // By the inverse transposed, but for its size.
         vec3 port_turned(vec3 n) {
-            vec3 x = a_instance[0], y = a_instance[1], z = a_instance[2], yz = cross(y, z);
+            mat4x3 at = a_instance;
+            vec3 x = at[0], y = at[1], z = at[2], yz = cross(y, z);
             return (yz * n.x + cross(z, x) * n.y + cross(x, y) * n.z) * sign(dot(x, yz));
         }
         vec3 port_carried(vec3 b) { return mat3(a_instance) * b; }
 
+        """ : """
+        #define port_stood(p) vec4(p, 1.0)
+        #define port_turned(n) (n)
+        #define port_carried(b) (b)
+
+        """)
+        guard way.joints > 0 else { return copied + """
+        #define port_ready()
+        #define port_posed(p) (p)
+        #define port_normal_posed(n) (n)
+
+        """ }
+        // The largest weights come first, and few vertices have many.
+        func joint(_ index: Int) -> String {
+            let (joints, weights) = index < 4 ? ("a_joints", "a_weights") : ("a_moreJoints", "a_moreWeights"), axis = "\(joints).\(Array("xyzw")[index % 4])", weight = "\(weights).\(Array("xyzw")[index % 4])"
+            return index == 0 ? "port_bones = port_joint(first, \(axis)) * \(weight);" : "    if (\(weight) != 0.0) { port_bones += port_joint(first, \(axis)) * \(weight);"
+        }
+        return copied + """
+        layout(location = \(Location.joints.rawValue)) in vec4 a_joints;
+        layout(location = \(Location.weights.rawValue)) in vec4 a_weights;
+        \(way.joints > 4 ? "layout(location = \(Location.moreJoints.rawValue)) in vec4 a_moreJoints;\nlayout(location = \(Location.moreWeights.rawValue)) in vec4 a_moreWeights;" : "")
+        uniform highp sampler2D u_joints;
+        // Where its joints begin, or -1 where each copy says.
+        uniform int u_pose;
+        mat3x4 port_joint(int first, float joint) {
+            int at = first + int(joint);
+            ivec2 texel = ivec2((at % \(jointsAcross)) * 3, at / \(jointsAcross));
+            return mat3x4(texelFetch(u_joints, texel, 0), texelFetch(u_joints, texel + ivec2(1, 0), 0), texelFetch(u_joints, texel + ivec2(2, 0), 0));
+        }
+        mat3x4 port_bones;
+        void port_ready() {
+            int first = \(way.isInstanced ? "u_pose < 0 ? int(a_instance0.w) : u_pose" : "u_pose");
+            \((0..<way.joints).map(joint).joined(separator: "\n    "))
+            \(String(repeating: "}", count: way.joints - 1))
+        }
+        vec3 port_posed(vec3 p) { return vec4(p, 1.0) * port_bones; }
+        vec3 port_direction(vec3 v) { float size = dot(v, v); return size > 0.0 ? v * inversesqrt(size) : vec3(0.0); }
+        // As Apple's: by the joints' own turns and scales, not their inverses.
+        vec3 port_normal_posed(vec3 n) { return \(way.lacks.contains(.normals) ? "port_posed(a_position)" : "port_direction(vec4(n, 0.0) * port_bones)"); }
+        vec3 port_tangent_posed(vec3 t, vec3 n) {
+            t = vec4(t, 0.0) * port_bones;
+            return port_direction(t - n * dot(n, t));
+        }
+
         """
     }
 
-    static func vertex(isInstanced: Bool) -> String { header + blocks + placing(isInstanced: isInstanced) + """
-    layout(location = 0) in vec3 a_position;
+    static func vertex(_ way: Way) -> String { header + blocks + placing(way) + """
     layout(location = 1) in vec3 a_normal;
     out vec3 v_position;
     out vec3 v_normal;
     invariant gl_Position;
     void main() {
-        vec4 world = u_world * port_placed(a_position);
+        port_ready();
+        vec4 world = u_world * port_stood(port_posed(a_position));
         v_position = world.xyz;
-        v_normal = u_normal * port_turned(a_normal);
+        v_normal = u_normal * port_turned(port_normal_posed(a_normal));
         gl_Position = u_viewProjection * world;
     }
     """ }
@@ -249,19 +316,18 @@ nonisolated enum Shaders {
     }
     """
 
-    static func shadowVertex(isInstanced: Bool) -> String { header + placing(isInstanced: isInstanced) + """
-    layout(location = 0) in vec3 a_position;
+    static func shadowVertex(_ way: Way) -> String { header + placing(way) + """
     uniform mat4 u_place;
-    void main() { gl_Position = u_place * port_placed(a_position); }
+    void main() { port_ready(); gl_Position = u_place * port_stood(port_posed(a_position)); }
     """ }
 
     /// The same place to the last bit as the other vertex shaders give, for a
     /// first pass that finds what hides what.
-    static func depthVertex(isInstanced: Bool) -> String { header + blocks + placing(isInstanced: isInstanced) + """
-    layout(location = 0) in vec3 a_position;
+    static func depthVertex(_ way: Way) -> String { header + blocks + placing(way) + """
     invariant gl_Position;
     void main() {
-        vec4 world = u_world * port_placed(a_position);
+        port_ready();
+        vec4 world = u_world * port_stood(port_posed(a_position));
         gl_Position = u_viewProjection * world;
     }
     """ }

@@ -18,11 +18,10 @@ nonisolated struct SurfaceLook: Hashable {
     var hasShadows = false
     /// Whether it only leaves its holes in a shadow map.
     var isCaster = false
-    /// Whether it is drawn many times at once.
-    var isInstanced: Bool
+    var way: Shaders.Way
 
-    init(_ surface: SurfaceDescription, hasShadows: Bool, hasSamples: Bool, isInstanced: Bool) {
-        self.isInstanced = isInstanced
+    init(_ surface: SurfaceDescription, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) {
+        self.way = way
         shading = surface.shading
         function = surface.function
         isBlended = surface.isBlended
@@ -35,8 +34,8 @@ nonisolated struct SurfaceLook: Hashable {
         isToneMapped = surface.isToneMapped
     }
 
-    init(caster surface: SurfaceDescription, isInstanced: Bool) {
-        self.init(surface, hasShadows: false, hasSamples: false, isInstanced: isInstanced)
+    init(caster surface: SurfaceDescription, _ way: Shaders.Way) {
+        self.init(surface, hasShadows: false, hasSamples: false, way)
         isBlended = false
         letsBackgroundThrough = false
         isCaster = true
@@ -98,10 +97,10 @@ nonisolated extension Shaders {
 
     private static let passed = [
         Passed(words: ["port_position", "geometry_world_position", "geometry_view_direction"], varying: "vec3 v_position", code: "v_position = world.xyz;"),
-        Passed(words: ["port_normal_frame", "geometry_normal", "geometry_tangent"], attribute: "layout(location = \(Location.normal.rawValue)) in vec3 a_normal;", varying: "vec3 v_normal", code: "v_normal = u_normal * port_turned(a_normal);"),
+        Passed(words: ["port_normal_frame", "geometry_normal", "geometry_tangent"], attribute: "layout(location = \(Location.normal.rawValue)) in vec3 a_normal;", varying: "vec3 v_normal", code: "v_normal = u_normal * port_turned(port_normal_posed(a_normal));"),
         Passed(words: ["port_tangent_frame", "geometry_tangent", "geometry_bitangent"], attribute: "layout(location = \(Location.bitangent.rawValue)) in vec3 a_bitangent;", varying: "vec3 v_bitangent", code: "v_bitangent = mat3(u_world) * port_carried(a_bitangent);"),
         Passed(words: ["port_tangent"], attribute: "layout(location = \(Location.tangent.rawValue)) in vec3 a_tangent;", varying: "vec3 v_tangent", code: "v_tangent = mat3(u_world) * port_carried(a_tangent);"),
-        Passed(words: ["geometry_model_position"], varying: "vec3 v_model", code: "v_model = a_position;"),
+        Passed(words: ["geometry_model_position"], varying: "vec3 v_model", code: "v_model = port_posed(a_position);"),
         Passed(words: ["geometry_color"], attribute: "layout(location = \(Location.color.rawValue)) in vec4 a_color;", varying: "vec4 v_color", code: "v_color = a_color;"),
         Passed(words: ["geometry_uv0"], attribute: "layout(location = \(Location.uv0.rawValue)) in vec2 a_uv0;", varying: "vec2 v_uv0", code: "v_uv0 = a_uv0;"),
         Passed(words: ["geometry_uv1"], attribute: "layout(location = \(Location.uv1.rawValue)) in vec2 a_uv1;", varying: "vec2 v_uv1", code: "v_uv1 = a_uv1;"),
@@ -135,9 +134,28 @@ nonisolated extension Shaders {
         return words
     }
 
+    /// A posed mesh's, whose tangent is squared up against its normal and
+    /// whose bitangent is across both, as Apple's.
+    /// What it lacks is read from its posed place.
+    private static func posed(_ lacks: LackingValues) -> [Passed] { passed.map { each in
+        let normal = "layout(location = \(Location.normal.rawValue)) in vec3 a_normal;", tangent = "layout(location = \(Location.tangent.rawValue)) in vec3 a_tangent;"
+        var posed = each
+        switch each.varying {
+        case "vec3 v_bitangent" where lacks.contains(.frame): (posed.attribute, posed.code) = (nil, "v_bitangent = mat3(u_world) * port_carried(port_posed(a_position));")
+        case "vec3 v_tangent" where lacks.contains(.frame): (posed.attribute, posed.code) = (nil, "v_tangent = mat3(u_world) * port_carried(port_posed(a_position));")
+        case "vec2 v_uv0" where lacks.contains(.coordinates): (posed.attribute, posed.code) = (nil, "v_uv0 = port_posed(a_position).xy;")
+        // It never has these.
+        case "vec2 v_uv1": (posed.attribute, posed.code) = (nil, "v_uv1 = port_posed(a_position).xy;")
+        case "vec3 v_bitangent": (posed.attribute, posed.code) = ("\(normal)\n\(tangent)", "vec3 across = port_normal_posed(a_normal); v_bitangent = mat3(u_world) * port_carried(cross(across, port_tangent_posed(a_tangent, across)));")
+        case "vec3 v_tangent": (posed.attribute, posed.code) = ("\(normal)\n\(tangent)", "v_tangent = mat3(u_world) * port_carried(port_tangent_posed(a_tangent, port_normal_posed(a_normal)));")
+        default: break
+        }
+        return posed
+    } }
+
     private static func asked(_ look: SurfaceLook) -> [Passed] {
         let words = surfaceWords(look)
-        return (passed + (look.isInstanced ? [instance] : [])).filter { !words.isDisjoint(with: $0.words) }
+        return ((look.way.joints > 0 ? posed(look.way.lacks) : passed) + (look.way.isInstanced ? [instance] : [])).filter { !words.isDisjoint(with: $0.words) }
     }
 
     /// For what asks where the model is, of which each copy has its own.
@@ -148,16 +166,16 @@ nonisolated extension Shaders {
     }
 
     static func surfaceVertex(_ look: SurfaceLook) -> String {
-        let asked = asked(look)
-        return header + blocks + placing(isInstanced: look.isInstanced) + """
-        layout(location = \(Location.position.rawValue)) in vec3 a_position;
-        \(asked.compactMap(\.attribute).joined(separator: "\n"))
+        let asked = asked(look), attributes = Set(asked.compactMap(\.attribute).flatMap { $0.split(separator: "\n") }).sorted()
+        return header + blocks + placing(look.way) + """
+        \(attributes.joined(separator: "\n"))
         \(asked.map { "\(interface("out", $0))" }.joined(separator: "\n"))
         \(look.isCaster ? "uniform mat4 u_place;" : "invariant gl_Position;")
         void main() {
-            vec4 world = u_world * port_placed(a_position);
+            port_ready();
+            vec4 stood = port_stood(port_posed(a_position)), world = u_world * stood;
             \(asked.map(\.code).joined(separator: "\n    "))
-            gl_Position = \(look.isCaster ? "u_place * port_placed(a_position)" : "u_viewProjection * world");
+            gl_Position = \(look.isCaster ? "u_place * stood" : "u_viewProjection * world");
         }
         """
     }
@@ -185,7 +203,7 @@ nonisolated extension Shaders {
         if let function = look.function {
             // The game's comes last, so that no macro of its own reaches the
             // port's, and with those of Metal's names that it doesn't give.
-            text += "#define port_model \(look.isInstanced && !words.isDisjoint(with: instance.words) ? "(u_world * mat4(v_instance))" : "u_world")\n"
+            text += "#define port_model \(look.way.isInstanced && !words.isDisjoint(with: instance.words) ? "(u_world * mat4(v_instance))" : "u_world")\n"
             text += accessors + "void \(function.name)();\n" + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
             return text + "\n" + own(function)
         }

@@ -3,6 +3,7 @@
 //   RealityParity compare <Apple's pictures> <where sheets go> [<drawn elsewhere>]
 //   RealityParity draw <folder>          draws the scenes, to compare later
 //   RealityParity bench [width height [models]]
+//   RealityParity characters [width height]
 //
 // `compare` needs a Mac; the others run on an Android device too, from its
 // shell (`Scripts/on-device.sh`).
@@ -14,10 +15,13 @@ import Foundation
     #if os(macOS)
     if mode == "compare", folders.count >= 2 { return try compare(folders[0], sheets: folders[1], drawn: folders.count > 2 ? folders[2] : nil) }
     #endif
-    guard mode == "draw" || mode == "bench" else { print("usage: RealityParity compare | draw | bench"); return false }
+    guard ["draw", "bench", "characters"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters"); return false }
     guard let port = Port() else { print("nothing to draw with"); return false }
-    if mode == "bench" {
-        try Benchmark.run(port, width: arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height: arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720, models: arguments.count > 3 ? Int(arguments[3]) : nil)
+    let width = arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height = arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720
+    if mode == "characters" {
+        try Benchmark.runCharacters(port, width: width, height: height)
+    } else if mode == "bench" {
+        try Benchmark.run(port, width: width, height: height, models: arguments.count > 3 ? Int(arguments[3]) : nil)
     } else if let folder = folders.first {
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
@@ -39,7 +43,7 @@ import Foundation
 
 /// Whether what a scene made goes with it, and is made again in a new context.
 @MainActor func isKeptClean(_ port: Port) throws -> Bool {
-    let left = try port.leftBehind(.instances), outlives = try port.outlivesContext(.instances)
+    let left = try port.leftBehind(.instances) + port.leftBehind(.posed), outlives = try port.outlivesContext(.instances) && port.outlivesContext(.posed)
     print("\(left == 0 ? "alike    " : "DIFFERENT") once a scene has gone: \(left) buffers and textures left")
     print("\(outlives ? "alike    " : "DIFFERENT") in the next context")
     return left == 0 && outlives

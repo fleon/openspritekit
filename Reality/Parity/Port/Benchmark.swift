@@ -41,6 +41,49 @@ import RealityKitShim
         }
     }
 
+    /// Characters of 30 joints, each vertex on up to four, that move in every
+    /// frame: each with a pose of its own, then as copies of eight poses.
+    static func runCharacters(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: characters of 30 joints, all moving")
+        for (triangles, sides, rings) in [(1000, 10, 50), (3000, 20, 75)] {
+            for (isCopied, shadow) in [(false, false), (false, true), (true, false), (true, true)] {
+                print("\n\(triangles) triangles each, \(isCopied ? "copies of 8 poses" : "a pose each")\(shadow ? ", in shadow" : "")")
+                for count in [1, 25, 50, 100, 200, 400] {
+                    let reed = Reed(joints: 30, height: 1, radius: 0.14, sides: sides, rings: rings, influences: 4, hasFrame: false)
+                    // A step of 32 frames, ready made: what a clip costs isn't in it.
+                    let steps = (0..<32).map { step in JointTransforms(reed.bend(0.05 * sin(Float(step) * .pi / 16), 0.03 * cos(Float(step) * .pi / 16))) }
+                    var models: [ModelEntity] = [], step = 0
+                    let time = try measure(port, width: width, height: height, samples: 4, step: {
+                        step += 1
+                        for (index, model) in models.enumerated() {
+                            guard var poses = model.components[SkeletalPosesComponent.self] else { continue }
+                            poses.poses[0].jointTransforms = steps[(step + index * 5) % 32]
+                            model.components.set(poses)
+                        }
+                    }) { renderer in models = try characters(count, try reed.mesh(), isCopied: isCopied, shadow: shadow, renderer) }
+                    print("  \(count): \(format(time))")
+                    if time.average > 80 { break }
+                }
+            }
+        }
+    }
+
+    /// All over a floor in view.
+    private static func characters(_ count: Int, _ mesh: MeshResource, isCopied: Bool, shadow: Bool, _ renderer: RealityRenderer) throws -> [ModelEntity] {
+        renderer.orthographic(from: V3(0, 20, 14), height: 12)
+        renderer.sun(from: V3(-15, 30, 10), lux: 3000, shadow: shadow ? .init(shadowProjection: .fixed(zNear: 1, zFar: 80, orthographicScale: 50), depthBias: 1) : nil)
+        renderer.add(.generatePlane(width: 44, depth: 28), [surface(color(0.5, 0.6, 0.3), roughness: 0.8)])
+        let across = max(1, Int((Double(count) * 1.8).squareRoot().rounded(.up))), skin = surface(color(0.8, 0.5, 0.4), roughness: 0.7)
+        func place(_ i: Int) -> V3 { V3((Float(i % across) + 0.5) / Float(across) * 20 - 10, 0, (Float(i / across) + 0.5) / Float(across) * 22 - 6) }
+        guard isCopied else { return (0..<count).map { renderer.add(mesh, [skin], at: place($0)) } }
+        return try (0..<min(8, count)).map { first in
+            let own = Array(stride(from: first, to: count, by: 8)), data = try LowLevelInstanceData(instanceCount: own.count), model = renderer.add(mesh, [skin])
+            data.withMutableTransforms { for (index, i) in own.enumerated() { $0[index] = Transform(translation: place(i)).matrix } }
+            model.components.set(try MeshInstancesComponent(mesh: mesh, instances: data))
+            return model
+        }
+    }
+
     private struct Time {
         var average: Double
         /// What the CPU spends making and sending a frame.
@@ -62,7 +105,7 @@ import RealityKitShim
         return nil
     }
 
-    private static func measure(_ port: Port, width: Int, height: Int, samples: Int, moves: Bool = false, _ build: (RealityRenderer) throws -> Void) throws -> Time {
+    private static func measure(_ port: Port, width: Int, height: Int, samples: Int, moves: Bool = false, step: (() -> Void)? = nil, _ build: (RealityRenderer) throws -> Void) throws -> Time {
         let texture = try port.texture(width: width, height: height)
         let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture))
         let renderer = try RealityRenderer()
@@ -71,6 +114,7 @@ import RealityKitShim
         try build(renderer)
         func frame() throws -> Double {
             let start = Date()
+            step?()
             // The shadow map is drawn again when anything in it moved.
             if moves { let last = renderer.entities[renderer.entities.count - 1]; last.position.y = last.position.y == 0 ? 1e-4 : 0 }
             try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: output)

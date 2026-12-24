@@ -46,6 +46,7 @@ final class Stage {
     let grade: RealityPostEffect
     private let middle = Entity()
     private let ring = Entity()
+    private let reeds: [ModelEntity]
 
     init() throws {
         renderer = try RealityRenderer()
@@ -93,6 +94,15 @@ final class Stage {
         }
         renderer.entities.append(ring)
 
+        // Some that sway, each on joints of its own.
+        let mesh = try Self.reed(), green = Self.plain(SKColor(red: 0.55, green: 0.85, blue: 0.4, alpha: 1), roughness: 0.6)
+        reeds = (0..<14).map { index in
+            let reed = ModelEntity(mesh: mesh, materials: [green]), angle = (Float(index) + 0.5) * .pi / 7
+            reed.position = SIMD3(cos(angle) * 3.9, 0, sin(angle) * 3.9)
+            return reed
+        }
+        renderer.entities.append(contentsOf: reeds)
+
         // A field of posts: one entity, sent once. Under a shader of the
         // game's own, for only then does each copy cast a shadow.
         let posts = 140
@@ -114,6 +124,45 @@ final class Stage {
     func move(to time: TimeInterval) {
         ring.orientation = simd_quatf(angle: Float(time) * 0.5, axis: SIMD3(0, 1, 0))
         middle.orientation = simd_quatf(angle: Float(time) * -0.35, axis: SIMD3(0, 1, 0))
+        for (index, reed) in reeds.enumerated() {
+            let sway = Float(sin(time * 1.6 + Double(index) * 0.9)) * 0.2, turn = simd_quatf(angle: sway, axis: SIMD3(0, 0, 1))
+            reed.jointTransforms = (0..<Self.joints).map { Transform(rotation: turn, translation: SIMD3(0, $0 == 0 ? 0 : Self.step, 0)) }
+        }
+    }
+
+    private static let joints = 5, step: Float = 0.32
+
+    /// A stalk that hangs on a chain of joints, each vertex on the two nearest.
+    private static func reed() throws -> MeshResource {
+        let sides = 10, rings = 20, height = step * Float(joints)
+        var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], indices: [UInt32] = [], influences: [MeshJointInfluence] = []
+        for ring in 0...rings {
+            let up = Float(ring) / Float(rings), at = max(0, min(up * Float(joints) - 0.5, Float(joints - 1))), low = min(Int(at), joints - 2)
+            for side in 0..<sides {
+                let angle = Float(side) / Float(sides) * 2 * .pi, out = SIMD3(cos(angle), 0, sin(angle))
+                positions.append(out * (0.11 * (1 - up * up) + 0.005) + SIMD3(0, up * height, 0))
+                normals.append(out)
+                influences += [.init(jointIndex: low, weight: Float(low + 1) - at), .init(jointIndex: low + 1, weight: at - Float(low))]
+                guard ring < rings else { continue }
+                let a = UInt32(ring * sides + side), b = UInt32(ring * sides + (side + 1) % sides), over = UInt32(sides)
+                indices += [a, a + over, b, b, a + over, b + over]
+            }
+        }
+        var part = MeshResource.Part(id: "reed", materialIndex: 0)
+        part.positions = .init(positions)
+        part.normals = .init(normals)
+        part.triangleIndices = .init(indices)
+        part.skeletonID = "reed"
+        part.jointInfluences = .init(influences: .init(influences), influencesPerVertex: 2)
+        var contents = MeshResource.Contents()
+        contents.models = [.init(id: "reed", parts: [part])]
+        contents.skeletons = [.init(id: "reed", joints: (0..<joints).map { index in
+            .init(
+                name: "joint \(index)", parentIndex: index == 0 ? nil : index - 1, inverseBindPoseMatrix: Transform(translation: SIMD3(0, -step * Float(index), 0)).matrix,
+                restPoseTransform: Transform(translation: SIMD3(0, index == 0 ? 0 : step, 0))
+            )
+        })]
+        return try .generate(from: contents)
     }
 
     private static func plain(_ tint: SKColor, roughness: Float) -> PhysicallyBasedMaterial {

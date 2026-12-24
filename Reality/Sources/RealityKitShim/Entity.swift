@@ -34,8 +34,15 @@ import SpriteKitShim
     // Read by `deinit`, which may run on any thread.
     nonisolated(unsafe) fileprivate(set) var childEntities: [Entity] = []
     var localTransform: Transform? = Transform()
-    var modelComponent: ModelComponent?
+    var modelComponent: ModelComponent? { didSet { fitPose() } }
+    /// Only for one that has, or had, a mesh with skeletons.
+    var pose: EntityPose?
     fileprivate var otherComponents: [ObjectIdentifier: any Component] = [:]
+    /// The poses as they were given (`take`).
+    var heldPoses: SkeletalPosesComponent? {
+        get { otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] as? SkeletalPosesComponent }
+        set { otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] = newValue }
+    }
     var hasOtherComponents: Bool { !otherComponents.isEmpty }
     /// The one that has it as a root: an entity is a root or a child, once.
     weak var renderer: RealityRenderer?
@@ -84,6 +91,7 @@ import SpriteKitShim
         copy.localTransform = localTransform
         copy.modelComponent = modelComponent
         copy.otherComponents = otherComponents
+        copy.copyPose(of: self)
         if recursive {
             for child in childEntities { copy.addChild(child.clone(recursive: true)) }
         }
@@ -150,6 +158,8 @@ extension Entity {
                 entity.localTransform = transform
             } else if let model = component as? ModelComponent {
                 entity.modelComponent = model
+            } else if let poses = component as? SkeletalPosesComponent {
+                entity.take(poses)
             } else {
                 // Its own type, not `T`, which is `any Component` for one out
                 // of an array.
@@ -168,12 +178,15 @@ extension Entity {
                 entity.localTransform = nil
             } else if componentType == ModelComponent.self {
                 entity.modelComponent = nil
+            } else if componentType == SkeletalPosesComponent.self {
+                entity.leavePose()
             } else {
                 entity.otherComponents[ObjectIdentifier(componentType)] = nil
             }
         }
 
         public func removeAll() {
+            entity.leavePose()
             entity.localTransform = nil
             entity.modelComponent = nil
             entity.otherComponents = [:]

@@ -37,6 +37,10 @@ import SpriteKitShim
         /// How far along the camera's view the middle of its box is, for
         /// sorting.
         public var depth: Float
+        /// Where its joints begin in the frame's, or -1.
+        package var pose = -1
+        /// Which values a posed one's shader reads its posed place for.
+        package var lacks: LackingValues = []
         /// Copies counted.
         package var indexCount: Int { part.indexCount * (instances?.drawnCount ?? 1) }
     }
@@ -69,6 +73,11 @@ import SpriteKitShim
         /// For one that may have holes, which only its shader finds.
         public var holes: SurfaceDescription? { drawnHoles?.description }
         let drawnHoles: DrawnSurface?
+        /// As a draw's.
+        package var pose = -1
+        package var lacks: LackingValues = []
+        /// Which pose that is: another once any joint has moved.
+        package var poseVersion: UInt64 = 0
     }
 
     /// In pixels, from the top left.
@@ -88,6 +97,9 @@ import SpriteKitShim
     public var lights: [DirectionalLight] = []
     public var shadows: [Shadow] = []
     public var placements: [Placement] = []
+    /// What each joint of what is posed does to its vertices: three rows of
+    /// four numbers, one after another.
+    package var joints: [SIMD4<Float>] = []
     public var draws: [Draw] = []
     /// Runs of draws, in order, that differ in their placements alone, so that
     /// the GPU can be asked for each run at once: asking is what costs a phone
@@ -169,7 +181,7 @@ import SpriteKitShim
             // The first shadow since the last frame: once more, with an eye to
             // what casts it.
             isGathering = true
-            (lights, placements, draws, lamps) = ([], [], [], [])
+            (lights, placements, joints, draws, lamps) = ([], [], [], [], [])
             for root in roots { add(root, at: .identity, view) }
         }
         hasShadowLights = !lamps.isEmpty
@@ -216,7 +228,7 @@ import SpriteKitShim
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
         // Most carry a model and no more.
         guard entity.hasOtherComponents else {
-            if let model = entity.modelComponent { add(model, nil, at: world, casts: isGathering, view) }
+            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view) }
             for child in entity.childEntities { add(child, at: world, view) }
             return
         }
@@ -227,31 +239,60 @@ import SpriteKitShim
             lights.append(DirectionalLight(direction: back, color: SIMD4(linear: light.color).xyz * (light.intensity / 683)))
         }
         if let model = entity.modelComponent {
-            add(model, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view)
+            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view)
         }
         for child in entity.childEntities { add(child, at: world, view) }
     }
 
-    private mutating func add(_ model: ModelComponent, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View) {
+    private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View) {
         let mesh = model.mesh.storage, surfaces = model.surfaces
         var placement: Int?, isTurned = false
+        /// Where its joints are among the frame's, once a part needs them.
+        let posed = mesh.skin == nil ? nil : entity.posed()
+        var firstJoint: Int?
         #if DEBUG
         if let instances { Self.warn(of: instances, for: mesh) }
         #endif
+        /// Its entity's placement, or the part's own in it.
+        func stand(at place: float4x4?, isTurning: Bool) -> Int {
+            if let place {
+                let world = world * place
+                placements.append(Placement(world: world, normal: Self.turning(world)))
+                return placements.count - 1
+            }
+            let at = placement ?? placements.count
+            if placement == nil {
+                placement = at
+                placements.append(Placement(world: world, normal: simd_float3x3(SIMD3(), SIMD3(), SIMD3())))
+            }
+            if !isTurned, isTurning {
+                isTurned = true
+                placements[at].normal = Self.turning(world)
+            }
+            return at
+        }
         for (index, part) in mesh.parts.enumerated() where part.indexCount > 0 {
+            let detail = mesh.detail(of: index), place = detail?.place
             let given = surfaces.indices.contains(part.materialIndex) ? surfaces[part.materialIndex] : nil
+            let surface = given ?? .missing
             var bounds = part.bounds, data: LowLevelInstanceData?, isHidden = false
+            if let posed, let hung = detail?.skin { bounds = posed.bounds(of: hung, at: index) }
             // What has no material stands once where its entity is, as do
             // parts past the last ever set.
-            if let instances, let given, index < instances.partCount {
-                if let placed = instances[partIndex: index], placed.data.drawnCount > 0 {
+            if let instances, given != nil, let number = instances.number(of: index, detail) {
+                if let placed = instances[partIndex: number], placed.data.drawnCount > 0 {
                     data = placed.data
-                    bounds = placed.bounds(of: bounds)
-                } else if given.function == 0 {
-                    // It still casts, from there.
+                    if !bounds.isEmpty { bounds = placed.bounds(of: bounds) }
+                    // The copies stand in for all the places a model has.
+                    if detail?.isRepeat ?? false { isHidden = true }
+                } else {
                     isHidden = true
-                } else { continue }
+                }
+                // It still casts, from there: only a shader of the game's own
+                // casts from each copy, as Apple's do.
+                if isHidden, surface.function != 0 { continue }
             }
+            if let place, data == nil { bounds = bounds.transformed(by: place) }
             // An empty box says nothing about where the part is.
             let isAnywhere = bounds.isEmpty
             if model.boundsMargin != 0, !isAnywhere {
@@ -260,31 +301,34 @@ import SpriteKitShim
             }
             let placed = bounds.transformed(by: world)
             let isSeen = !isHidden && (isAnywhere || view.frustum.mayShow(placed))
-            let surface = given ?? .missing
             let mayCast = casts && surface.castsShadow
             guard isSeen || mayCast, !surface.isGone else { continue }
-            let at = placement ?? placements.count
-            if placement == nil {
-                placement = at
-                placements.append(Placement(world: world, normal: simd_float3x3(SIMD3(), SIMD3(), SIMD3())))
+            var pose = -1
+            if let posed, let hung = detail?.skin {
+                let first = firstJoint ?? joints.count / 3
+                if firstJoint == nil {
+                    firstJoint = first
+                    joints += posed.joints
+                }
+                pose = first + posed.skin.firstJoints[hung.skeleton]
             }
+            let lacks = detail?.skin?.lacks ?? []
             if mayCast {
-                // Only a shader of the game's own casts from each copy. The
-                // others cast once, from where their entity is: Apple's do.
                 let copies = surface.function == 0 ? nil : data
                 candidates.append(Candidate(
-                    caster: Caster(placement: at, mesh: mesh, part: part, instances: copies, culling: surface.description.culling, drawnHoles: surface.hasHoles ? surface : nil),
+                    caster: Caster(
+                        placement: stand(at: copies == nil ? place : nil, isTurning: isSeen || surface.hasHoles), mesh: mesh, part: part, instances: copies,
+                        culling: surface.description.culling, drawnHoles: surface.hasHoles ? surface : nil, pose: pose, lacks: lacks, poseVersion: pose < 0 ? 0 : posed?.version ?? 0
+                    ),
                     box: isAnywhere ? nil : placed
                 ))
-            }
-            if !isTurned, isSeen || surface.hasHoles {
-                isTurned = true
-                placements[at].normal = Self.turning(world)
             }
             guard isSeen else { continue }
             let depth = dot(placed.center - view.eye, view.forward)
             // A place that isn't a number would leave the others unsorted.
-            draws.append(Draw(placement: at, mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0))
+            draws.append(Draw(
+                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, pose: pose, lacks: lacks
+            ))
         }
     }
 
