@@ -74,6 +74,9 @@ final class GLShadows {
     func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<drawn.count { drawn[index] = nil }
+        // One that couldn't be drawn may have been over where others are.
+        var isDone = false
+        defer { if !isDone { drawn = drawn.map { _ in nil } } }
         var block = frame.batches.count
         for (index, shadow) in frame.shadows.enumerated() {
             let first = block
@@ -112,6 +115,7 @@ final class GLShadows {
             drawn[index] = now
         }
         if !drawn.contains(where: { !($0?.isKept.isEmpty ?? true) }) { stillMaps = nil }
+        isDone = true
     }
 
     private struct Pass {

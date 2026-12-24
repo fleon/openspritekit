@@ -415,7 +415,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             let cover = shadow.isQuarter ? quarter : whole.cover, middle = shadow.isQuarter ? SIMD2(Float(shadow.corner.x), Float(shadow.corner.y)) + quarter : SIMD2(repeating: whole.half)
             let place = float4x4(SIMD4(cover, 0, 0, 0), SIMD4(0, cover, 0, 0), SIMD4(0, 0, 0.5, 0), SIMD4(middle.x, middle.y, 0.5, 1)) * shadow.projection
             (head[end + index * 4], head[end + index * 4 + 1], head[end + index * 4 + 2], head[end + index * 4 + 3]) = place.columns
-            head[end + RealityFrame.maximumShadows * 4 + index] = SIMD4(shadow.isQuarter ? 0 : shadow.offset, shadow.isQuarter ? shadow.offset : 0, Float(shadow.layer), 0)
+            head[end + RealityFrame.maximumShadows * 4 + index] = SIMD4(shadow.isQuarter ? 0 : shadow.offset, shadow.isQuarter ? shadow.offset : 0, Float(shadow.layer), shadow.isQuarter ? Float((shadow.corner.x + shadow.corner.y * 2) / RealityFrame.spotShadowTexels) : -1)
         }
         glBindBuffer(gl(GL_UNIFORM_BUFFER), frameBuffer?.name ?? 0)
         head.withUnsafeBytes { glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }

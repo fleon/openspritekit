@@ -343,10 +343,36 @@ struct RealityFrameTests {
         #expect(dark.hasLocalLights && dark.localLights.isEmpty && dark.nearby.isEmpty)
     }
 
+    private struct Repeatable: RandomNumberGenerator {
+        var state: UInt64 = 1
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            let mixed = (state ^ (state >> 30)) &* 0xBF58_476D_1CE4_E5B9, again = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+            return again ^ (again >> 31)
+        }
+    }
+
+    /// A camera whose scale or angle is less than nothing mirrors the picture.
+    @Test func lightsUnderAMirroringCamera() throws {
+        let renderer = try renderer(), camera = try #require(renderer.activeCamera)
+        _ = point(at: SIMD3(0.4, 0.3, 0), in: renderer)
+        for scale in [Float(-2), 0, .infinity, .nan] {
+            camera.components[OrthographicCameraComponent.self]?.scale = scale
+            let frame = try frame(renderer)
+            if scale == -2 { #expect(reaching(SIMD3(0.4, 0.3, 0), frame) == [0]) }
+        }
+        camera.components.remove(OrthographicCameraComponent.self)
+        for degrees in [Float(-60), 0, 180, 200, 1e6, .infinity, .nan] {
+            camera.components.set(PerspectiveCameraComponent(near: 0.1, far: 40, fieldOfViewInDegrees: degrees))
+            let frame = try frame(renderer)
+            if degrees == -60 { #expect(reaching(SIMD3(0.4, 0.3, 0), frame) == [0]) }
+        }
+    }
+
     /// Whatever a light reaches is in a part of the picture that has it, and it
     /// isn't in every part.
     @Test(arguments: [false, true]) func missesNoLight(isPerspective: Bool) throws {
-        var random = SystemRandomNumberGenerator(), checked = 0, had = 0, all = 0
+        var random = Repeatable(), checked = 0, had = 0, all = 0
         func next(_ range: ClosedRange<Float>) -> Float { .random(in: range, using: &random) }
         func way() -> SIMD3<Float> {
             while true {
@@ -387,9 +413,10 @@ struct RealityFrameTests {
     /// Too many runs of them make for wider parts, and none is left out.
     @Test func hasRoomForManyLights() throws {
         let renderer = try renderer()
-        for index in 0..<250 { _ = point(0.35, at: SIMD3(Float(index % 25) / 12 - 1, Float(index / 25) / 5 - 1, 0), in: renderer) }
+        var random = Repeatable()
+        for _ in 0..<250 { _ = point(0.4, at: SIMD3(.random(in: -1...1, using: &random), .random(in: -1...1, using: &random), 0), in: renderer) }
         let frame = try #require(renderer.makeFrame(width: 1280, height: 1280))
-        #expect(frame.tile == 40 && frame.nearby.count <= RealityFrame.maximumNearby)
+        #expect(frame.tile == 80 && frame.nearby.count <= RealityFrame.maximumNearby)
         for (number, light) in frame.localLights.enumerated() where abs(light.place.x) < 1 && abs(light.place.y) < 1 { #expect(try #require(reaching(light.place, frame)).contains(number)) }
     }
 
@@ -399,7 +426,8 @@ struct RealityFrameTests {
             { $0.intensity = 0 }, { $0.intensity = -5 }, { $0.intensity = .nan }, { $0.color = .black }, { $0.attenuationRadius = 0 }, { $0.attenuationRadius = .nan }, { $0.attenuationFalloffExponent = .nan },
         ] { change(&point(at: SIMD3(0, 0, 0), in: renderer).light) }
         for outer in [Float(45), 20, 360, 400, .nan] { spot(nil, outer, from: SIMD3(0, 3, 0), in: renderer) }
-        #expect(try !frame(renderer).hasLocalLights)
+        // They still count for which shaders are used: one may come on.
+        #expect(try frame(renderer).localLights.isEmpty && frame(renderer).hasLocalLights)
         _ = point(at: SIMD3(0, 0, 0), in: renderer).light.attenuationFalloffExponent = -3
         spot(from: SIMD3(0, 3, 0), in: renderer)
         #expect(try frame(renderer).localLights.map(\.exponent) == [0, 2])
@@ -454,6 +482,8 @@ struct RealityFrameTests {
         #expect(try shadow { _ in } == nil)
         light.light.attenuationRadius = .infinity
         #expect(try shadow { _ in }?.casters.count == 5)
+        light.light.attenuationRadius = .greatestFiniteMagnitude
+        #expect(try shadow { _ in }?.projection.columns.2.z.isFinite == true)
     }
 
     @Test func givesARendererBackItsRoots() throws {

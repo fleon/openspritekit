@@ -45,7 +45,7 @@ private func shadow(bias: Float = 1, near: Float? = nil, far: Float? = nil, _ ch
 }
 
 extension ParityScene {
-    static let lights = [points, spots, spotShadows, manyLights, eightMaps, litLooks, lateLights]
+    static let lights = [points, spots, spotShadows, spotRims, manyLights, eightMaps, litLooks, lateLights]
 
     /// Lights near and far, dim and bright, that end soon or never and fall in
     /// other ways, on smooth and rough, metal and clay, with a weak sun.
@@ -120,6 +120,25 @@ extension ParityScene {
         renderer.spot(from: V3(2.6, 3.4, 1), to: V3(2.6, 0, 0.8), 4000, color(0.6, 1, 0.6), inner: 40, outer: 70, shadow: shadow(near: 1.4, far: 3))
         renderer.spot(from: V3(4, 3, -3), to: V3(1.6, 0, -1.6), 4000, color(1, 0.5, 0.8), inner: 30, outer: 60, radius: 6, shadow: shadow(bias: 5) { $0.cullModeOverride = .front })
         renderer.spot(from: V3(-4, 2, 3.6), to: V3(-2, 0, 1), 1500)
+    }
+
+    /// Slopes and a floor at the hard edges of cones, with a small bias and a large
+    /// one, and nothing that casts on them: what is looked up beyond a map's
+    /// edge, beside which another light's may be, isn't dark.
+    static let spotRims = ParityScene(name: "spot-rims", width: 320, height: 224) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0.1))
+        renderer.orthographic(from: V3(0, 10, 4), height: 8)
+        let stone = surface(color(0.8, 0.8, 0.75), roughness: 0.9)
+        for (index, (bias, inner, outer)) in [(Float(1), Float(55), Float(60)), (5, 55, 60), (3, 45, 60), (1, 159, 160)].enumerated() {
+            let middle = V3(Float(index % 2) * 5 - 2.5, 0, Float(index / 2) * 4 - 2), height: Float = index == 3 ? 0.4 : 2.4
+            renderer.spot(from: middle + V3(0, height, 0), to: middle, index == 3 ? 400 : 6000, inner: inner, outer: outer, shadow: shadow(bias: bias))
+            guard index < 3 else { renderer.add(.generatePlane(width: 4.4, depth: 3.6), [stone], at: middle); continue }
+            for side in 0..<4 {
+                let turn = simd_quatf(angle: Float(side) * .pi / 2, axis: V3(0, 1, 0)), slope = renderer.add(.generatePlane(width: 1, depth: 1), [stone], at: middle + turn.act(V3(1.2, 0.2, 0)))
+                slope.orientation = turn * simd_quatf(angle: side % 2 == 0 ? 0.8 : -0.8, axis: V3(0, 0, 1))
+            }
+        }
     }
 
     /// A field of small lights over a floor in many parts.

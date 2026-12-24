@@ -336,9 +336,10 @@ Of point and spot lights Apple's draws any number, and the port the 255
 brightest from the eye of those that reach into view. A pixel goes only through
 those near it: the CPU lays the picture out in up to 1,024 squares and notes in
 a uniform block which lights may reach what each one shows, whatever is drawn
-there, so nothing is worked out for each entity. As soon as a scene has one, in
-view or not, everything lit is drawn with programs that look for them, so that
-none has to be built as one comes into view; a scene without any keeps the
+there, so nothing is worked out for each entity. As soon as a scene has one that is
+enabled, in view or not and at any intensity, everything lit is drawn with
+programs that look for them, so that none has to be built as one comes into view
+or on: a lamp to be lit later is better kept at 0 than disabled. And a scene without any keeps the
 programs it had, to the letter.
 
 ### Order
@@ -889,7 +890,8 @@ Each step draws something, and has its parity scenes and its tests:
 
 - **Local lights:** past 255 that reach into view the faintest are left out, and
   Apple's has no such end. Not there at all is what came with version 27:
-  `ProjectiveTexture`, a spot light's size and its shadow's quality.
+  `ProjectiveTexture`, `SurroundingsLight`, `layers`, a spot light's size and its
+  shadow's quality.
 - **`MeshResource.contents`** can't be read back, nor its contents be replaced.
 - **From joints to none:** an entity whose mesh had a skeleton and is given one
   without goes on showing the old mesh on Apple. A second change of mesh to

@@ -226,7 +226,8 @@ nonisolated enum Shaders {
         vec4 seen = u_shadowPlaces[map] * vec4(from, 1.0);
         vec3 place = seen.xyz / seen.w;
         // No shadows past what the map covers. A spot light's covers it all.
-        if (way.y == 0.0 && (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim))))) return 1.0;
+        bool isQuarter = way.w >= 0.0;
+        if (!isQuarter && (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim))))) return 1.0;
     """ : """
     vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
         vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
@@ -243,7 +244,16 @@ nonisolated enum Shaders {
         mediump vec3 fromX = vec3(-2.0 + (weights.x * f.x + weights.y * (1.0 - f.x)) / x.x, (weights.y * (1.0 - f.x) + weights.z * f.x) / middle, 2.0 + weights.x * f.x / x.y);
         mediump vec3 fromY = vec3(-2.0 + (weights.x * f.y + weights.y * (1.0 - f.y)) / y.x, (weights.y * (1.0 - f.y) + weights.z * f.y) / middle, 2.0 + weights.x * f.y / y.y);
         vec3 atX = (texel.x + 0.5 + fromX) / size, atY = (texel.y + 0.5 + fromY) / size;
-        mediump vec3 wide = vec3(x.x, middle, x.y), high = vec3(y.x, middle, y.y);
+        \(hasSpots ? """
+    // Beside its quarter is another light's.
+        if (isQuarter) {
+            const float half1 = 0.5 / size;
+            vec2 corner = vec2(int(way.w) & 1, int(way.w) >> 1) * 0.5;
+            atX = clamp(atX, corner.x + half1, corner.x + 0.5 - half1);
+            atY = clamp(atY, corner.y + half1, corner.y + 0.5 - half1);
+        }
+        mediump vec3 wide = vec3(x.x
+    """ : "mediump vec3 wide = vec3(x.x"), middle, x.y), high = vec3(y.x, middle, y.y);
         float layer = \(hasSpots ? "way.z" : "float(map)");
         mediump float sum = 0.0;
         for (int row = 0; row < 3; row++) {
@@ -307,7 +317,7 @@ nonisolated enum Shaders {
                 \(hasShadows ? "if (cone.z >= 0.0) through = port_through(int(cone.z), G, min(dot(G, L), 1.0));" : "")
                 if (through <= 0.0) continue;
                 // As near as a centimetre.
-                \(shine("min(bright.rgb * (window * window * pow(max(far2, 1e-4), bright.a)), 64000.0)"))
+                \(shine("min(bright.rgb * (window * window * min(pow(max(far2, 1e-4), bright.a), 1e30)), 64000.0)"))
             }
     """ }
 
@@ -353,8 +363,7 @@ nonisolated enum Shaders {
             \(lights.haveShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
         \(shine("u_lights[i * 2 + 1].rgb"))
-        }
-    \(lights.areLocal ? nearbyLighting(hasShadows: lights.haveShadows) : "")
+        }\(lights.areLocal ? "\n" + nearbyLighting(hasShadows: lights.haveShadows) : "")
         return sum;
     }
 

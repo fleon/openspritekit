@@ -137,8 +137,9 @@ import SpriteKitShim
     public var lights: [DirectionalLight] = []
     /// Of the point and spot lights, those that may reach what is seen.
     public var localLights: [LocalLight] = []
-    /// Whether there are any, in view or not: then the shaders that look for
-    /// them are used, rather than all change as one comes into view.
+    /// Whether there are any, in view or not and however dim: then the shaders
+    /// that look for them are used, rather than all change as one comes into
+    /// view or on.
     public var hasLocalLights = false
     /// The picture in squares, for each pixel to go through few of them: how many
     /// pixels wide, how many side by side and, row by row from the top, which
@@ -251,7 +252,6 @@ import SpriteKitShim
         }
         for lamp in lamps { addShadow(of: lamp, camera, at: place) }
         for lamp in spotLamps.prefix(max(0, Self.maximumShadows - lamps.count)) { addShadow(of: lamp, seenIn: view.frustum) }
-        hasLocalLights = !localLights.isEmpty
         if hasLocalLights { spreadLights(in: view) }
         sort()
         batches = Self.batches(of: draws.count) { draws[$0].isAlike(draws[$1]) }
@@ -323,9 +323,11 @@ import SpriteKitShim
             lights.append(DirectionalLight(direction: back, color: SIMD4(linear: light.color).xyz * (light.intensity / 683)))
         }
         if let light = entity.components[PointLightComponent.self] {
+            hasLocalLights = true
             add(LocalLight(place: world.columns.3.xyz, color: SIMD4(linear: light.color).xyz * (light.intensity / (4 * .pi * 683)), radius: light.attenuationRadius, exponent: light.attenuationFalloffExponent))
         }
         if let light = entity.components[SpotLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
+            hasLocalLights = true
             let (inner, outer) = (cos(light.innerAngleInDegrees * .pi / 360), cos(light.outerAngleInDegrees * .pi / 360))
             // A cone all the way round is none, as on Apple.
             if inner > outer, light.outerAngleInDegrees < 360 {
@@ -664,11 +666,19 @@ extension RealityFrame {
 
     /// From where to where a ball is seen, from −1 to 1 across the picture and up it.
     private func span(_ middle: SIMD3<Float>, _ radius: Float) -> (low: SIMD2<Float>, high: SIMD2<Float>) {
-        let everywhere = (low: SIMD2<Float>(-1, -1), high: SIMD2<Float>(1, 1))
-        guard radius.isFinite else { return everywhere }
+        guard radius.isFinite else { return (SIMD2(-1, -1), SIMD2(1, 1)) }
         let seen = view.transform(point: middle), scale = SIMD2(projection.columns.0.x, projection.columns.1.y)
-        if projection.columns.2.w == 0 { return (SIMD2(seen.x - radius, seen.y - radius) * scale, SIMD2(seen.x + radius, seen.y + radius) * scale) }
-        var (low, high) = everywhere
+        var (low, high) = (SIMD2<Float>(-1, -1), SIMD2<Float>(1, 1))
+        /// A camera's scale or angle may be less than nothing, and mirror it.
+        func bound(_ axis: Int, _ from: Float, _ to: Float) {
+            let ends = (from * scale[axis], to * scale[axis])
+            guard !ends.0.isNaN, !ends.1.isNaN else { return }
+            (low[axis], high[axis]) = (max(-1, min(ends.0, ends.1, 1)), min(1, max(ends.0, ends.1, -1)))
+        }
+        if projection.columns.2.w == 0 {
+            for axis in 0..<2 { bound(axis, seen[axis] - radius, seen[axis] + radius) }
+            return (low, high)
+        }
         let depth = -seen.z
         for axis in 0..<2 {
             // By the two lines from the eye that touch it; one that goes
@@ -676,8 +686,7 @@ extension RealityFrame {
             let off = seen[axis], touch = off * off + depth * depth - radius * radius
             guard touch > 0 else { continue }
             let along = touch.squareRoot(), (lower, upper) = (depth * along + off * radius, depth * along - off * radius)
-            if lower > 0 { low[axis] = max(-1, (off * along - depth * radius) / lower * scale[axis]) }
-            if upper > 0 { high[axis] = min(1, (off * along + depth * radius) / upper * scale[axis]) }
+            bound(axis, lower > 0 ? (off * along - depth * radius) / lower : -.infinity, upper > 0 ? (off * along + depth * radius) / upper : .infinity)
         }
         return (low, high)
     }
@@ -702,7 +711,8 @@ extension RealityFrame {
     /// empty, so that past its edge there is light.
     public nonisolated static let shadowCover = 1019
     /// Lights past this many shine through everything, as on Apple: the first
-    /// ones, in the order of the entities, have the shadows.
+    /// ones have the shadows, directional ones before spot lights and otherwise
+    /// in the order of the entities.
     public nonisolated static let maximumShadows = 8
 
     private mutating func addShadow(of lamp: Lamp, _ camera: Entity, at cameraPlace: float4x4) {
@@ -770,7 +780,8 @@ extension RealityFrame {
     private mutating func addShadow(of lamp: SpotLamp, seenIn view: Frustum) {
         func plane(_ plane: SpotLightComponent.Shadow.ShadowClippingPlane, _ automatic: Float) -> Float { if case let .fixed(distance) = plane { distance } else { automatic } }
         var near = plane(lamp.shadow.zNear, 0.01)
-        let far = plane(lamp.shadow.zFar, lamp.radius), half = tan(lamp.angle / 2) * Self.spotShadowCover
+        // Past what 32 bits can work with it is as far as can be.
+        let end = plane(lamp.shadow.zFar, lamp.radius), far = end > 1e9 ? .infinity : end, half = tan(lamp.angle / 2) * Self.spotShadowCover
         guard near > 0, near.isFinite, far > near, half > 0, half.isFinite, lamp.angle < .pi, lamp.shadow.depthBias.isFinite else { return }
         let fromLight = lamp.place.inverse
         // As a perspective camera's.
