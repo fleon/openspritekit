@@ -45,11 +45,14 @@ import Foundation
     return left == 0 && outlives
 }
 
-/// Whether edges stay smooth in a pass too heavy for a tiled GPU's memory.
+/// Whether edges stay smooth in a pass too heavy for a tiled GPU's memory, and
+/// a shadow map drawn in part is as one drawn whole.
 @MainActor func isUnstrained(_ port: Port) throws -> Bool {
     let changed = try port.strained()
     print("\(changed == 0 ? "alike    " : "DIFFERENT") with eight million triangles out of sight: \(changed) pixels off")
-    return changed == 0
+    let differ = try port.keptShadowsDiffer()
+    print("\(differ == 0 ? "alike    " : "DIFFERENT") with the shadows of what stands still kept: \(differ) pixels off")
+    return changed == 0 && differ == 0
 }
 
 #if os(macOS)

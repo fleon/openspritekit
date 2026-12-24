@@ -33,6 +33,10 @@ import Testing
         #expect(try #require(Port()).strained() == 0)
     }
 
+    @Test func keptShadowsAreAsWholeOnes() throws {
+        #expect(try #require(Port()).keptShadowsDiffer() == 0)
+    }
+
     /// A game's shader that doesn't compile stands out, and takes nothing else
     /// with it.
     @Test func aBrokenShaderIsMagenta() throws {

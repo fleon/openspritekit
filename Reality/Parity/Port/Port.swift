@@ -153,6 +153,54 @@ import SpriteKitShim
         return stride(from: 0, to: light.count, by: 4).count { i in (0..<3).contains { abs(light[i + $0] - heavy[i + $0]) > 0.01 } }
     }
 
+    /// How many pixels differ between a shadow map kept from frame to frame,
+    /// as things in it stand still, move, come and go, and one drawn whole,
+    /// at the worst of the frames.
+    func keptShadowsDiffer() throws -> Int {
+        let width = 256, height = 192
+        /// The scene as it is in a frame, and the way there from the last.
+        func build(_ reality: RealityRenderer, isWhole frame: Int?) throws -> (Int) throws -> Void {
+            reality.cameraSettings.colorBackground = .color(gray(0))
+            reality.orthographic(from: V3(0, 12, 8), height: 9)
+            reality.sun(from: V3(3, 6, 2), lux: 1000, shadow: .init(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+            reality.add(.generatePlane(width: 14, depth: 12), [surface(color(1, 1, 1), roughness: 1)])
+            let ball = MeshResource.generateSphere(radius: 0.4), box = MeshResource.generateBox(size: 0.5), clay = surface(color(0.8, 0.5, 0.3), roughness: 0.8)
+            // Each a run of alike ones, so that some of a run move.
+            var balls: [ModelEntity] = [], boxes: [ModelEntity] = []
+            for i in 0..<24 { balls.append(reality.add(ball, [clay], at: V3(Float(i % 6) * 1.6 - 4, 0.5, Float(i / 6) * 1.6 - 3))) }
+            for i in 0..<6 { boxes.append(reality.add(box, [clay], at: V3(Float(i) * 1.6 - 3.2, 1.5, -2.2))) }
+            func step(_ frame: Int) {
+                // One moves all along, one stops, one sets off, one goes and
+                // comes back, and one is there late.
+                boxes[0].position.z = Float(frame) * 0.05
+                boxes[1].position.z = Float(min(frame, 12)) * 0.1
+                balls[7].position.y = 0.5 + Float(max(0, frame - 16)) * 0.1
+                balls[9].isEnabled = !(20..<30).contains(frame)
+                boxes[5].isEnabled = frame > 24
+            }
+            if let frame { step(frame) }
+            return step
+        }
+        func picture(_ reality: RealityRenderer, _ texture: RuntimeTexture) throws -> [Float] {
+            try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
+            return try renderer.read(texture)
+        }
+        let texture = try texture(width: width, height: height), other = try self.texture(width: width, height: height)
+        let reality = try RealityRenderer(), step = try build(reality, isWhole: nil)
+        var kept: [[Float]] = [], worst = 0
+        for frame in 0..<40 {
+            try step(frame)
+            kept.append(try picture(reality, texture))
+        }
+        for frame in 0..<40 {
+            let whole = try RealityRenderer()
+            _ = try build(whole, isWhole: frame)
+            let picture = try picture(whole, other)
+            worst = max(worst, stride(from: 0, to: picture.count, by: 4).count { picture[$0..<$0 + 4] != kept[frame][$0..<$0 + 4] })
+        }
+        return worst
+    }
+
     /// How many buffers and textures stay behind once a scene and its backdrop
     /// have gone.
     func leftBehind(_ scene: ParityScene) throws -> Int {

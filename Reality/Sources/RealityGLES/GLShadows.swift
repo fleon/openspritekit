@@ -6,19 +6,21 @@ import SpriteKitShim
 /// The lights' shadow maps, a layer each: how far from the light the first
 /// thing in its way is.
 final class GLShadows {
-    private let maps = GLObject(.texture)
-    private let layers: [GLObject]
+    private let maps: GLDepthLayers
+    /// Maps of what stands still alone, once there is enough of it to be
+    /// worth one: each frame then draws the rest over a copy.
+    private var stillMaps: GLDepthLayers?
     private var drawn: [Drawn?]
     /// Where the alike ones stand.
     private let places = GLObject(.buffer)
     /// The frame it was last used in.
     var lastUsed = 0
 
-    var count: Int { layers.count }
-    var isLost: Bool { maps.isLost }
+    var count: Int { drawn.count }
+    var isLost: Bool { maps.texture.isLost }
 
     /// What a layer holds, to leave it be while nothing in it moves.
-    private struct Drawn {
+    fileprivate struct Drawn {
         struct Caster: Equatable {
             var world: float4x4
             var mesh: ObjectIdentifier
@@ -41,68 +43,84 @@ final class GLShadows {
 
         var projection: float4x4
         var casters: [Caster]
+        /// For how many of the maps drawn each has been as it is.
+        var ages: [Int]
+        /// Which are in the map of what stands still. Empty without one.
+        var isKept: [Bool] = []
         /// Held, so that nothing else takes their identities.
         var held: [AnyObject]
     }
 
     init(count: Int) throws {
-        layers = (0..<count).map { _ in GLObject(.framebuffer) }
+        maps = try GLDepthLayers(count: count)
         drawn = [Drawn?](repeating: nil, count: count)
-        let target = gl(GL_TEXTURE_2D_ARRAY)
-        glActiveTexture(gl(GL_TEXTURE0 + Shaders.shadowUnit))
-        glBindTexture(target, maps.name)
-        glTexStorage3D(target, 1, gl(GL_DEPTH_COMPONENT24), GLsizei(RealityFrame.shadowTexels), GLsizei(RealityFrame.shadowTexels), GLsizei(count))
-        for (name, value) in [
-            (GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
-            (GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE), (GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL),
-        ] { glTexParameteri(target, gl(name), value) }
-        for (index, layer) in layers.enumerated() {
-            glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
-            glFramebufferTextureLayer(gl(GL_FRAMEBUFFER), gl(GL_DEPTH_ATTACHMENT), maps.name, 0, GLint(index))
-            // It has no colour.
-            var none = gl(GL_NONE)
-            glDrawBuffers(1, &none)
-            glReadBuffer(none)
-            let status = glCheckFramebufferStatus(gl(GL_FRAMEBUFFER))
-            guard status == gl(GL_FRAMEBUFFER_COMPLETE) else { throw RealityGLError("a shadow map isn't complete: 0x\(String(status, radix: 16))") }
-        }
     }
 
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
     /// `prepare` readies one with holes, of which `block` is the uniforms.
-    func draw(_ frame: RealityFrame, with program: (GLPrograms.Kind) throws -> GLProgram, _ prepare: (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
+    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
-        var block = frame.batches.count
+        var block = frame.batches.count, budget = Self.mostJoined
         for (index, shadow) in frame.shadows.enumerated() {
             let first = block
             block += shadow.batches.count { shadow.casters[$0.lowerBound].holes != nil }
             let casters = shadow.casters.map { caster in
                 Drawn.Caster(
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
-                    version: caster.mesh.vertexBuffers.reduce(caster.mesh.indices.version) { $0 &+ $1.version } &+ (caster.instances?.bytes.version ?? 0),
+                    version: caster.mesh.version &+ (caster.instances?.bytes.version ?? 0),
                     offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology,
                     instances: caster.instances.map(ObjectIdentifier.init), instanceCount: caster.instances?.drawnCount ?? 1, culling: caster.culling,
                     holes: caster.holes, texels: caster.holes?.textures?.texels.map { .init(storage: ObjectIdentifier($0.storage), version: $0.version) } ?? []
                 )
             }
             // The game's own shader may move its holes with the time or the eye.
-            let isStill = !shadow.casters.contains { $0.holes?.function?.readsMoment ?? false }
-            if isStill, let drawn = drawn[index], drawn.projection == shadow.projection, drawn.casters == casters { continue }
+            let shifts = shadow.casters.map { $0.holes?.function?.readsMoment ?? false }, last = drawn[index]
+            if let last, last.projection == shadow.projection, last.casters == casters, !shifts.contains(true) { continue }
             drawn[index] = nil
-            try draw(shadow, in: frame, into: layers[index], with: program, from: first, prepare)
-            drawn[index] = Drawn(
-                projection: shadow.projection, casters: casters,
+            var now = Drawn(
+                projection: shadow.projection, casters: casters, ages: [Int](repeating: 0, count: casters.count),
                 held: shadow.casters.map(\.mesh) + shadow.casters.compactMap(\.instances) + shadow.casters.flatMap { $0.holes?.textures?.texels.map(\.storage) ?? [] }
             )
+            if let last, last.projection == shadow.projection { now.follow(last, shifts: shifts) }
+            let pass = Pass(shadow: shadow, frame: frame, program: program, prepare: prepare, first: first)
+            if now.keepsMore() {
+                now.isKept = now.ages.map { $0 >= Drawn.settled }
+                let still = if let stillMaps, !stillMaps.texture.isLost { stillMaps } else { try GLDepthLayers(count: count) }
+                stillMaps = still
+                try draw(pass, now.isKept, into: still.layers[index], &budget)
+            }
+            if now.isKept.isEmpty {
+                try draw(pass, nil, into: maps.layers[index], &budget)
+            } else if let stillMaps {
+                stillMaps.copy(index, to: maps)
+                try draw(pass, now.isKept.map { !$0 }, into: maps.layers[index], isOver: true, &budget)
+            }
+            drawn[index] = now
         }
+        if !drawn.contains(where: { !($0?.isKept.isEmpty ?? true) }) { stillMaps = nil }
     }
 
-    private func draw(_ shadow: RealityFrame.Shadow, in frame: RealityFrame, into layer: GLObject, with program: (GLPrograms.Kind) throws -> GLProgram, from first: Int, _ prepare: (GLProgram, SurfaceDescription, Int) -> Void) throws {
-        let texels = RealityFrame.shadowTexels, cover = RealityFrame.shadowCover
+    /// How many vertices are gone through in a frame to join their places
+    /// (`GLOutline`).
+    private static let mostJoined = 40_000
+
+    private struct Pass {
+        var shadow: RealityFrame.Shadow
+        var frame: RealityFrame
+        var program: (GLPrograms.Kind) throws -> GLProgram
+        var prepare: (GLProgram, SurfaceDescription, Int) -> Void
+        /// Where the uniforms of those with holes begin.
+        var first: Int
+    }
+
+    /// Draws all the casters or the `chosen`, over what the layer holds with
+    /// `isOver`.
+    private func draw(_ pass: Pass, _ chosen: [Bool]?, into layer: GLObject, isOver: Bool = false, _ budget: inout Int) throws {
+        let texels = RealityFrame.shadowTexels, cover = RealityFrame.shadowCover, shadow = pass.shadow, frame = pass.frame
         glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
-        glClear(GLbitfield(GL_DEPTH_BUFFER_BIT))
+        if !isOver { glClear(GLbitfield(GL_DEPTH_BUFFER_BIT)) }
         glViewport(0, 0, GLsizei(texels), GLsizei(texels))
         // The rim, which begins and ends in the middle of a texel, stays empty.
         // Of the texels on its line the left and the top ones are drawn.
@@ -111,30 +129,32 @@ final class GLShadows {
         glScissor(GLint(rim), GLint(rim + 1), GLsizei(cover), GLsizei(cover))
         defer { glDisable(gl(GL_SCISSOR_TEST)) }
         let scale = Float(cover) / Float(texels), projection = float4x4(diagonal: SIMD4(scale, scale, 1, 1)) * shadow.projection
-        var current: GLProgram?, block = first
-        var mesh: LowLevelMesh?, wasInstanced = false, culling: SurfaceDescription.Culling?, placement = -1
-        let worlds = shadow.batches.flatMap { $0.count > 1 ? shadow.casters[$0].map { frame.placements[$0.placement].world } : [] }
+        let batches = shadow.batches.map { batch in batch.filter { chosen?[$0] ?? true } }
+        var current: GLProgram?, block = pass.first
+        var mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, wasWhole = false, culling: SurfaceDescription.Culling?, placement = -1
+        // One of a run keeps to the run's way, which its uniforms are for.
+        let worlds = zip(shadow.batches, batches).flatMap { all, some in all.count > 1 ? some.map { frame.placements[shadow.casters[$0].placement].world } : [] }
         if !worlds.isEmpty {
             glBindBuffer(gl(GL_ARRAY_BUFFER), places.name)
             worlds.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }
         }
         var next = 0
-        for batch in shadow.batches {
-            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1
-            let wanted = try program(caster.holes.map { .surface(SurfaceLook(caster: $0, isInstanced: isInstanced)) } ?? .shadow(isInstanced: isInstanced))
+        for (batch, some) in zip(shadow.batches, batches) {
+            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.holes == nil
+            defer { if !isWhole { block += 1 } }
+            guard !some.isEmpty else { continue }
+            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, isInstanced: isInstanced)) } ?? .shadow(isInstanced: isInstanced))
             if wanted !== current {
                 current = wanted
                 placement = -1
                 glUseProgram(wanted.object.name)
             }
-            if let surface = caster.holes {
-                prepare(wanted, surface, block)
-                block += 1
-            }
-            if caster.mesh !== mesh || isInstanced != wasInstanced {
+            if let surface = caster.holes { pass.prepare(wanted, surface, block) }
+            if caster.mesh !== mesh || isInstanced != wasInstanced || isWhole != wasWhole {
                 mesh = caster.mesh
                 wasInstanced = isInstanced
-                GLMesh.bind(caster.mesh, isInstanced: isInstanced)
+                wasWhole = isWhole
+                bound = isWhole ? GLMesh.bindOutline(of: caster.mesh, isInstanced: isInstanced, budget: &budget) : GLMesh.bind(caster.mesh, isInstanced: isInstanced)
             }
             if caster.culling != culling {
                 culling = caster.culling
@@ -153,17 +173,121 @@ final class GLShadows {
             if let data = caster.instances {
                 instances = GLInstances(data)
             } else if batch.count > 1 {
-                instances = GLInstances(buffer: places, offset: next * MemoryLayout<float4x4>.stride, count: batch.count)
-                next += batch.count
+                instances = GLInstances(buffer: places, offset: next * MemoryLayout<float4x4>.stride, count: some.count)
+                next += some.count
             }
-            caster.part.draw(of: caster.mesh, instances)
+            caster.part.draw(of: caster.mesh, bound, instances)
         }
     }
 
     func bind() {
         glActiveTexture(gl(GL_TEXTURE0 + Shaders.shadowUnit))
-        glBindTexture(gl(GL_TEXTURE_2D_ARRAY), maps.name)
+        glBindTexture(gl(GL_TEXTURE_2D_ARRAY), maps.texture.name)
         glBindSampler(GLuint(Shaders.shadowUnit), 0)
+    }
+}
+
+extension GLShadows.Drawn {
+    /// How many maps a caster is drawn into as it is before it is taken for
+    /// one that stands still.
+    static let settled = 4
+
+    private func indices(where isCounted: (Int) -> Bool) -> Int {
+        casters.indices.reduce(0) { isCounted($1) ? $0 + casters[$1].count * casters[$1].instanceCount : $0 }
+    }
+
+    /// Where each run of casters of one part of one mesh is: they are sorted
+    /// so, and a character may be of another mesh in every frame.
+    private var runs: [Run: Range<Int>] {
+        var runs: [Run: Range<Int>] = [:], start = 0
+        for index in casters.indices.dropFirst() where Run(casters[index]) != Run(casters[start]) {
+            runs[Run(casters[start])] = start..<index
+            start = index
+        }
+        if !casters.isEmpty { runs[Run(casters[start])] = start..<casters.count }
+        return runs
+    }
+
+    private struct Run: Hashable {
+        var mesh: ObjectIdentifier
+        var offset: Int
+        var culling: SurfaceDescription.Culling
+        var hasHoles: Bool
+
+        init(_ caster: Caster) { (mesh, offset, culling, hasHoles) = (caster.mesh, caster.offset, caster.culling, caster.holes != nil) }
+    }
+
+    /// Takes over from the last map how long each has stood still, and what
+    /// is kept if all of that is still there. A run is gone through in order
+    /// and few places are looked at for each: one not found counts as new.
+    mutating func follow(_ last: Self, shifts: [Bool]) {
+        let lastRuns = last.runs
+        var matches = [Int](repeating: -1, count: casters.count), found = 0
+        for (run, range) in runs {
+            guard let lastRange = lastRuns[run] else { continue }
+            var old = lastRange.lowerBound
+            for index in range where old < lastRange.upperBound {
+                if let match = (old..<min(old + 8, lastRange.upperBound)).first(where: { last.casters[$0] == casters[index] }) {
+                    matches[index] = match
+                    old = match + 1
+                    found += 1
+                } else if range.count == lastRange.count {
+                    // It moved, most likely, and the next is the next.
+                    old += 1
+                }
+            }
+        }
+        guard found > 0 else { return }
+        var kept = 0
+        for (index, match) in matches.enumerated() where match >= 0 && !shifts[index] {
+            ages[index] = last.ages[match] + 1
+            if !last.isKept.isEmpty, last.isKept[match] { kept += 1 }
+        }
+        guard !last.isKept.isEmpty, kept == last.isKept.count(where: { $0 }) else { return }
+        isKept = matches.map { $0 >= 0 && last.isKept[$0] }
+    }
+
+    /// Whether what stands still is worth drawing into a map of its own, or
+    /// into one again. A copy costs a phone about as much as 50,000 triangles.
+    func keepsMore() -> Bool {
+        let settled = indices { ages[$0] >= Self.settled && (isKept.isEmpty || !isKept[$0]) }
+        return settled >= 150_000 && settled * 8 >= indices { _ in true }
+    }
+}
+
+/// Depth textures of a shadow map's size, one behind another, each to be drawn
+/// into.
+@MainActor private final class GLDepthLayers {
+    let texture = GLObject(.texture)
+    let layers: [GLObject]
+
+    init(count: Int) throws {
+        layers = (0..<count).map { _ in GLObject(.framebuffer) }
+        let target = gl(GL_TEXTURE_2D_ARRAY)
+        glActiveTexture(gl(GL_TEXTURE0 + Shaders.shadowUnit))
+        glBindTexture(target, texture.name)
+        glTexStorage3D(target, 1, gl(GL_DEPTH_COMPONENT24), GLsizei(RealityFrame.shadowTexels), GLsizei(RealityFrame.shadowTexels), GLsizei(count))
+        for (name, value) in [
+            (GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE),
+            (GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE), (GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL),
+        ] { glTexParameteri(target, gl(name), value) }
+        for (index, layer) in layers.enumerated() {
+            glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
+            glFramebufferTextureLayer(gl(GL_FRAMEBUFFER), gl(GL_DEPTH_ATTACHMENT), texture.name, 0, GLint(index))
+            // It has no colour.
+            var none = gl(GL_NONE)
+            glDrawBuffers(1, &none)
+            glReadBuffer(none)
+            let status = glCheckFramebufferStatus(gl(GL_FRAMEBUFFER))
+            guard status == gl(GL_FRAMEBUFFER_COMPLETE) else { throw RealityGLError("a shadow map isn't complete: 0x\(String(status, radix: 16))") }
+        }
+    }
+
+    func copy(_ index: Int, to other: GLDepthLayers) {
+        let size = GLint(RealityFrame.shadowTexels)
+        glBindFramebuffer(gl(GL_READ_FRAMEBUFFER), layers[index].name)
+        glBindFramebuffer(gl(GL_DRAW_FRAMEBUFFER), other.layers[index].name)
+        glBlitFramebuffer(0, 0, size, size, 0, 0, size, size, GLbitfield(GL_DEPTH_BUFFER_BIT), gl(GL_NEAREST))
     }
 }
 
@@ -181,10 +305,10 @@ extension SurfaceDescription.Culling {
 
 extension LowLevelMesh.Part {
     /// Draws it, its mesh being bound: once, or at each of the places.
-    func draw(of mesh: LowLevelMesh, _ instances: GLInstances?) {
+    func draw(of mesh: LowLevelMesh, _ bound: GLMesh?, _ instances: GLInstances?) {
         let type = gl(mesh.descriptor.indexType == .uint16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT), from = UnsafeRawPointer(bitPattern: indexOffset)
         if let instances {
-            GLMesh.setInstances(instances, of: mesh)
+            bound?.setInstances(instances)
             glDrawElementsInstanced(gl(topology.gl), GLsizei(indexCount), type, from, GLsizei(instances.count))
         } else {
             glDrawElements(gl(topology.gl), GLsizei(indexCount), type, from)

@@ -172,7 +172,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
         glFrontFace(gl(GL_CCW))
-        try maps.draw(frame, with: { try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
+        try maps.draw(frame, with: { [programs] in try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
             textures.bind(surface, for: program, abilities)
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(block * stride), GLsizeiptr(DrawBlock.size))
         }
@@ -191,7 +191,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         let hasShadows = !frame.shadows.isEmpty
-        var program: GLProgram?, mesh: LowLevelMesh?, wasInstanced = false, place = 0
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
         for (index, batch) in frame.batches.enumerated() {
             let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
@@ -208,7 +208,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
-                GLMesh.bind(draw.mesh, isInstanced: isInstanced)
+                bound = GLMesh.bind(draw.mesh, isInstanced: isInstanced)
             }
             if surface.culling != culling {
                 culling = surface.culling
@@ -242,7 +242,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 instances = GLInstances(buffer: placeBuffer, offset: place * MemoryLayout<float4x4>.stride, count: batch.count)
                 place += batch.count
             }
-            draw.part.draw(of: draw.mesh, instances)
+            draw.part.draw(of: draw.mesh, bound, instances)
         }
         // The next clear needs it on.
         glDepthMask(1)

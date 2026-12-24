@@ -54,18 +54,53 @@ final class GLMesh {
     private final class Pair {
         var once: GLMesh?
         var many: GLMesh?
+        /// For shadow maps, once it has been drawn into a few as it is.
+        var outline: GLOutline?
+        var version: UInt64 = 0
+        var drawnAsIs = 0
+        var hasOutline = true
+    }
+
+    private static func pair(of mesh: LowLevelMesh) -> Pair {
+        if let pair = mesh.backing as? Pair { return pair }
+        let pair = Pair()
+        mesh.backing = pair
+        return pair
+    }
+
+    func bind() { glBindVertexArray(array.name) }
+
+    /// Binds what a shadow map needs of the mesh. One that keeps being drawn
+    /// into them as it is has its outline made, while there is room in
+    /// `budget`: how many more vertices may be gone through this frame.
+    static func bindOutline(of mesh: LowLevelMesh, isInstanced: Bool, budget: inout Int) -> GLMesh {
+        let pair = pair(of: mesh), version = mesh.version
+        if pair.version != version || pair.outline?.isLost ?? false {
+            pair.version = version
+            pair.outline = nil
+            pair.drawnAsIs = 0
+            pair.hasOutline = true
+        }
+        if pair.outline == nil, pair.hasOutline {
+            pair.drawnAsIs += 1
+            if pair.drawnAsIs > 8, budget > 0 {
+                budget -= mesh.vertexCapacity
+                pair.outline = GLOutline(mesh, version: version)
+                pair.hasOutline = pair.outline != nil
+            }
+        }
+        return pair.outline?.bind(isInstanced: isInstanced) ?? bind(mesh, isInstanced: isInstanced)
     }
 
     /// Binds the mesh, ready to draw.
-    static func bind(_ mesh: LowLevelMesh, isInstanced: Bool) {
-        let pair = mesh.backing as? Pair ?? Pair()
-        mesh.backing = pair
+    @discardableResult static func bind(_ mesh: LowLevelMesh, isInstanced: Bool) -> GLMesh {
+        let pair = pair(of: mesh)
         if let mine = isInstanced ? pair.many : pair.once, !mine.array.isLost {
             glBindVertexArray(mine.array.name)
             // The array's own index buffer is bound with it, the others not.
             for bytes in mesh.vertexBuffers where !GLBytes.isCurrent(bytes) { GLBytes.bind(bytes, to: gl(GL_ARRAY_BUFFER)) }
             if !GLBytes.isCurrent(mesh.indices) { GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER)) }
-            return
+            return mine
         }
         let mine = GLMesh()
         if isInstanced { pair.many = mine } else { pair.once = mine }
@@ -82,23 +117,23 @@ final class GLMesh {
             }
         }
         GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER))
+        return mine
     }
 
-    /// Reads the copies' places from there on, the mesh being bound for them.
-    static func setInstances(_ instances: GLInstances, of mesh: LowLevelMesh) {
-        guard let mine = (mesh.backing as? Pair)?.many else { return }
-        if let held = mine.instances, held.buffer === instances.buffer, held.offset == instances.offset { return }
+    /// Reads the copies' places from there on, itself being bound for them.
+    func setInstances(_ instances: GLInstances) {
+        if let held = self.instances, held.buffer === instances.buffer, held.offset == instances.offset { return }
         glBindBuffer(gl(GL_ARRAY_BUFFER), instances.buffer.name)
         for column in 0..<4 {
             let location = Shaders.Location.instance.rawValue + GLuint(column)
-            if mine.instances == nil {
+            if self.instances == nil {
                 glEnableVertexAttribArray(location)
                 glVertexAttribDivisor(location, 1)
             }
             // The last of a column's four numbers says nothing.
             glVertexAttribPointer(location, 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
         }
-        mine.instances = instances
+        self.instances = instances
     }
 
     private func read(_ attribute: LowLevelMesh.Attribute, of mesh: LowLevelMesh, at location: GLuint) {
@@ -111,6 +146,11 @@ final class GLMesh {
             GLsizei(layout.bufferStride), UnsafeRawPointer(bitPattern: layout.bufferOffset + attribute.offset)
         )
     }
+}
+
+extension LowLevelMesh {
+    /// Another once any of its bytes change.
+    var version: UInt64 { vertexBuffers.reduce(indices.version) { $0 &+ $1.version } }
 }
 
 extension LowLevelMesh.VertexSemantic {
