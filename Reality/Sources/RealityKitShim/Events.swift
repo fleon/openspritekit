@@ -1,0 +1,82 @@
+#if SPRITEKIT_SHIM
+import SpriteKitShim
+
+/// Something a renderer tells those that asked.
+public protocol Event: Sendable {}
+
+/// What an event can come from.
+public protocol EventSource {}
+
+extension Entity: EventSource {}
+
+/// Handlers are called for as long as this is held on to.
+public struct EventSubscription {
+    fileprivate let token: Token
+    public func cancel() { token.isCancelled = true }
+
+    final class Token {
+        let type: any Event.Type
+        weak var source: Entity?
+        let hasSource: Bool
+        let handler: (any Event) -> Void
+        fileprivate(set) var isCancelled = false
+
+        init(_ type: any Event.Type, _ source: Entity?, _ handler: @escaping (any Event) -> Void) {
+            self.type = type
+            self.source = source
+            hasSource = source != nil
+            self.handler = handler
+        }
+    }
+}
+
+/// Who has asked a renderer for what.
+struct EventSubscribers {
+    private struct Weak { weak var token: EventSubscription.Token? }
+    private var all: [Weak] = []
+
+    mutating func add(_ token: EventSubscription.Token) -> EventSubscription {
+        all.removeAll { $0.token == nil }
+        all.append(Weak(token: token))
+        return EventSubscription(token: token)
+    }
+
+    func tell<E: Event>(_ event: E, of source: Entity) {
+        for each in all {
+            guard let token = each.token, !token.isCancelled, token.type == E.self, !token.hasSource || token.source === source else { continue }
+            token.handler(event)
+        }
+    }
+}
+
+extension RealityRenderer {
+    /// `handler` is called with each such event, or each from one entity,
+    /// until what this returns is cancelled or let go.
+    @MainActor public func subscribe<E: Event>(to event: E.Type, on sourceObject: (any EventSource)? = nil, _ handler: @escaping (E) -> Void) -> EventSubscription {
+        subscribers.add(.init(event, sourceObject as? Entity) { if let event = $0 as? E { handler(event) } })
+    }
+
+    @MainActor func tell<E: Event>(_ event: E, of source: Entity) { subscribers.tell(event, of: source) }
+}
+
+public enum AnimationEvents {
+    public struct PlaybackStarted: Event {
+        public let playbackController: AnimationPlaybackController
+    }
+
+    /// It got to its end. One that repeats does so once, after the last time.
+    public struct PlaybackCompleted: Event {
+        public let playbackController: AnimationPlaybackController
+    }
+
+    /// It has begun again.
+    public struct PlaybackLooped: Event {
+        public let playbackController: AnimationPlaybackController
+    }
+
+    /// It is over: it got to its end, was stopped, or gave way to another.
+    public struct PlaybackTerminated: Event {
+        public let playbackController: AnimationPlaybackController
+    }
+}
+#endif

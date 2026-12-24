@@ -37,11 +37,19 @@ import SpriteKitShim
     var modelComponent: ModelComponent? { didSet { fitPose() } }
     /// Only for one that has, or had, a mesh with skeletons.
     var pose: EntityPose?
+    /// Only for one that is, or was, animated.
+    var player: AnimationPlayer?
     fileprivate var otherComponents: [ObjectIdentifier: any Component] = [:]
     /// The poses as they were given (`take`).
     var heldPoses: SkeletalPosesComponent? {
-        get { otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] as? SkeletalPosesComponent }
-        set { otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] = newValue }
+        get {
+            fetchPoses()
+            return otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] as? SkeletalPosesComponent
+        }
+        set {
+            pose?.isUnread = false
+            otherComponents[ObjectIdentifier(SkeletalPosesComponent.self)] = newValue
+        }
     }
     var hasOtherComponents: Bool { !otherComponents.isEmpty }
     /// The one that has it as a root: an entity is a root or a child, once.
@@ -90,6 +98,7 @@ import SpriteKitShim
         copy.isEnabled = isEnabled
         copy.localTransform = localTransform
         copy.modelComponent = modelComponent
+        fetchPoses()
         copy.otherComponents = otherComponents
         copy.copyPose(of: self)
         if recursive {
@@ -135,6 +144,7 @@ extension Entity {
             get {
                 if T.self == Transform.self { return entity.localTransform as! T? }
                 if T.self == ModelComponent.self { return entity.modelComponent as! T? }
+                if T.self == SkeletalPosesComponent.self { return entity.heldPoses as! T? }
                 return entity.otherComponents[ObjectIdentifier(T.self)] as! T?
             }
             nonmutating set {
@@ -146,6 +156,7 @@ extension Entity {
             get {
                 if componentType == Transform.self { return entity.localTransform }
                 if componentType == ModelComponent.self { return entity.modelComponent }
+                if componentType == SkeletalPosesComponent.self { return entity.heldPoses }
                 return entity.otherComponents[ObjectIdentifier(componentType)]
             }
             nonmutating set {
@@ -196,6 +207,7 @@ extension Entity {
         public var isEmpty: Bool { all.isEmpty }
 
         fileprivate var all: [any Component] {
+            entity.fetchPoses()
             var all: [any Component] = []
             if let transform = entity.localTransform { all.append(transform) }
             if let model = entity.modelComponent { all.append(model) }

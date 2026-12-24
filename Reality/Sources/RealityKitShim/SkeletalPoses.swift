@@ -130,6 +130,8 @@ public struct SkeletalPosesComponent: Component {
     var isLeft = false
     /// Whether it takes no poses until it is drawn.
     var isHeld = false
+    /// Whether a clip has moved it since its component was last made.
+    var isUnread = false
 
     /// Whether these are as many joints, in each skeleton that both have.
     static func fits(_ transforms: [[Transform]], _ rest: [[Transform]]) -> Bool { zip(transforms, rest).allSatisfy { $0.count == $1.count } }
@@ -200,6 +202,19 @@ extension Entity {
         }
         poses.removeLast(poses.count - skin.rest.count)
         heldPoses = SkeletalPosesComponent(poses: poses)
+    }
+
+    /// The first skeleton's joints, moved by a clip. The component that says
+    /// so is made when someone asks (`fetchPoses`): most never do.
+    func animate(_ joints: [Transform]) {
+        pose?.transforms[0] = joints
+        pose?.isStale = true
+        pose?.isUnread = true
+    }
+
+    func fetchPoses() {
+        guard let pose, pose.isUnread, let skin = pose.skin?.skin else { return }
+        heldPoses = Self.poses(skin.names, pose.transforms)
     }
 
     /// Its component goes, or would if its model hadn't.

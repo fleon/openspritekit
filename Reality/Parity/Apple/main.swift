@@ -14,6 +14,8 @@ import RealityKit
     if CommandLine.arguments.count < 3 {
         try write(try Behaviour.measure(), "behaviour.json")
         try write(generatedMeshes(), "meshes.json")
+        // To the thousandth: no more are asked for, and they come to a lot.
+        try write(try Clips.measure().mapValues { $0.map { ($0 * 1000).rounded() / 1000 } }, "clips.json")
     }
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let event = device.makeEvent() else { fatalError("no Metal device") }
     var frame: UInt64 = 0
