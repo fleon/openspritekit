@@ -174,6 +174,10 @@ would want.
   `init(from:)`.
 - The Game Center button shows `GameServiceMark.node(size:manager:isButton:)`:
   Game Center's mark on Apple, Play Games' on Android, with no platform check.
+- A game that draws in 3D writes to RealityKit and shows it behind its
+  `SKView` with `PlatformReality`'s `RealityBackdrop` (`Docs/RealityKit.md`).
+  It writes each shader twice, in Metal and in GLSL, and holds the two to each
+  other with the runtime's `Reality/Scripts/shaders.sh` in its checks.
 - Check asset and sound names with the runtime's `Tools/Assets/assets.js
   check`, through the game's own `Tools/Assets/assets.js` (its README), after
   adding, renaming or removing art or sounds.

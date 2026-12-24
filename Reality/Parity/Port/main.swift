@@ -7,6 +7,7 @@
 //   RealityParity clips [width height]
 //   RealityParity lights [width height]
 //   RealityParity picking
+//   RealityParity shaders <folder>...    checks a game's (`Scripts/shaders.sh`)
 //
 // `compare` needs a Mac; the others run on an Android device too, from its
 // shell (`Scripts/on-device.sh`).
@@ -18,6 +19,7 @@ import Foundation
     #if os(macOS)
     if mode == "compare", folders.count >= 2 { return try compare(folders[0], sheets: folders[1], drawn: folders.count > 2 ? folders[2] : nil) }
     #endif
+    if mode == "shaders", !folders.isEmpty { return try ShaderCheck.run(Array(arguments.dropFirst())) }
     guard ["draw", "bench", "characters", "clips", "lights", "picking"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters | clips | lights | picking"); return false }
     if mode == "picking" {
         try Benchmark.runPicking()

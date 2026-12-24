@@ -33,6 +33,17 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
     /// what's baked at a density (blurs, cached textures) to redo.
     public var onDensityChange: ((SKScene) -> Void)?
 
+    /// Set, the scale is for a picture behind the view (`PlatformReality`'s
+    /// `RealityBackdrop.renderScale`), which is told it here, and the view
+    /// itself keeps all the screen's pixels: slow 3D never blurs an
+    /// interface.
+    public var onPictureScale: ((Double) -> Void)? {
+        didSet {
+            applied.map { onPictureScale?($0.scale) }
+            fitDrawable()
+        }
+    }
+
     private weak var view: SKView?
     private weak var forwarded: (any SKViewDelegate)?
     private var governor: RenderScaleGovernor
@@ -75,9 +86,14 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
         applyRate(governor.rate)
         guard let view, view.window != nil, governor.scale != applied?.scale else { return }
         applied?.scale = governor.scale
+        setDensity(of: view)
+        DisplaySettings.running = governor.rung
+    }
+
+    private func setDensity(of view: SKView) {
+        onPictureScale?(governor.scale)
         view.contentScaleFactor = pixels(for: governor.scale)
         fitDrawable()
-        DisplaySettings.running = governor.rung
     }
 
     /// What the governor stands at, under the scene on screen, laid out
@@ -87,10 +103,9 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
         applyRate(governor.rate)
         guard rescaled, let view, view.window != nil else { return }
         applied?.scale = governor.scale
-        view.contentScaleFactor = pixels(for: governor.scale)
-        fitDrawable()
+        setDensity(of: view)
         DisplaySettings.running = governor.rung
-        if let scene = view.scene { densityChanged(in: scene) }
+        if onPictureScale == nil, let scene = view.scene { densityChanged(in: scene) }
     }
 
     private func applyRate(_ rate: Int) {
@@ -145,7 +160,7 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
     /// The view's pixels a point at `scale` of the screen's.
     private func pixels(for scale: Double) -> CGFloat {
         let screen = view?.window?.screen.nativeScale ?? 1
-        return max(screen * CGFloat(scale), 1)
+        return max(screen * CGFloat(onPictureScale == nil ? scale : 1), 1)
     }
 }
 #endif

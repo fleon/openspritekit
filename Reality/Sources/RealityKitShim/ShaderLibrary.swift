@@ -107,7 +107,7 @@ public final class SurfaceFunction: Hashable, Sendable {
 
     package static func named(_ name: String, in library: any MTLLibrary) -> SurfaceFunction? { (library as? RuntimeLibrary)?.function(named: name) }
 
-    static func all(in source: String) throws -> [SurfaceFunction] {
+    package static func all(in source: String) throws -> [SurfaceFunction] {
         if let functions = known.withLock({ $0[source] }) { return functions }
         // The byte order mark is one that Windows' editors put first.
         var source = source.replacingOccurrences(of: "\r\n", with: "\n")

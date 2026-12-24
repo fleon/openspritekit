@@ -13,6 +13,8 @@ import SpriteKitShim
 public final class RealityBackdrop: SKViewBackdrop {
     public let renderer: RealityRenderer
     public var postEffect: RealityPostEffect?
+    /// Where `show(behind:)` put it.
+    package weak var shownBehind: SKView?
     private let gl: RealityGLRenderer
     private var texture: RuntimeTexture?
     /// Whether what went wrong has been said.

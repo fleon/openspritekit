@@ -1,46 +1,39 @@
 import Foundation
-import RealityGLES
-import RealityKitShim
-import ShellDemo
+import PlatformReality
 import SpriteKitShim
 
 /// The demo: a little of each thing the port draws, turning slowly under a
-/// SpriteKit scene.
+/// SpriteKit scene. This file is the same on Apple's platforms, where Apple's
+/// RealityKit draws it.
+@available(iOS 26.0, macCatalyst 26.0, *)
 public enum RealityDemo {
-    /// Draws every `RealityRenderer`: one for the shell's one context.
-    private static let gl = RealityGLRenderer()
-    private static var stage: Stage?
+    private static var shown: (stage: Stage, backdrop: RealityBackdrop)?
 
-    /// Has the shells' demo controller show it. Before a shell starts.
-    public static func install(subtitle: String, quit: @escaping @MainActor () -> Void) {
-        DemoController.title = "3D under SpriteKit"
-        DemoController.subtitle = subtitle
-        DemoController.quit = quit
-        DemoController.makeScene = { view, size in
-            do {
-                // The scene is made again when the view's size changes, and
-                // what is behind it stays.
-                let stage = try stage ?? Stage()
-                Self.stage = stage
-                if view.backdrop == nil {
-                    let backdrop = RealityBackdrop(stage.renderer, gl: gl)
-                    backdrop.postEffect = stage.grade
-                    view.backdrop = backdrop
-                }
-                view.allowsTransparency = true
-                return InterfaceScene(size: size, stage: stage)
-            } catch {
-                print("RealityKit: \(error)")
-                return SKScene(size: size)
-            }
+    /// The interface, with the 3D scene behind the view it is for.
+    public static func makeScene(for view: SKView, size: CGSize, title: String, subtitle: String) -> SKScene {
+        do {
+            // The scene is made again when the view's size changes, and what is
+            // behind it stays.
+            let (stage, backdrop) = try shown ?? {
+                let stage = try Stage(), backdrop = RealityBackdrop(stage.renderer)
+                backdrop.postEffect = stage.grade
+                return (stage, backdrop)
+            }()
+            shown = (stage, backdrop)
+            backdrop.show(behind: view)
+            return InterfaceScene(size: size, title: title, subtitle: subtitle, stage: stage)
+        } catch {
+            print("RealityKit: \(error)")
+            return SKScene(size: size)
         }
     }
 }
 
-/// `Shaders/demo.glsl` isn't where the shell looks for it.
+/// The demo's shaders aren't where they are looked for.
 private struct MissingShaders: Error {}
 
 /// What is in 3D.
+@available(iOS 26.0, macCatalyst 26.0, *)
 final class Stage {
     let renderer: RealityRenderer
     let grade: RealityPostEffect
@@ -267,11 +260,14 @@ final class Stage {
 }
 
 /// What is in 2D, over it.
+@available(iOS 26.0, macCatalyst 26.0, *)
 final class InterfaceScene: SKScene {
     private let stage: Stage
     private var start: TimeInterval?
+    /// `-HoldAt <seconds>`: when everything stops, for a picture of one moment.
+    private let hold = CommandLine.arguments.firstIndex(of: "-HoldAt").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }.flatMap(TimeInterval.init)
 
-    init(size: CGSize, stage: Stage) {
+    init(size: CGSize, title heading: String, subtitle line: String, stage: Stage) {
         self.stage = stage
         super.init(size: size)
         backgroundColor = .clear
@@ -279,12 +275,12 @@ final class InterfaceScene: SKScene {
         let scale = min(size.width / 800, 1)
 
         let title = SKLabelNode(fontNamed: "Montserrat-Bold")
-        title.text = DemoController.title
+        title.text = heading
         title.fontSize = 48 * scale
         title.position = CGPoint(x: 0, y: size.height * 0.36)
         addChild(title)
         let subtitle = SKLabelNode(fontNamed: "Montserrat-Medium")
-        subtitle.text = DemoController.subtitle
+        subtitle.text = line
         subtitle.fontSize = 20 * scale
         subtitle.fontColor = SKColor(white: 1, alpha: 0.75)
         subtitle.position = CGPoint(x: 0, y: size.height * 0.36 - 34 * scale)
@@ -319,6 +315,8 @@ final class InterfaceScene: SKScene {
     override func update(_ currentTime: TimeInterval) {
         let begun = start ?? currentTime
         start = begun
-        stage.move(to: currentTime - begun)
+        let time = currentTime - begun
+        stage.move(to: min(time, hold ?? .infinity))
+        if let hold, time >= hold { view?.isPaused = true }
     }
 }
