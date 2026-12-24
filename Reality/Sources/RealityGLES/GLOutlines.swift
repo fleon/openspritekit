@@ -3,28 +3,24 @@ import CRealityGL
 import RealityKitShim
 import SpriteKitShim
 
-/// A mesh as a shadow map needs it: where its triangles are and nothing else.
+/// A mesh as a pass that only looks for depth needs it: where its triangles are and nothing else.
 /// A place that several vertices share, for their normals' or colours' sake,
 /// is there once, so a GPU works it out once, from 12 bytes. The indices stay
 /// in their order, and the mesh's parts with them.
 final class GLOutline {
-    let version: UInt64
     private let positions = GLObject(.buffer), indices = GLObject(.buffer)
     private var once: GLMesh?
     private var many: GLMesh?
 
     var isLost: Bool { positions.isLost }
 
-    /// Nil if the mesh is as good, or can't be read.
-    init?(_ mesh: LowLevelMesh, version: UInt64) {
-        guard let (places, joined) = Self.join(mesh) else { return nil }
-        self.version = version
+    init(_ joined: JoinedPlaces) {
         // No vertex array is to take the indices for its own.
         glBindVertexArray(0)
         glBindBuffer(gl(GL_ARRAY_BUFFER), positions.name)
-        places.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STATIC_DRAW)) }
+        joined.places.withUnsafeBytes { glBufferData(gl(GL_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STATIC_DRAW)) }
         glBindBuffer(gl(GL_ELEMENT_ARRAY_BUFFER), indices.name)
-        joined.withUnsafeBytes { glBufferData(gl(GL_ELEMENT_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STATIC_DRAW)) }
+        joined.indices.withUnsafeBytes { glBufferData(gl(GL_ELEMENT_ARRAY_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STATIC_DRAW)) }
         glBindBuffer(gl(GL_ELEMENT_ARRAY_BUFFER), 0)
     }
 
@@ -42,67 +38,92 @@ final class GLOutline {
         glBindBuffer(gl(GL_ELEMENT_ARRAY_BUFFER), indices.name)
         return mine
     }
+}
 
-    /// Each place once, three numbers each and in the order they are first
-    /// drawn, and the index buffer's bytes with them.
-    static func join(_ mesh: LowLevelMesh) -> (places: [UInt32], indices: [UInt8])? {
+/// A mesh's places, each once, worked out some indices at a time: a large one
+/// takes a phone longer than a frame has.
+@MainActor struct JoinedPlaces {
+    /// Three numbers each, in the order they are first drawn.
+    private(set) var places: [UInt32] = []
+    /// The index buffer's bytes, with them for vertices.
+    private(set) var indices: [UInt8] = []
+
+    private let mesh: LowLevelMesh
+    private let buffer: MeshBytes, first: Int, stride: Int
+    private var renamed: [UInt32]
+    /// Which place is where, by its numbers' hash: open addressing, at most
+    /// half full.
+    private var table: [UInt32]
+    private var used = 0, done = 0
+    private static let none = UInt32.max
+
+    /// Nil if the mesh can't be read.
+    init?(_ mesh: LowLevelMesh) {
         let descriptor = mesh.descriptor
         guard let position = descriptor.vertexAttributes.first(where: { $0.semantic == .position }), position.format == .float3 else { return nil }
-        let layout = descriptor.vertexLayouts[position.layoutIndex], bytes = mesh.vertexBuffers[layout.bufferIndex].bytes
-        let first = layout.bufferOffset + position.offset, stride = layout.bufferStride, count = descriptor.vertexCapacity
-        guard count > 0, stride > 0, first + (count - 1) * stride + 12 <= bytes.count else { return nil }
-
-        var places: [UInt32] = [], used = 0
-        let none = UInt32.max
-        var renamed = [UInt32](repeating: none, count: count)
-        // Open addressing, at most half full.
+        let layout = descriptor.vertexLayouts[position.layoutIndex], count = descriptor.vertexCapacity
+        self.mesh = mesh
+        buffer = mesh.vertexBuffers[layout.bufferIndex]
+        first = layout.bufferOffset + position.offset
+        stride = layout.bufferStride
+        guard count > 0, stride > 0, first + (count - 1) * stride + 12 <= buffer.bytes.count else { return nil }
+        renamed = [UInt32](repeating: Self.none, count: count)
         var size = 16
         while size < count * 2 { size *= 2 }
-        var table = [UInt32](repeating: none, count: size)
-        func name(_ vertex: Int) -> UInt32 {
-            if renamed[vertex] != none { return renamed[vertex] }
-            used += 1
-            let at = first + vertex * stride
-            let x = bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self), y = bytes.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self), z = bytes.loadUnaligned(fromByteOffset: at + 8, as: UInt32.self)
-            var hash = x &* 0x9E37_79B1 ^ y &* 0x85EB_CA77 ^ z &* 0xC2B2_AE3D
-            hash ^= hash >> 15
-            var slot = Int(hash) & (size - 1)
-            while table[slot] != none {
-                let held = Int(table[slot]) * 3
-                if places[held] == x, places[held + 1] == y, places[held + 2] == z { break }
-                slot = (slot + 1) & (size - 1)
-            }
-            if table[slot] == none {
-                table[slot] = UInt32(places.count / 3)
-                places.append(x)
-                places.append(y)
-                places.append(z)
-            }
-            renamed[vertex] = table[slot]
-            return table[slot]
-        }
-        func rename<Index: FixedWidthInteger>(_: Index.Type) -> [UInt8]? {
-            let from = mesh.indices.bytes.bindMemory(to: Index.self)
-            var isWhole = true
-            let bytes = [UInt8](unsafeUninitializedCapacity: descriptor.indexCapacity * MemoryLayout<Index>.size) { buffer, filled in
-                buffer.withMemoryRebound(to: Index.self) { to in
-                    for i in 0..<descriptor.indexCapacity {
-                        let vertex = Int(truncatingIfNeeded: from[i])
-                        guard vertex >= 0, vertex < count else {
-                            isWhole = false
-                            return
-                        }
-                        to[i] = Index(truncatingIfNeeded: name(vertex))
-                    }
-                }
-                filled = isWhole ? buffer.count : 0
-            }
-            return isWhole ? bytes : nil
-        }
-        guard let indices = descriptor.indexType == .uint16 ? rename(UInt16.self) : rename(UInt32.self) else { return nil }
+        table = [UInt32](repeating: Self.none, count: size)
+        indices.reserveCapacity(mesh.indices.bytes.count)
+    }
+
+    enum Progress { case unfinished, finished, useless }
+
+    /// Goes through as many more indices as `budget` has. It is of no use if
+    /// an index is past the vertices, or the mesh is as good as it is.
+    mutating func go(on budget: inout Int) -> Progress {
+        let descriptor = mesh.descriptor, end = min(descriptor.indexCapacity, done + max(0, budget))
+        budget -= end - done
+        guard descriptor.indexType == .uint16 ? rename(to: end, UInt16.self) : rename(to: end, UInt32.self) else { return .useless }
+        done = end
+        guard done == descriptor.indexCapacity else { return .unfinished }
         // Positions by themselves already, with little to join.
-        if stride <= 16, places.count / 3 * 10 > used * 9 { return nil }
-        return (places, indices)
+        return stride <= 16 && places.count / 3 * 10 > used * 9 ? .useless : .finished
+    }
+
+    private mutating func rename<Index: FixedWidthInteger>(to end: Int, _: Index.Type) -> Bool {
+        guard end > done else { return true }
+        let from = mesh.indices.bytes.bindMemory(to: Index.self)
+        var bytes = [Index]()
+        bytes.reserveCapacity(end - done)
+        for i in done..<end {
+            let vertex = Int(truncatingIfNeeded: from[i])
+            guard vertex >= 0, vertex < renamed.count else { return false }
+            bytes.append(Index(truncatingIfNeeded: name(vertex)))
+        }
+        bytes.withUnsafeBytes { indices.append(contentsOf: $0) }
+        return true
+    }
+
+    private mutating func name(_ vertex: Int) -> UInt32 {
+        if renamed[vertex] != Self.none { return renamed[vertex] }
+        used += 1
+        let bytes = buffer.bytes, at = first + vertex * stride
+        let x = bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self), y = bytes.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self), z = bytes.loadUnaligned(fromByteOffset: at + 8, as: UInt32.self)
+        var hash = x &* 0x9E37_79B1 ^ y &* 0x85EB_CA77 ^ z &* 0xC2B2_AE3D
+        hash ^= hash >> 15
+        // An Int has 32 bits on the web.
+        var slot = Int(truncatingIfNeeded: hash) & (table.count - 1)
+        while table[slot] != Self.none {
+            let held = Int(table[slot]) * 3
+            if places[held] == x, places[held + 1] == y, places[held + 2] == z { break }
+            slot = (slot + 1) & (table.count - 1)
+        }
+        if table[slot] == Self.none {
+            table[slot] = UInt32(places.count / 3)
+            places.append(x)
+            places.append(y)
+            places.append(z)
+        }
+        renamed[vertex] = table[slot]
+        return table[slot]
     }
 }
 #endif

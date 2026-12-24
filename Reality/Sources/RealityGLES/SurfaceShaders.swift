@@ -166,7 +166,7 @@ nonisolated extension Shaders {
         let words = surfaceWords(look), isLit = look.shading == .lit
         let slots = TextureSlot.allCases.filter { look.function == nil ? look.has($0) : words.contains("textures_\($0.name)") }
         var text = header + blocks + asked(look).map { interface("in", $0) + "\n" }.joined()
-        text += slots.map { "uniform sampler2D textures_\($0.name);\n" }.joined()
+        text += slots.map { "uniform \($0 == .custom ? "highp " : "")sampler2D textures_\($0.name);\n" }.joined()
         text += """
         // Zero has no direction, and stays zero.
         vec3 port_unit(vec3 v) { float size = dot(v, v); return size > 0.0 ? v * inversesqrt(size) : vec3(0.0); }
@@ -194,21 +194,34 @@ nonisolated extension Shaders {
 
     private static func own(_ function: SurfaceFunction) -> String {
         let names = metalNames.split(separator: "\n").filter { line in !function.ownNames.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
-        return names.joined(separator: "\n") + "\n#line 1\n" + halved(function.source, but: function.ownNames) + "\n"
+        return names.joined(separator: "\n") + "\n#line 1\n" + halved(function.source) + "\n"
     }
 
     /// Metal's `half` is a type here at high precision, for `half3(1.0)` to be
     /// one too. What is declared as one is in 16 bits, as Metal's: a phone's
-    /// GPU works that out twice as fast.
-    static func halved(_ source: String, but ownNames: Set<String>) -> String {
+    /// GPU works that out twice as fast. One that has a precision already, or a
+    /// macro of the game's own by that name, stays as it is.
+    static func halved(_ source: String) -> String {
         guard source.contains("half") else { return source }
-        let types = ["half": "float", "half2": "vec2", "half3": "vec3", "half4": "vec4", "half2x2": "mat2", "half3x3": "mat3", "half4x4": "mat4"].filter { !ownNames.contains($0.key) }
+        var types = ["half": "float", "half2": "vec2", "half3": "vec3", "half4": "vec4", "half2x2": "mat2", "half3x3": "mat3", "half4x4": "mat4"]
+        var precisions: Set = ["highp", "mediump", "lowp"], isOver = false, last = ""
         func isWord(_ byte: UInt8) -> Bool { byte == UInt8(ascii: "_") || (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) }
-        func isBlank(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 }
-        return source.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            let bytes = Array(line.utf8)
-            guard line.contains("half"), bytes.first(where: { !isBlank($0) }) != UInt8(ascii: "#") else { return String(line) }
-            var text: [UInt8] = [], at = 0, last = ""
+        func isBlank(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 13 }
+        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            let isDirective = isOver || line.utf8.first { !isBlank($0) } == UInt8(ascii: "#")
+            isOver = isDirective && line.utf8.last { $0 != 13 } == UInt8(ascii: "\\")
+            return (text: line, isDirective: isDirective)
+        }
+        for line in lines where line.isDirective {
+            let words = line.text.split { !($0 == "_" || $0.isLetter || $0.isNumber) }
+            guard words.count > 1, words[0] == "define" else { continue }
+            types[String(words[1])] = nil
+            if words.count > 2, precisions.contains(String(words[words.count - 1])) { precisions.insert(String(words[1])) }
+        }
+        return lines.map { line -> String in
+            guard !line.isDirective else { return String(line.text) }
+            let bytes = Array(line.text.utf8)
+            var text: [UInt8] = [], at = 0
             while at < bytes.count {
                 let start = at
                 while at < bytes.count, isWord(bytes[at]) { at += 1 }
@@ -220,13 +233,13 @@ nonisolated extension Shaders {
                 var next = at
                 while next < bytes.count, isBlank(bytes[next]) { next += 1 }
                 let word = String(decoding: bytes[start..<at], as: UTF8.self)
-                defer { last = word }
                 // A declaration has a name after it, and a value a bracket.
-                if next > at, next < bytes.count, isWord(bytes[next]), !["highp", "mediump", "lowp"].contains(last), let type = types[word] {
+                if next > at, next < bytes.count, isWord(bytes[next]), !precisions.contains(last), let type = types[word] {
                     text += Array("mediump \(type)".utf8)
                 } else {
                     text += bytes[start..<at]
                 }
+                last = word
             }
             return String(decoding: text, as: UTF8.self)
         }.joined(separator: "\n")
@@ -296,7 +309,7 @@ nonisolated extension Shaders {
         return (look.isCutOut && !look.isCaster ? cover(hasSamples: look.hasSamples) : "") + """
         void port_surface() {
             vec2 uv = vec2(geometry_uv0().x, 1.0 - geometry_uv0().y);
-            mediump vec4 color = vec4(u_base.rgb, u_finish.y)\(look.has(.baseColor) ? " * \(texel(.baseColor))" : "");
+            vec4 color = vec4(u_base.rgb, u_finish.y)\(look.has(.baseColor) ? " * \(texel(.baseColor))" : "");
             color.a *= 1.0\(red(.opacity));
             \(look.isCaster ? "if (color.a <= 0.0) discard;" : look.isCutOut ? "if (color.a <= u_finish.z) discard; port_cover(color.a);" : "")
             port_opacity = \(look.isBlended ? "color.a" : "1.0");

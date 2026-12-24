@@ -30,12 +30,17 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var drawBytes: [UInt8] = []
     /// How many frames it has drawn.
     private var frames = 0
+    /// `GLMesh.bindOutline`'s, for the frame being drawn.
+    private var joinBudget = 0
 
     /// Whether a frame is drawn twice: first only how far off everything is,
     /// then the surfaces that show. The picture is the same. It is worth it
     /// where much hides much else and a pixel's shader is long; where the
     /// shader is short, the triangles cost more than they save.
     public var drawsDepthFirst = false
+
+    /// Whether any of the shadows of what stands still are kept.
+    package var keepsShadows: Bool { shadows?.keepsSome ?? false }
 
     public init() {}
 
@@ -87,6 +92,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         prepare()
         GLObject.deleteDropped()
         frames += 1
+        joinBudget = GLMesh.mostJoined
         defer { restoreState() }
         dropUnused()
         let output = try GLTexture.behind(texture, abilities)
@@ -100,7 +106,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         var shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         let layer = needsLayer ? layer(shape) : output
-        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount <= Self.mostIndicesInTiles
+        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount * (drawsDepthFirst ? 2 : 1) <= Self.mostIndicesInTiles
         var target = target(shape)
 
         // First, as it binds what it sends.
@@ -177,7 +183,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
         glFrontFace(gl(GL_CCW))
-        try maps.draw(frame, with: { [programs] in try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
+        try maps.draw(frame, with: { [programs] in try programs.program($0) }, budget: &joinBudget) { [textures, abilities, drawBuffer] program, surface, block in
             textures.bind(surface, for: program, abilities)
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(block * stride), GLsizeiptr(DrawBlock.size))
         }
@@ -268,7 +274,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         guard !isOrdered else { return }
         glColorMask(0, 0, 0, 0)
         defer { glColorMask(1, 1, 1, 1) }
-        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0, budget = GLShadows.mostJoined
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?
         for (index, batch) in frame.batches.enumerated() {
             let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
@@ -282,7 +288,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
-                bound = GLMesh.bindOutline(of: draw.mesh, isInstanced: isInstanced, budget: &budget)
+                bound = GLMesh.bindOutline(of: draw.mesh, isInstanced: isInstanced, budget: &joinBudget)
             }
             if surface.culling != culling {
                 culling = surface.culling

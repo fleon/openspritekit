@@ -220,8 +220,10 @@ void brick() {
   a parameter, what a function returns. A phone's GPU works that out up to
   twice as fast, so colours belong in `half` and places in `float`. Built in an
   expression, as in `half3(1.0)`, it has no precision of its own and takes its
-  neighbours'. Textures are read in 16 bits. A Mac rounds nothing here, so look
-  at a phone before trusting it.
+  neighbours'. Textures are read in 16 bits, but for `textures_custom`. **Unlike
+  in Metal, a plain number doesn't widen a sum:** `x * 43758.5` with a `half` `x`
+  stays in 16 bits, where such a number is out of steps, so put `x` in a `float`
+  first. A Mac rounds nothing here: look at a phone before trusting it.
 - **Samplers:** Metal's are in the shader; GLSL ES has them outside. A line
   `#pragma sampler <slot> <words>` says how the functions after it read a slot,
   in Metal's words and any order: `clamp_to_edge`, `repeat` or
@@ -548,12 +550,12 @@ everything takes three times as long.
 
 | Triangles | 1600 × 720 | 2340 × 1080 | 1120 × 503 |
 |---|---|---|---|
-| 2,000 | 8.9, then 12.3 ms | 19.0 | 4.5, then 6.2 |
-| 100,000 | 12.8, then 17.6 | 24.5 | 7.4, then 10.2 |
-| 200,000 | 14.9, then 20.5 | 27.5 | 9.0, then 12.4 |
-| 400,000 | 18.2, then 25.1 | 31.8 | 11.5, then 15.8 |
-| 800,000 | 22.7, then 31.3 | 38.0 | 15.0, then 20.7 |
-| 1,600,000 | 36.2, then 49.9 | 60.1 | 24.5, then 33.8 |
+| 2,000 | 8.3, then 11.4 ms | 17.9 | 4.2, then 5.8 |
+| 100,000 | 11.9, then 16.4 | 22.8 | 6.9, then 9.5 |
+| 200,000 | 13.9, then 19.2 | 25.5 | 8.4, then 11.6 |
+| 400,000 | 17.1, then 23.6 | 29.6 | 10.8, then 14.9 |
+| 800,000 | 21.4, then 29.5 | 35.6 | 14.3, then 19.7 |
+| 1,600,000 | 34.9, then 48.1 | 58.3 | 23.8, then 32.8 |
 
 - **Pixels cost most:** at 1080p an empty scene already misses 60 frames a
   second. A 3D picture of about 1120 × 500, under an interface at the screen's
@@ -562,9 +564,9 @@ everything takes three times as long.
   and 16 with 1.6 million, where they no longer fit in tile memory: past
   500,000 triangles in view they are kept in renderbuffers, for 5 ms more at
   1600 × 720.
-- **A shadow** adds 10 to 15 ms at 1600 × 720: its filter takes nine looks a
+- **A shadow** adds 9 to 13 ms at 1600 × 720: its filter takes nine looks a
   pixel. While nothing in it moves its map isn't drawn again, which saves 1 to
-  4 ms.
+  3 ms.
 - **Each draw costs the CPU** 13 to 18 µs, most of it in the driver and
   whatever it draws: at 60 frames a second there is time for some 500 draws, at
   30 for 1,500. Batching is not optional.
@@ -621,11 +623,14 @@ What the design already leans on:
 - Draws are sorted by the state they need, by mesh, and front to back; those
   that ignore depth keep their place among the rest.
 - A shadow map is drawn again only when a caster or its light moved, and a
-  scene with no shadows pays nothing for them. Once 50,000 triangles of it have
-  stood still for a few frames, they are kept in a map of their own, and only
-  the rest is drawn over a copy.
-- For a shadow a mesh's places are joined, whatever normals and colours keep
-  them apart, and nothing else of it is read (`GLOutline`).
+  scene with no shadows pays nothing for them. Once 200,000 triangles of it, and
+  an eighth of the whole, have stood still for a few frames, they are kept in a
+  map of their own, and only the rest is drawn over a copy. That takes 4 MB more
+  for each light with a shadow.
+- Where only depth is wanted, a mesh's places are joined, whatever normals and
+  colours keep them apart, and nothing else of it is read (`GLOutline`). That is
+  made once the mesh has stayed as it is for eight such passes, a few to a
+  frame, and holds a second copy of its indices and 12 bytes a place.
 
 Where a rich scene's time goes, measured on one of 1.5 million triangles at
 1120 × 700, twice as many as it has pixels, with the sun still:
@@ -646,7 +651,7 @@ Where a rich scene's time goes, measured on one of 1.5 million triangles at
   and shades only what shows. It costs 15 to 20 ms here, and saves 48 with the
   long shader; with the port's lighting alone it loses 14. Try it both ways.
   What has holes is left out of it, and a scene in which something solid ignores
-  depth is drawn as without it.
+  depth or leaves none is drawn as without it.
 
 ## Order of work
 

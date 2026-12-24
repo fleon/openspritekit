@@ -18,6 +18,8 @@ final class GLShadows {
 
     var count: Int { drawn.count }
     var isLost: Bool { maps.texture.isLost }
+    /// Whether any of what stands still is in a map of its own.
+    var keepsSome: Bool { stillMaps != nil }
 
     /// What a layer holds, to leave it be while nothing in it moves.
     fileprivate struct Drawn {
@@ -58,11 +60,12 @@ final class GLShadows {
 
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
-    /// `prepare` readies one with holes, of which `block` is the uniforms.
-    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
+    /// `prepare` readies one with holes, of which `block` is the uniforms, and
+    /// `budget` is `GLMesh.bindOutline`'s.
+    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, budget: inout Int, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
-        var block = frame.batches.count, budget = Self.mostJoined
+        var block = frame.batches.count
         for (index, shadow) in frame.shadows.enumerated() {
             let first = block
             block += shadow.batches.count { shadow.casters[$0.lowerBound].holes != nil }
@@ -101,10 +104,6 @@ final class GLShadows {
         }
         if !drawn.contains(where: { !($0?.isKept.isEmpty ?? true) }) { stillMaps = nil }
     }
-
-    /// How many vertices are gone through in a frame to join their places
-    /// (`GLOutline`).
-    static let mostJoined = 40_000
 
     private struct Pass {
         var shadow: RealityFrame.Shadow
@@ -248,10 +247,11 @@ extension GLShadows.Drawn {
     }
 
     /// Whether what stands still is worth drawing into a map of its own, or
-    /// into one again. A copy costs a phone about as much as 50,000 triangles.
+    /// into one again. With a copy for each map, a phone gains nothing by
+    /// 100,000 triangles kept, and a millisecond by 400,000.
     func keepsMore() -> Bool {
         let settled = indices { ages[$0] >= Self.settled && (isKept.isEmpty || !isKept[$0]) }
-        return settled >= 150_000 && settled * 8 >= indices { _ in true }
+        return settled >= 600_000 && settled * 8 >= indices { _ in true }
     }
 }
 

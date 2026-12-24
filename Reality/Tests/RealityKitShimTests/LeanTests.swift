@@ -11,15 +11,18 @@ import Testing
         ("half3 mix2(half3 a, const half b) {", "mediump vec3 mix2(mediump vec3 a, const mediump float b) {"),
         ("in half4 c, out half2x2 m", "in mediump vec4 c, out mediump mat2 m"),
         ("highp half3 a; mediump half b;", "highp half3 a; mediump half b;"),
+        ("highp\nhalf3 a;\nhalf b;", "highp\nhalf3 a;\nmediump float b;"),
+        ("#define tone(x) \\\n  half3 y = x;\nhalf b;", "#define tone(x) \\\n  half3 y = x;\nmediump float b;"),
         ("#define tone half3 (1.0)", "#define tone half3 (1.0)"),
         ("behalf of; half_way there; x * half;", "behalf of; half_way there; x * half;"),
     ])
     func aDeclaredHalfIsInSixteenBits(_ metal: String, _ glsl: String) {
-        #expect(Shaders.halved(metal, but: []) == glsl)
+        #expect(Shaders.halved(metal) == glsl)
     }
 
     @Test func aHalfOfTheGamesOwnIsLeftAlone() {
-        #expect(Shaders.halved("half x; half2 y;", but: ["half"]) == "half x; mediump vec2 y;")
+        #expect(Shaders.halved("#define half highp float\nhalf x; half2 y;") == "#define half highp float\nhalf x; mediump vec2 y;")
+        #expect(Shaders.halved("#define MP mediump\nMP half3 x;") == "#define MP mediump\nMP half3 x;")
     }
 
     /// Two triangles of a square that share no vertex, and a vertex none uses.
@@ -42,18 +45,31 @@ import Testing
         return mesh
     }
 
+    /// What comes of it, a few indices at a time.
+    private func join(_ mesh: LowLevelMesh) throws -> JoinedPlaces? {
+        var joined = try #require(JoinedPlaces(mesh))
+        while true {
+            var budget = 4
+            switch joined.go(on: &budget) {
+            case .unfinished: #expect(budget == 0)
+            case .finished: return joined
+            case .useless: return nil
+            }
+        }
+    }
+
     /// For a shadow each place is there once, in the triangles' order.
     @Test func anOutlineHasEachPlaceOnce() throws {
         let places: [Float] = [0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 1]
-        let short = try #require(GLOutline.join(square(.uint16)))
+        let short = try #require(try join(square(.uint16)))
         #expect(short.places.map(Float.init(bitPattern:)) == places)
         #expect(short.indices.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) } == [0, 1, 2, 2, 1, 3])
-        let long = try #require(GLOutline.join(square(.uint32)))
+        let long = try #require(try join(square(.uint32)))
         #expect(long.places == short.places)
         #expect(long.indices.withUnsafeBytes { Array($0.bindMemory(to: UInt32.self)) } == [0, 1, 2, 2, 1, 3])
     }
 
     @Test func aMeshWhoseIndicesRunPastItsVerticesHasNoOutline() throws {
-        #expect(try GLOutline.join(square(.uint32, last: 7)) == nil)
+        #expect(try join(square(.uint32, last: 7)) == nil)
     }
 }

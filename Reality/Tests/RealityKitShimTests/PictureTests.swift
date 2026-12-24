@@ -39,7 +39,9 @@ import Testing
     }
 
     @Test func keptShadowsAreAsWholeOnes() throws {
-        #expect(try #require(Port()).keptShadowsDiffer() == 0)
+        let (pixels, frames) = try #require(Port()).keptShadowsDiffer()
+        #expect(pixels == 0)
+        #expect(frames > 20)
     }
 
     /// A game's shader that doesn't compile stands out, and takes nothing else

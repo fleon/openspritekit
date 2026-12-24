@@ -54,10 +54,15 @@ final class GLMesh {
     private final class Pair {
         var once: GLMesh?
         var many: GLMesh?
-        /// For shadow maps, once it has been drawn into a few as it is.
+        /// For passes that only look for depth, once it has been in a few as
+        /// it is.
         var outline: GLOutline?
+        /// What is worked out of it so far.
+        var joined: JoinedPlaces?
         var version: UInt64 = 0
         var drawnAsIs = 0
+        /// Longer each time it changed after all.
+        var patience = 8
         var hasOutline = true
     }
 
@@ -70,23 +75,33 @@ final class GLMesh {
 
     func bind() { glBindVertexArray(array.name) }
 
-    /// Binds what a shadow map needs of the mesh. One that keeps being drawn
-    /// into them as it is has its outline made, while there is room in
-    /// `budget`: how many more vertices may be gone through this frame.
+    /// How many indices are gone through in a frame to make outlines, some 2 to
+    /// 4 ms on a phone. A mesh with more takes several.
+    static let mostJoined = 40_000
+
+    /// Binds what a pass that only looks for depth needs of the mesh. One that
+    /// keeps being drawn in them as it is has its outline made, while there is
+    /// room in `budget`, which is `mostJoined` at first and is one for a frame.
     static func bindOutline(of mesh: LowLevelMesh, isInstanced: Bool, budget: inout Int) -> GLMesh {
         let pair = pair(of: mesh), version = mesh.version
         if pair.version != version || pair.outline?.isLost ?? false {
+            if pair.version != version, pair.outline != nil, pair.patience < 1 << 16 { pair.patience *= 2 }
             pair.version = version
             pair.outline = nil
+            pair.joined = nil
             pair.drawnAsIs = 0
             pair.hasOutline = true
         }
         if pair.outline == nil, pair.hasOutline {
             pair.drawnAsIs += 1
-            if pair.drawnAsIs > 8, budget > 0 {
-                budget -= mesh.vertexCapacity
-                pair.outline = GLOutline(mesh, version: version)
-                pair.hasOutline = pair.outline != nil
+            if pair.drawnAsIs > pair.patience, budget > 0 {
+                pair.joined = pair.joined ?? JoinedPlaces(mesh)
+                switch pair.joined?.go(on: &budget) ?? .useless {
+                case .unfinished: break
+                case .finished: pair.outline = pair.joined.map(GLOutline.init)
+                case .useless: pair.hasOutline = false
+                }
+                if pair.outline != nil || !pair.hasOutline { pair.joined = nil }
             }
         }
         return pair.outline?.bind(isInstanced: isInstanced) ?? bind(mesh, isInstanced: isInstanced)
