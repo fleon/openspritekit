@@ -5,7 +5,7 @@ import Testing
 struct ClipTests {
     /// Runs in which Apple's does what the port leaves alone
     /// (`Docs/RealityKit.md`, "Not matched").
-    private static let odd: Set<String> = ["grouped 8", "viewed 1", "faded while disabled"]
+    private static let odd: Set<String> = ["grouped 8", "viewed 1", "faded while disabled", "backwards 1", "backwards 2", "backwards 5", "backwards 14"]
 
     /// Clips stepped through, against Apple's numbers for the same steps.
     @Test func matchApple() throws {

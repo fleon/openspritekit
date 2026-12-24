@@ -7,6 +7,7 @@ public protocol AnimatableData {}
 
 extension Transform: AnimatableData {}
 extension JointTransforms: AnimatableData {}
+extension Float: AnimatableData {}
 
 /// What of an entity a clip moves.
 public enum BindTarget: Equatable, Sendable {
@@ -16,6 +17,8 @@ public enum BindTarget: Equatable, Sendable {
     case transform
     /// The first skeleton's joints.
     case jointTransforms
+    /// Its `OpacityComponent`, which it gets if it has none.
+    case opacity
 
     static let nothing = BindTarget.internal(InternalBindPath())
 }
@@ -80,7 +83,7 @@ extension AnimationDefinition {
     public func repeated(count: Int) -> Self { repeated(count: TimeInterval(count)) }
     public func repeatingForever() -> Self { repeated(count: TimeInterval.infinity) }
 
-    var timing: ClipTiming {
+    var times: ClipTiming {
         ClipTiming(trimStart: trimStart, trimEnd: trimEnd, trimDuration: trimDuration, offset: offset, delay: delay, speed: speed, repeatMode: repeatMode)
     }
 }
@@ -200,6 +203,124 @@ extension AnimatedParts {
     }
 }
 
+/// From one value to another. Without a `from` it begins `by` before its `to`,
+/// or without both of those at what is beneath it, wherever that is by then.
+/// Without a `to` it ends `by` further on than it
+/// began, or with neither of them at what is beneath it. With no value at all
+/// it ends at none (`Transform.identity`).
+public struct FromToByAnimation<Value: AnimatableData>: AnimationDefinition {
+    public var name: String
+    public var blendLayer: Int32
+    public var bindTarget: BindTarget
+    public var fillMode: AnimationFillMode
+    /// Whether it is a change to what is beneath it, rather than instead.
+    public var isAdditive: Bool
+    public var timing: AnimationTimingFunction
+    public var trimStart: TimeInterval?
+    public var trimEnd: TimeInterval?
+    public var trimDuration: TimeInterval?
+    public var offset: TimeInterval
+    public var delay: TimeInterval
+    public var speed: Float
+    public var repeatMode: AnimationRepeatMode
+    public var duration: TimeInterval
+    var from: Value?, to: Value?, by: Value?
+    /// Of joints only.
+    var joints: [String] = []
+    var parts = AnimatedParts.all
+
+    public init(
+        name: String = "", from: Value? = nil, to: Value? = nil, by: Value? = nil, duration: TimeInterval = 1.0, timing: AnimationTimingFunction = .linear,
+        isAdditive: Bool = false, bindTarget: BindTarget? = nil, blendLayer: Int32 = 0, repeatMode: AnimationRepeatMode = .none, fillMode: AnimationFillMode = [],
+        trimStart: TimeInterval? = nil, trimEnd: TimeInterval? = nil, trimDuration: TimeInterval? = nil,
+        offset: TimeInterval = 0, delay: TimeInterval = 0, speed: Float = 1.0
+    ) {
+        self.name = name
+        (self.from, self.to, self.by) = (from, to, by)
+        self.duration = duration
+        self.timing = timing
+        self.isAdditive = isAdditive
+        self.bindTarget = bindTarget ?? .nothing
+        self.blendLayer = blendLayer
+        self.repeatMode = repeatMode
+        self.fillMode = fillMode
+        self.trimStart = trimStart
+        self.trimEnd = trimEnd
+        self.trimDuration = trimDuration
+        self.offset = offset
+        self.delay = delay
+        self.speed = speed
+    }
+}
+
+extension FromToByAnimation where Value == Transform {
+    public var fromValue: Transform? { get { from } set { from = newValue } }
+    public var toValue: Transform? { get { to } set { to = newValue } }
+    public var byValue: Transform? { get { by } set { by = newValue } }
+}
+
+extension FromToByAnimation where Value == Float {
+    public var fromValue: Float? { get { from } set { from = newValue } }
+    public var toValue: Float? { get { to } set { to = newValue } }
+    public var byValue: Float? { get { by } set { by = newValue } }
+}
+
+extension FromToByAnimation where Value == JointTransforms {
+    /// Each value has a transform for each of `jointNames`, in their order.
+    public init(
+        jointNames: [String], name: String = "", isScaleAnimated: Bool = true, isRotationAnimated: Bool = true, isTranslationAnimated: Bool = true,
+        from: Value? = nil, to: Value? = nil, by: Value? = nil, duration: TimeInterval = 1.0, timing: AnimationTimingFunction = .linear,
+        isAdditive: Bool = false, bindTarget: BindTarget? = nil, blendLayer: Int32 = 0, repeatMode: AnimationRepeatMode = .none, fillMode: AnimationFillMode = [],
+        trimStart: TimeInterval? = nil, trimEnd: TimeInterval? = nil, trimDuration: TimeInterval? = nil,
+        offset: TimeInterval = 0, delay: TimeInterval = 0, speed: Float = 1.0
+    ) {
+        self.init(
+            name: name, from: from, to: to, by: by, duration: duration, timing: timing, isAdditive: isAdditive, bindTarget: bindTarget, blendLayer: blendLayer,
+            repeatMode: repeatMode, fillMode: fillMode, trimStart: trimStart, trimEnd: trimEnd, trimDuration: trimDuration, offset: offset, delay: delay, speed: speed
+        )
+        joints = jointNames
+        (self.isScaleAnimated, self.isRotationAnimated, self.isTranslationAnimated) = (isScaleAnimated, isRotationAnimated, isTranslationAnimated)
+    }
+
+    public var jointNames: [String] { get { joints } set { joints = newValue } }
+    public var fromValue: JointTransforms? { get { from } set { from = newValue } }
+    public var toValue: JointTransforms? { get { to } set { to = newValue } }
+    public var byValue: JointTransforms? { get { by } set { by = newValue } }
+    public var isScaleAnimated: Bool { get { parts.contains(.scale) } set { parts.set(.scale, newValue) } }
+    public var isRotationAnimated: Bool { get { parts.contains(.rotation) } set { parts.set(.rotation, newValue) } }
+    public var isTranslationAnimated: Bool { get { parts.contains(.translation) } set { parts.set(.translation, newValue) } }
+}
+
+/// How far along a movement is as its time goes by.
+public struct AnimationTimingFunction: Hashable, Sendable {
+    private var first: SIMD2<Float>, second: SIMD2<Float>
+
+    /// Off quickly, and slowly in.
+    public static var `default`: AnimationTimingFunction { cubicBezier(controlPoint1: SIMD2(0.25, 0.1), controlPoint2: SIMD2(0.25, 1)) }
+    public static var linear: AnimationTimingFunction { cubicBezier(controlPoint1: SIMD2(0, 0), controlPoint2: SIMD2(1, 1)) }
+    public static var easeIn: AnimationTimingFunction { cubicBezier(controlPoint1: SIMD2(0.42, 0), controlPoint2: SIMD2(1, 1)) }
+    public static var easeOut: AnimationTimingFunction { cubicBezier(controlPoint1: SIMD2(0, 0), controlPoint2: SIMD2(0.58, 1)) }
+    public static var easeInOut: AnimationTimingFunction { cubicBezier(controlPoint1: SIMD2(0.42, 0), controlPoint2: SIMD2(0.58, 1)) }
+
+    /// A curve from (0, 0) to (1, 1) that leaves towards one point and comes
+    /// in from another.
+    public static func cubicBezier(controlPoint1: SIMD2<Float>, controlPoint2: SIMD2<Float>) -> AnimationTimingFunction { AnimationTimingFunction(first: controlPoint1, second: controlPoint2) }
+
+    /// The curve's height at `x`, both from 0 to 1.
+    func callAsFunction(_ x: Float) -> Float {
+        guard x > 0 else { return 0 }
+        guard x < 1 else { return 1 }
+        if first == SIMD2(0, 0), second == SIMD2(1, 1) { return x }
+        func at(_ t: Float, _ a: Float, _ b: Float) -> Float { ((1 + 3 * (a - b)) * t + 3 * (b - 2 * a)) * t * t + 3 * a * t }
+        var low: Float = 0, high: Float = 1
+        for _ in 0..<24 {
+            let middle = (low + high) / 2
+            if at(middle, first.x, second.x) < x { low = middle } else { high = middle }
+        }
+        return at((low + high) / 2, first.y, second.y)
+    }
+}
+
 /// Another clip, timed its own way.
 public struct AnimationView: AnimationDefinition {
     public var source: (any AnimationDefinition)?
@@ -236,7 +357,7 @@ public struct AnimationView: AnimationDefinition {
         self.speed = speed
     }
 
-    public var duration: TimeInterval { source.map { timing.givenDuration(of: $0.timing.givenDuration(of: $0.duration)) } ?? 0 }
+    public var duration: TimeInterval { source.map { times.givenDuration(of: $0.times.givenDuration(of: $0.duration)) } ?? 0 }
 }
 
 /// Clips that start together. Of two that move the same thing, the later one
@@ -273,6 +394,6 @@ public struct AnimationGroup: AnimationDefinition {
         self.speed = speed
     }
 
-    public var duration: TimeInterval { group.map { $0.timing.givenDuration(of: $0.duration) }.max() ?? 0 }
+    public var duration: TimeInterval { group.map { $0.times.givenDuration(of: $0.duration) }.max() ?? 0 }
 }
 #endif

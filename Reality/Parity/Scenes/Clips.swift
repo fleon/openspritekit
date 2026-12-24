@@ -35,7 +35,7 @@ import simd
 
     /// What a run of the random ones is about.
     enum Kind: CaseIterable {
-        case timed, viewed, faded, handled, joined, grouped, layered, all
+        case timed, viewed, faded, handled, joined, grouped, layered, all, backwards, spanned, moved
 
         var count: Int { 16 }
     }
@@ -390,6 +390,127 @@ import simd
             stage.play(try walk())
             try stage.steps(6) { if $0 == 3 { stage.entity.position.x = 77 } }
         },
+        "moved, eased": { stage in
+            for timing in timings {
+                stage.move(to: place(20, 0.5, 2), for: 1, timing)
+                try stage.steps(18)
+                stage.entity.transform = place(0)
+            }
+        },
+        "moved in the world": { stage in
+            let parent = Entity()
+            (parent.position, parent.scale, parent.orientation) = (V3(5, 6, 7), V3(1, 2, 1), simd_quatf(angle: 0.5, axis: V3(0, 0, 1)))
+            stage.renderer.entities.append(parent)
+            parent.addChild(stage.entity)
+            stage.move(to: place(20, 0.5, 2), for: 0.25)
+            try stage.steps(6)
+            stage.played.append(stage.entity.move(to: place(2).matrix, relativeTo: parent, duration: 0.25, timingFunction: .linear))
+            try stage.steps(6)
+            stage.played.append(stage.entity.move(to: place(2, 0.25), relativeTo: stage.entity, duration: 0.25))
+            try stage.steps(6)
+        },
+        "moved and placed": { stage in
+            stage.move(to: place(10, 0.5), for: 0.5)
+            stage.entity.position.x = 50
+            try stage.steps(11) { step in
+                if step == 3 {
+                    stage.entity.position.x = 30
+                    stage.write(stage.entity.transform)
+                }
+            }
+        },
+        "moved again": { stage in
+            stage.move(to: place(10), for: 0.5)
+            stage.move(to: place(20), for: 0.5)
+            try stage.steps(11) { if $0 == 3 { stage.move(to: place(0), for: 0.25) } }
+        },
+        "moved and stopped": { stage in
+            stage.move(to: place(10), for: 0.5)
+            try stage.steps(6) { if $0 == 3 { stage.played[0].stop() } }
+            stage.move(to: place(20), for: 0.5)
+            stage.played[1].stop()
+            try stage.steps(2)
+        },
+        "moved, faded and placed": { stage in
+            stage.move(to: place(10), for: 0.5)
+            try stage.steps(20) { step in
+                if step == 3 { stage.played[0].stop(blendOutDuration: 0.125) }
+                if step == 9 { stage.entity.position.x = 30 }
+                if step == 12 { stage.move(to: place(20), for: 0.125) }
+                if step == 17 { stage.entity.position.x = 40 }
+            }
+        },
+        "moved as a clip plays": { stage in
+            stage.play(try walk())
+            try stage.steps(24) { step in
+                if step == 2 { stage.move(to: place(50), for: 0.25) }
+                if step == 20 { stage.entity.position.x = 30 }
+            }
+        },
+        "played as it moves": { stage in
+            stage.move(to: place(50), for: 1)
+            try stage.steps(24) { step in
+                if step == 2 { stage.play(try walk(count: 5), transitionDuration: 0.125) }
+                if step == 4 { stage.entity.position.x = 30 }
+            }
+        },
+        "moved for no time": { stage in
+            stage.move(to: place(50), for: 0)
+            try stage.steps(3)
+            stage.move(to: place(30), for: -1)
+            try stage.steps(3)
+        },
+        "moved in no scene": { stage in
+            stage.renderer.entities.remove(stage.entity)
+            stage.move(to: place(50), for: 0.25)
+            stage.note()
+            stage.renderer.entities.append(stage.entity)
+            try stage.steps(3)
+        },
+        "moved, disabled and removed": { stage in
+            stage.move(to: place(50), for: 0.5)
+            try stage.steps(26) { step in
+                if step == 3 { stage.entity.isEnabled = false }
+                if step == 5 { stage.entity.isEnabled = true }
+                if step == 9 { stage.renderer.entities.remove(stage.entity) }
+                if step == 12 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "moved, its transform removed": { stage in
+            stage.move(to: place(50), for: 0.5)
+            try stage.steps(6) { if $0 == 3 { stage.entity.components.remove(Transform.self) } }
+        },
+        "copied as it moves": { stage in
+            stage.move(to: place(50), for: 0.5)
+            try stage.steps(3)
+            let copy = stage.entity.clone(recursive: true)
+            stage.renderer.entities.append(copy)
+            try stage.steps(3)
+            stage.write(copy.transform)
+        },
+        "to more than all of it": { stage in
+            stage.play(try .generate(with: FromToByAnimation<Float>(from: 0.5, to: 3, duration: 0.25, bindTarget: .opacity)))
+            try stage.steps(6)
+            stage.entity.components.set(OpacityComponent(opacity: 7))
+            try stage.steps(1)
+        },
+        "its opacity removed": { stage in
+            stage.entity.components.set(OpacityComponent(opacity: 0.5))
+            stage.play(try .generate(with: SampledAnimation<Float>(frames: [0, 1, 0.5], frameInterval: 0.125, bindTarget: .opacity)))
+            try stage.steps(8) { step in
+                if step == 2 { stage.entity.components.set(OpacityComponent(opacity: 0.25)) }
+                if step == 4 { stage.entity.components.remove(OpacityComponent.self) }
+            }
+        },
+        "a number for a transform": { stage in
+            stage.play(try .generate(with: SampledAnimation<Float>(frames: [0, 1, 0.5], frameInterval: 0.125, bindTarget: .transform)))
+            stage.play(try .generate(with: FromToByAnimation<Transform>(from: place(0), to: place(1), duration: 0.25, bindTarget: .opacity)))
+            try stage.steps(3)
+        },
+    ]
+
+    static let timings: [AnimationTimingFunction] = [
+        .default, .linear, .easeIn, .easeOut, .easeInOut, .cubicBezier(controlPoint1: SIMD2(0.2, 0.9), controlPoint2: SIMD2(0.7, -0.4)),
     ]
 
     nonisolated static let joints = ["hip", "knee", "foot"]
@@ -442,6 +563,7 @@ import simd
         func note() {
             write(entity.transform)
             for joint in entity.jointTransforms { write(joint) }
+            if let opacity = entity.components[OpacityComponent.self] { log.append(opacity.opacity) }
             for each in played {
                 let duration = Float(each.duration)
                 log += [Float(each.time), duration.isFinite ? duration : -1]
@@ -463,6 +585,10 @@ import simd
             played.append(entity.playAnimation(clip, transitionDuration: transitionDuration, blendLayerOffset: blendLayerOffset))
         }
 
+        func move(to place: Transform, for duration: TimeInterval, _ timing: AnimationTimingFunction = .linear) {
+            played.append(entity.move(to: place, relativeTo: nil, duration: duration, timingFunction: timing))
+        }
+
         func steps(_ count: Int, _ before: (Int) throws -> Void = { _ in }) throws {
             for index in 0..<count {
                 try before(index)
@@ -475,38 +601,45 @@ import simd
         func random(_ kind: Kind, _ chance: inout Chance) throws -> [Float] {
             let steps = 40, isWhole = kind == .all
             var plays: Set<Int> = [chance.pick([0, 0, 1])]
-            if [.faded, .layered, .all].contains(kind) { for _ in 0..<chance.whole(1...3) { plays.insert(chance.whole(1...24)) } }
+            if [.faded, .layered, .all, .spanned, .moved].contains(kind) { for _ in 0..<chance.whole(1...3) { plays.insert(chance.whole(1...24)) } }
+            let fading: Set<Kind> = [.faded, .layered, .all, .backwards, .spanned], handling: Set<Kind> = [.handled, .all, .backwards, .moved]
             for step in 0..<steps {
-                if plays.contains(step) {
+                if kind == .moved, chance.roll(8) { entity.position.x = Float(chance.whole(-20...20)) }
+                if kind == .moved, plays.contains(step), !chance.roll(4) {
+                    played.append(entity.move(to: place(Float(chance.whole(-20...20)), Float(chance.whole(-30...30)) / 20, Float(chance.whole(2...8)) / 4), relativeTo: chance.pick([nil, nil, entity]), duration: Double(chance.whole(1...16)) / 16, timingFunction: timing(&chance)))
+                } else if plays.contains(step) {
                     let definition = try clip(kind, &chance), clip = try AnimationResource.generate(with: definition)
-                    let fades = [.faded, .layered, .all].contains(kind) || kind == .joined && (definition as? SampledAnimation<JointTransforms>)?.isWhole == true && chance.roll(2)
+                    let fades = fading.contains(kind) || kind == .joined && (definition as? SampledAnimation<JointTransforms>)?.isWhole == true && chance.roll(2)
                     let transition = fades ? Double(chance.pick([0, 4, 8, 16, 24])) / 32 : 0
-                    let layer = [.layered, .all].contains(kind) ? chance.pick([0, 0, 1, 2]) : 0
+                    let layer = [.layered, .all, .spanned].contains(kind) ? chance.pick([0, 0, 1, 2]) : 0
                     let handoff: AnimationHandoffType = fades ? chance.pick([.default, .default, .compose, .snapshotAndReplace(), .replace(), .snapshotAndReplace(applyToAllLayers: false), .replace(applyToAllLayers: false)]) : .default
-                    played.append(entity.playAnimation(clip, transitionDuration: transition, blendLayerOffset: layer, startsPaused: (kind == .handled || isWhole) && chance.roll(6), handoffType: handoff))
-                    if [.faded, .layered, .all].contains(kind), chance.roll(3) { played[played.count - 1].blendFactor = chance.pick([0, 0.25, 0.5, 0.75]) }
+                    played.append(entity.playAnimation(clip, transitionDuration: transition, blendLayerOffset: layer, startsPaused: handling.contains(kind) && chance.roll(6), handoffType: handoff))
+                    if fading.contains(kind), chance.roll(3) { played[played.count - 1].blendFactor = chance.pick([0, 0.25, 0.5, 0.75]) }
                 }
-                if kind == .handled || isWhole, chance.roll(6), let controller = played.randomElement(&chance) { handle(controller, &chance) }
-                try self.step([.handled, .grouped, .all].contains(kind) ? 1.0 / 16 : chance.pick([1.0 / 16, 1.0 / 16, 1.0 / 8]))
+                if handling.contains(kind), chance.roll(kind == .backwards ? 4 : 6), let controller = played.randomElement(&chance) { handle(controller, kind, &chance) }
+                try self.step([.handled, .grouped, .all, .backwards, .spanned, .moved].contains(kind) ? 1.0 / 16 : chance.pick([1.0 / 16, 1.0 / 16, 1.0 / 8]))
             }
             return log
         }
 
-        private func handle(_ controller: AnimationPlaybackController, _ chance: inout Chance) {
-            let what = chance.whole(0...7)
+        private func handle(_ controller: AnimationPlaybackController, _ kind: Kind, _ chance: inout Chance) {
+            let what = kind == .backwards && chance.roll(2) ? 7 : chance.whole(0...7)
             switch what {
             case 0, 1: controller.pause()
             case 2, 3: controller.resume()
             case 4: controller.stop()
             case 5: controller.stop(blendOutDuration: Double(chance.whole(1...8)) / 16)
             case 6: controller.time = Double(chance.whole(0...max(0, Int(min(controller.duration, 2) * 16) - 1))) / 16
-            default: controller.speed = chance.pick([0.5, 2, 1, 0])
+            default: controller.speed = kind == .backwards ? chance.pick([-1, -2, -0.5, 1]) : chance.pick([0.5, 2, 1, 0])
             }
         }
 
         private func clip(_ kind: Kind, _ chance: inout Chance) throws -> any AnimationDefinition {
             switch kind {
             case .timed: return timed(sampled(kind, &chance), &chance)
+            case .backwards: return chance.roll(2) ? timed(sampled(kind, &chance), &chance) : sampled(kind, &chance)
+            case .spanned: return chance.roll(4) ? timed(span(&chance), &chance) : span(&chance)
+            case .moved: return chance.roll(2) ? span(&chance) : sampled(kind, &chance)
             case .viewed:
                 var clip: any AnimationDefinition = chance.roll(2) ? timed(sampled(kind, &chance), &chance) : sampled(kind, &chance)
                 for _ in 0..<chance.whole(1...2) { clip = view(of: clip, &chance) }
@@ -518,6 +651,33 @@ import simd
                 let group = AnimationGroup(group: all)
                 return chance.roll(3) ? timed(group, &chance) : group
             default: return sampled(kind, &chance)
+            }
+        }
+
+        private func timing(_ chance: inout Chance) -> AnimationTimingFunction {
+            chance.pick(timings + [.linear])
+        }
+
+        /// From one to another of what an entity has.
+        private func span(_ chance: inout Chance) -> any AnimationDefinition {
+            func some<T>(_ value: T, _ chance: inout Chance) -> T? { chance.roll(2) ? value : nil }
+            func place(_ chance: inout Chance) -> Transform { Clips.place(Float(chance.whole(-20...20)), Float(chance.whole(-20...20)) / 20, Float(chance.whole(2...8)) / 4) }
+            func leg(_ chance: inout Chance) -> JointTransforms { JointTransforms([place(&chance), place(&chance), place(&chance)]) }
+            func part(_ chance: inout Chance) -> Float { Float(chance.whole(0...8)) / 8 }
+            let duration = Double(chance.whole(1...16)) / 16, timing = timing(&chance), isAdditive = chance.roll(4)
+            switch chance.whole(0...2) {
+            case 0:
+                return FromToByAnimation<Transform>(
+                    from: some(place(&chance), &chance), to: some(place(&chance), &chance), by: some(place(&chance), &chance), duration: duration, timing: timing, isAdditive: isAdditive, bindTarget: .transform
+                )
+            case 1:
+                return FromToByAnimation<JointTransforms>(
+                    jointNames: joints, from: some(leg(&chance), &chance), to: some(leg(&chance), &chance), by: some(leg(&chance), &chance), duration: duration, timing: timing, isAdditive: isAdditive, bindTarget: .jointTransforms
+                )
+            default:
+                return FromToByAnimation<Float>(
+                    from: some(part(&chance), &chance), to: some(part(&chance), &chance), by: some(part(&chance), &chance), duration: duration, timing: timing, isAdditive: isAdditive, bindTarget: .opacity
+                )
             }
         }
 

@@ -35,6 +35,7 @@ import SpriteKitShim
     nonisolated(unsafe) fileprivate(set) var childEntities: [Entity] = []
     var localTransform: Transform? = Transform()
     var modelComponent: ModelComponent? { didSet { fitPose() } }
+    var opacityComponent: OpacityComponent?
     /// Only for one that has, or had, a mesh with skeletons.
     var pose: EntityPose?
     /// Only for one that is, or was, animated.
@@ -98,6 +99,7 @@ import SpriteKitShim
         copy.isEnabled = isEnabled
         copy.localTransform = localTransform
         copy.modelComponent = modelComponent
+        copy.opacityComponent = opacityComponent
         fetchPoses()
         copy.otherComponents = otherComponents
         copy.copyPose(of: self)
@@ -144,6 +146,7 @@ extension Entity {
             get {
                 if T.self == Transform.self { return entity.localTransform as! T? }
                 if T.self == ModelComponent.self { return entity.modelComponent as! T? }
+                if T.self == OpacityComponent.self { return entity.opacityComponent as! T? }
                 if T.self == SkeletalPosesComponent.self { return entity.heldPoses as! T? }
                 return entity.otherComponents[ObjectIdentifier(T.self)] as! T?
             }
@@ -156,6 +159,7 @@ extension Entity {
             get {
                 if componentType == Transform.self { return entity.localTransform }
                 if componentType == ModelComponent.self { return entity.modelComponent }
+                if componentType == OpacityComponent.self { return entity.opacityComponent }
                 if componentType == SkeletalPosesComponent.self { return entity.heldPoses }
                 return entity.otherComponents[ObjectIdentifier(componentType)]
             }
@@ -166,9 +170,11 @@ extension Entity {
 
         public func set<T: Component>(_ component: T) {
             if let transform = component as? Transform {
-                entity.localTransform = transform
+                entity.transform = transform
             } else if let model = component as? ModelComponent {
                 entity.modelComponent = model
+            } else if let opacity = component as? OpacityComponent {
+                entity.opacityComponent = OpacityComponent(opacity: Swift.min(Swift.max(opacity.opacity, 0), 1))
             } else if let poses = component as? SkeletalPosesComponent {
                 entity.take(poses)
             } else {
@@ -187,8 +193,11 @@ extension Entity {
         public func remove(_ componentType: any Component.Type) {
             if componentType == Transform.self {
                 entity.localTransform = nil
+                entity.player?.displace()
             } else if componentType == ModelComponent.self {
                 entity.modelComponent = nil
+            } else if componentType == OpacityComponent.self {
+                entity.opacityComponent = nil
             } else if componentType == SkeletalPosesComponent.self {
                 entity.leavePose()
             } else {
@@ -199,7 +208,9 @@ extension Entity {
         public func removeAll() {
             entity.leavePose()
             entity.localTransform = nil
+            entity.player?.displace()
             entity.modelComponent = nil
+            entity.opacityComponent = nil
             entity.otherComponents = [:]
         }
 
@@ -211,6 +222,7 @@ extension Entity {
             var all: [any Component] = []
             if let transform = entity.localTransform { all.append(transform) }
             if let model = entity.modelComponent { all.append(model) }
+            if let opacity = entity.opacityComponent { all.append(opacity) }
             all.append(contentsOf: entity.otherComponents.values)
             return all
         }

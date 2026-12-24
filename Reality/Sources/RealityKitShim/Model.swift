@@ -22,6 +22,14 @@ public struct ModelComponent: Component {
     private static func surfaces(of materials: [any Material]) -> [DrawnSurface] { materials.map { DrawnSurface($0._surface) } }
 }
 
+/// How much there is of an entity and all under it.
+public struct OpacityComponent: Component, Equatable {
+    /// Clamped to 0...1 once an entity has it, unless a clip put it there.
+    public var opacity: Float
+
+    public init(opacity: Float = 1) { self.opacity = opacity }
+}
+
 @preconcurrency @MainActor public protocol HasModel: HasTransform {}
 
 extension HasModel {

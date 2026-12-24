@@ -11,7 +11,9 @@ import SpriteKitShim
 extension HasTransform {
     public var transform: Transform {
         get { localTransform ?? .identity }
-        set { localTransform = newValue }
+        set {
+            if player?.place(newValue) != true { localTransform = newValue }
+        }
     }
 
     public var scale: SIMD3<Float> {
@@ -177,7 +179,7 @@ extension HasTransform {
 
     /// Takes the reference's space (the world, if nil) into this entity's
     /// parent's.
-    private func fromReference(_ referenceEntity: Entity?) -> float4x4 {
+    func fromReference(_ referenceEntity: Entity?) -> float4x4 {
         guard let parent = parentEntity else { return referenceEntity?.worldMatrix ?? .identity }
         if parent === referenceEntity { return .identity }
         let toParent = parent.worldMatrix.inverse

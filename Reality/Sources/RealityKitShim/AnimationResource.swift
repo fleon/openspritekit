@@ -92,7 +92,8 @@ struct ClipTiming {
     func givenDuration(of source: TimeInterval) -> TimeInterval { isNoTime ? delay : duration(of: source) }
 
     /// When in the source it is at `time`. Nil when it isn't anywhere.
-    func place(at time: TimeInterval, of source: TimeInterval, isFilledBefore: Bool) -> TimeInterval? {
+    func place(at time: TimeInterval, of source: TimeInterval, isFilledBefore: Bool, isTurned: Bool = false) -> TimeInterval? {
+        let speed = isTurned ? -speed : speed
         let since = isFilledBefore ? max(0, time - delay) : time - delay, period = period(of: source)
         let end = last ?? source, gone = since * abs(speed)
         guard since >= 0, period >= 0, gone.isFinite else { return nil }
@@ -126,8 +127,11 @@ struct ClipTiming {
 /// A definition, laid out to be read quickly.
 final class Clip {
     enum Content {
-        case transforms(Track)
-        case joints(Track, names: [String], parts: AnimatedParts)
+        case transforms(Frames)
+        case joints(Frames, names: [String], parts: AnimatedParts)
+        /// Each value in a transform's x (`Transform.init(_:)`), for one way of
+        /// mixing them all.
+        case opacities(Frames)
         case nothing
         case view(Clip)
         case group([Clip])
@@ -159,7 +163,7 @@ final class Clip {
     /// Whether all it has is.
     var isAllAdditive: Bool {
         switch content {
-        case .transforms, .joints: isAdditive
+        case .transforms, .joints, .opacities: isAdditive
         case .nothing: false
         case .view(let source): source.isAllAdditive
         case .group(let clips): clips.allSatisfy(\.isAllAdditive)
@@ -173,7 +177,7 @@ final class Clip {
 
     /// A view that changes nothing is what it is a view of.
     static func lay(out definition: any AnimationDefinition) throws -> Clip {
-        if let view = definition as? AnimationView, let source = view.source, view.timing.isPlain, view.blendLayer == 0, view.fillMode.isEmpty { return try lay(out: source) }
+        if let view = definition as? AnimationView, let source = view.source, view.times.isPlain, view.blendLayer == 0, view.fillMode.isEmpty { return try lay(out: source) }
         return try Clip(definition)
     }
 
@@ -181,15 +185,28 @@ final class Clip {
         var isAdditive = false
         switch definition {
         case let clip as SampledAnimation<Transform>:
-            content = clip.bindTarget == .transform ? .transforms(try Track(clip, width: 1) { $0 + CollectionOfOne($1) }) : .nothing
+            content = clip.bindTarget == .transform ? .transforms(.track(try Track(clip, width: 1) { $0 + CollectionOfOne($1) })) : .nothing
             isAdditive = clip.additive
         case let clip as SampledAnimation<JointTransforms>:
             let width = clip.joints.count
-            content = clip.bindTarget == .jointTransforms ? .joints(try Track(clip, width: width) {
+            content = clip.bindTarget == .jointTransforms ? .joints(.track(try Track(clip, width: width) {
                 // As Apple's: a frame that hasn't one for each has none.
                 $0 + ($1.count == width ? $1.all : [Transform](repeating: .identity, count: width))
-            }, names: clip.joints, parts: clip.parts) : .nothing
+            }), names: clip.joints, parts: clip.parts) : .nothing
             isAdditive = clip.additive
+        case let clip as FromToByAnimation<Transform>:
+            content = clip.bindTarget == .transform ? .transforms(.span(Span(clip) { [$0] })) : .nothing
+            isAdditive = clip.isAdditive
+        case let clip as FromToByAnimation<JointTransforms>:
+            let width = clip.joints.count
+            content = clip.bindTarget == .jointTransforms ? .joints(.span(Span(clip) { $0.count == width ? $0.all : [Transform](repeating: .identity, count: width) }), names: clip.joints, parts: clip.parts) : .nothing
+            isAdditive = clip.isAdditive
+        case let clip as SampledAnimation<Float>:
+            content = clip.bindTarget == .opacity ? .opacities(.track(try Track(clip, width: 1) { $0 + CollectionOfOne(Transform($1)) })) : .nothing
+            isAdditive = clip.additive
+        case let clip as FromToByAnimation<Float>:
+            content = clip.bindTarget == .opacity ? .opacities(.span(Span(clip) { [Transform($0)] })) : .nothing
+            isAdditive = clip.isAdditive
         case let view as AnimationView:
             guard let source = view.source else { throw AnimationError.invalidDefinition("a view of no clip") }
             content = .view(try Self.lay(out: source))
@@ -200,7 +217,7 @@ final class Clip {
         }
         self.isAdditive = isAdditive
         layer = Int(definition.blendLayer)
-        let isFilled = definition.fillMode.contains(.forwards), isPlain = definition.timing.isPlain, isView = definition is AnimationView
+        let isFilled = definition.fillMode.contains(.forwards), isPlain = definition.times.isPlain, isView = definition is AnimationView
         // As Apple's: one that is trimmed, repeated or the like is a view of
         // itself, and the view isn't filled.
         fill = isPlain || isView ? definition.fillMode : []
@@ -218,14 +235,14 @@ final class Clip {
         default: layers = [layer]
         }
         overlaps = if case .group(let clips) = content { Self.overlaps(of: clips) } else { [] }
-        timing = definition.timing.isPlain ? nil : definition.timing
+        timing = definition.times.isPlain ? nil : definition.times
         duration = timing?.duration(of: length) ?? length
     }
 
     /// A view of one that is laid out already.
     init(_ view: AnimationView, of source: Clip) {
         content = .view(source)
-        timing = view.timing
+        timing = view.times
         layer = 0
         fill = []
         isFilled = false
@@ -235,13 +252,13 @@ final class Clip {
         overlaps = []
         isAdditive = false
         length = source.givenDuration
-        duration = view.timing.duration(of: length)
+        duration = view.times.duration(of: length)
     }
 
     private static func overlaps(of clips: [Clip]) -> [Overlap] {
         var overlaps: [Overlap] = []
         for (to, next) in clips.enumerated() {
-            for (from, clip) in clips.enumerated() where clip.movesJoints && next.movesJoints || clip.movesTransform && next.movesTransform {
+            for (from, clip) in clips.enumerated() where !clip.moves.isDisjoint(with: next.moves) {
                 let start = next.timing?.delay ?? 0
                 if start > clip.timing?.delay ?? 0, start < clip.duration - 1e-6, clip.duration < next.duration { overlaps.append(Overlap(from: from, to: to, start: start, end: clip.duration)) }
             }
@@ -251,20 +268,22 @@ final class Clip {
 
     /// Everything it has at `time`, in the order it was put together, and how
     /// much of each there is. Where a part has ended since `before`, that
-    /// part's end.
-    func read(at time: TimeInterval, before: TimeInterval?, layer above: Int = 0, share: Float = 1, _ body: (_ clip: Clip, _ time: TimeInterval, _ layer: Int, _ share: Float) -> Void) {
+    /// part's end. One played backwards is at `time` from its end.
+    func read(at time: TimeInterval, before: TimeInterval?, isBackwards: Bool = false, layer above: Int = 0, share: Float = 1, _ body: (_ clip: Clip, _ time: TimeInterval, _ layer: Int, _ share: Float) -> Void) {
         guard var at = within(duration, time, before, isFilled) else { return }
         var before = before
         if let timing {
-            guard let place = timing.place(at: at, of: length, isFilledBefore: isFilledBefore) else { return }
-            before = before.flatMap { timing.place(at: $0, of: length, isFilledBefore: isFilledBefore) }
+            guard let place = timing.place(at: at, of: length, isFilledBefore: isFilledBefore, isTurned: isBackwards) else { return }
+            before = before.flatMap { timing.place(at: $0, of: length, isFilledBefore: isFilledBefore, isTurned: isBackwards) }
             guard let within = within(length, place, before, isSourceFilled) else { return }
             at = within
+        } else if isBackwards {
+            (at, before) = (length - at, before.map { length - $0 })
         }
         let layer = above + layer
         switch content {
         case .nothing: break
-        case .transforms, .joints: body(self, at, layer, share)
+        case .transforms, .joints, .opacities: body(self, at, layer, share)
         case .view(let source): source.read(at: at, before: before, layer: layer, share: share, body)
         case .group(let clips):
             guard overlaps.contains(where: { at >= $0.start && at < $0.end }) else {
@@ -305,22 +324,52 @@ final class Clip {
 
     func hasBegun(by time: TimeInterval) -> Bool { timing.map { time >= $0.delay && (time < duration || isFilled) } ?? (duration > 0 || isFilled) }
 
-    var movesJoints: Bool {
+    var moves: AnimationPlaybackController.Targets {
         switch content {
-        case .joints: true
-        case .transforms, .nothing: false
-        case .view(let source): source.movesJoints
-        case .group(let clips): clips.contains(where: \.movesJoints)
+        case .transforms: .transform
+        case .joints: .joints
+        case .opacities: .opacity
+        case .nothing: []
+        case .view(let source): source.moves
+        case .group(let clips): clips.reduce([]) { $0.union($1.moves) }
         }
     }
+}
 
-    var movesTransform: Bool {
-        switch content {
-        case .transforms: true
-        case .joints, .nothing: false
-        case .view(let source): source.movesTransform
-        case .group(let clips): clips.contains(where: \.movesTransform)
+/// What a clip has for each thing it moves.
+enum Frames {
+    case track(Track)
+    case span(Span)
+
+    /// The first thing's, over what is beneath the clip.
+    func value(at time: TimeInterval, over below: Transform) -> Transform {
+        switch self {
+        case .track(let track):
+            let (from, to, part) = track.place(at: time)
+            return part == 0 ? track.values[from] : mix(track.values[from], track.values[to], part)
+        case .span(let span): return span.value(0, span.part(at: time), over: below)
         }
+    }
+}
+
+/// From one value to another.
+struct Span {
+    private let from: [Transform]?, to: [Transform]?, by: [Transform]?
+    private let timing: AnimationTimingFunction
+    private let duration: TimeInterval
+
+    init<Value>(_ clip: FromToByAnimation<Value>, _ read: (Value) -> [Transform]) {
+        (from, to, by) = (clip.from.map(read), clip.to.map(read), clip.by.map(read))
+        timing = clip.timing
+        duration = clip.duration
+    }
+
+    func part(at time: TimeInterval) -> Float { duration > 0 ? timing(Float(time / duration)) : 1 }
+
+    func value(_ index: Int, _ part: Float, over below: Transform) -> Transform {
+        // As Apple's: with only an end and a way there, it begins that far off.
+        let start = from?[index] ?? (to?[index]).flatMap { to in by?[index].way(to: to) } ?? below
+        return mix(start, to?[index] ?? by?[index].followed(by: start) ?? (from == nil ? .identity : below), part)
     }
 }
 
@@ -379,6 +428,25 @@ struct Track {
     }
     let mixed = from * left + to * right
     return simd_quatf(vector: mixed / (mixed * mixed).sum().squareRoot())
+}
+
+extension Transform {
+    init(_ number: Float) { self.init(translation: SIMD3(number, 0, 0)) }
+
+    /// With another within it, or only part of the way to that. As Apple's: as
+    /// a child's is within its parent's, but that the scale isn't turned.
+    func followed(by other: Transform, _ weight: Float = 1) -> Transform {
+        let other = weight == 1 ? other : mix(.identity, other, weight)
+        return Transform(scale: scale * other.scale, rotation: rotation * other.rotation, translation: translation + scale * rotation.act(other.translation))
+    }
+}
+
+extension Transform {
+    /// What `followed(by:)` this comes to `other`.
+    fileprivate func way(to other: Transform) -> Transform {
+        let back = rotation.inverse
+        return Transform(scale: other.scale / scale, rotation: back * other.rotation, translation: back.act(other.translation - translation) / scale)
+    }
 }
 
 @inline(__always) func mix(_ a: Transform, _ b: Transform, _ part: Float) -> Transform {
