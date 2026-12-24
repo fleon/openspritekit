@@ -12,19 +12,25 @@ extension Entity: EventSource {}
 /// Handlers are called for as long as this is held on to.
 public struct EventSubscription {
     fileprivate let token: Token
-    public func cancel() { token.handler = nil }
+    public func cancel() {
+        // What goes with it may cancel it again.
+        let old = token.handler
+        token.handler = nil
+        withExtendedLifetime(old) {}
+    }
 
     final class Token {
         let type: any Event.Type
         weak var source: Entity?
-        let hasSource: Bool
+        /// Still known once the source is no more, for the end of its clips.
+        let sourceID: ObjectIdentifier?
         /// Nil once cancelled, with all it held on to.
         fileprivate(set) var handler: ((any Event) -> Void)?
 
         init(_ type: any Event.Type, _ source: Entity?, _ handler: @escaping (any Event) -> Void) {
             self.type = type
             self.source = source
-            hasSource = source != nil
+            sourceID = source.map(ObjectIdentifier.init)
             self.handler = handler
         }
     }
@@ -41,9 +47,9 @@ struct EventSubscribers {
         return EventSubscription(token: token)
     }
 
-    func tell<E: Event>(_ event: E, of source: Entity?) {
+    func tell<E: Event>(_ event: E, of source: Entity?, _ id: ObjectIdentifier) {
         for each in all {
-            guard let token = each.token, let handler = token.handler, token.type == E.self, !token.hasSource || source != nil && token.source === source else { continue }
+            guard let token = each.token, let handler = token.handler, token.type == E.self, token.sourceID == nil || token.sourceID == id && token.source === source else { continue }
             handler(event)
         }
     }
@@ -56,7 +62,9 @@ extension RealityRenderer {
         subscribers.add(.init(event, sourceObject as? Entity) { if let event = $0 as? E { handler(event) } })
     }
 
-    @MainActor func tell<E: Event>(_ event: E, of source: Entity?) { subscribers.tell(event, of: source) }
+    @MainActor func tell<E: Event>(_ event: E, of source: Entity) { subscribers.tell(event, of: source, ObjectIdentifier(source)) }
+    /// Of one that is no more.
+    @MainActor func tell<E: Event>(_ event: E, ofGone id: ObjectIdentifier) { subscribers.tell(event, of: nil, id) }
 }
 
 public enum AnimationEvents {

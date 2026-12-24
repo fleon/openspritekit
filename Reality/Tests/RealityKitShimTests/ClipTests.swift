@@ -5,7 +5,7 @@ import Testing
 struct ClipTests {
     /// Runs in which Apple's does what the port leaves alone
     /// (`Docs/RealityKit.md`, "Not matched").
-    private static let odd: Set<String> = ["grouped 8", "viewed 1"]
+    private static let odd: Set<String> = ["grouped 8", "viewed 1", "faded while disabled"]
 
     /// Clips stepped through, against Apple's numbers for the same steps.
     @Test func matchApple() throws {
@@ -84,6 +84,54 @@ struct ClipTests {
             listener.subscription?.cancel()
         }
         #expect(gone == nil)
+    }
+
+    /// What goes with the handler may cancel it too.
+    @Test func cancellingTwiceAtOnceIsFine() throws {
+        final class Holder {
+            var subscription: EventSubscription?
+            deinit { subscription?.cancel() }
+        }
+        let renderer = try RealityRenderer(), subscription: EventSubscription
+        weak var gone: Holder?
+        do {
+            let holder = Holder()
+            subscription = renderer.subscribe(to: AnimationEvents.PlaybackStarted.self) { _ in _ = holder }
+            holder.subscription = subscription
+            gone = holder
+        }
+        subscription.cancel()
+        #expect(gone == nil)
+    }
+
+    /// Whoever listens to one entity hears of its end, too.
+    @Test func theEndOfWhatIsGoneIsTold() throws {
+        let renderer = try RealityRenderer(), clip = try AnimationResource.generate(with: SampledAnimation<Transform>(frames: [Transform(), Transform()], frameInterval: 1, bindTarget: .transform))
+        var entity: Entity? = Entity(), ended = 0
+        let subscription = renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self, on: entity) { _ in ended += 1 }
+        defer { subscription.cancel() }
+        if let entity {
+            renderer.entities.append(entity)
+            entity.playAnimation(clip)
+        }
+        try renderer.update(0.1)
+        if let entity { renderer.entities.remove(entity) }
+        entity = nil
+        try renderer.update(0.1)
+        #expect(ended == 1)
+    }
+
+    @Test func aRendererThatIsGoneIsLeft() throws {
+        var one: RealityRenderer? = try RealityRenderer()
+        let other = try RealityRenderer(), entity = Entity()
+        one?.entities.append(entity)
+        let playing = entity.playAnimation(try .generate(with: SampledAnimation<Transform>(frames: [Transform](repeating: Transform(), count: 9), frameInterval: 0.125, bindTarget: .transform)))
+        for _ in 0..<3 { try one?.update(0.125) }
+        one?.entities.remove(entity)
+        one = nil
+        other.entities.append(entity)
+        try other.update(0.125)
+        #expect(playing.time == 0)
     }
 
     /// The renderer that has it last starts it again, whichever goes first.

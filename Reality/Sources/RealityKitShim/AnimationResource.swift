@@ -28,7 +28,7 @@ import SpriteKitShim
         guard !resources.isEmpty else { throw AnimationError.invalidDefinition("a sequence of no clips") }
         var start: TimeInterval = 0
         var group = AnimationGroup(group: resources.map { each in
-            defer { start += each.clip.duration }
+            defer { start += each.clip.givenDuration }
             return start == 0 ? each.definition : AnimationView(source: each.definition, fillMode: each.clip.fill, delay: start)
         })
         group.fillMode = (resources.last?.clip.fill ?? []).intersection(.forwards).union(resources[0].clip.fill.intersection(.backwards))
@@ -42,7 +42,7 @@ import SpriteKitShim
         return AnimationResource(view, clip: Clip(view, of: clip))
     }
 
-    public func `repeat`(count: Int) -> AnimationResource { self.repeat(duration: clip.duration * TimeInterval(count)) }
+    public func `repeat`(count: Int) -> AnimationResource { self.repeat(duration: clip.givenDuration * TimeInterval(count)) }
 
     private init(_ definition: any AnimationDefinition, clip: Clip) {
         self.definition = definition
@@ -72,7 +72,7 @@ struct ClipTiming {
     init(trimStart: TimeInterval?, trimEnd: TimeInterval?, trimDuration: TimeInterval?, offset: TimeInterval, delay: TimeInterval, speed: Float, repeatMode: AnimationRepeatMode) {
         first = trimStart ?? 0
         last = trimEnd
-        isNoTime = trimDuration.map { !($0 > 0) } ?? false
+        isNoTime = trimDuration.map { $0 == 0 || $0.isNaN } ?? false
         self.trimDuration = isNoTime ? nil : trimDuration
         self.offset = offset
         self.delay = delay
@@ -95,7 +95,9 @@ struct ClipTiming {
     func place(at time: TimeInterval, of source: TimeInterval, isFilledBefore: Bool) -> TimeInterval? {
         let since = isFilledBefore ? max(0, time - delay) : time - delay, period = period(of: source)
         let end = last ?? source, gone = since * abs(speed)
-        guard since >= 0, period > 0, gone.isFinite else { return nil }
+        guard since >= 0, period >= 0, gone.isFinite else { return nil }
+        // Of no time, it is at its start.
+        guard period > 0 else { return first }
         if repeatMode == .none {
             if speed >= 0 { return first + max(offset, min(max(min(gone, period) + offset, 0), period)) }
             // Backwards, Apple's stops short by the offset, or waits at the
@@ -115,6 +117,7 @@ struct ClipTiming {
 
     /// How many times it has been through, whatever its offset.
     func turns(by time: TimeInterval, of source: TimeInterval) -> TimeInterval {
+        guard period(of: source) > 0 else { return 0 }
         let turns = (max(0, time - delay) * abs(speed) / period(of: source)).rounded(.down)
         return repeatMode == .none ? min(turns, 1) : turns
     }
@@ -205,8 +208,8 @@ final class Clip {
         isSourceFilled = isFilled && !isView
         isFilledBefore = isView && definition.fillMode.contains(.backwards)
         length = switch content {
-        case .view(let source): source.duration
-        case .group(let clips): clips.map(\.duration).max() ?? 0
+        case .view(let source): source.givenDuration
+        case .group(let clips): clips.map(\.givenDuration).max() ?? 0
         default: definition.duration
         }
         switch content {
@@ -231,7 +234,7 @@ final class Clip {
         layers = source.layers
         overlaps = []
         isAdditive = false
-        length = source.duration
+        length = source.givenDuration
         duration = view.timing.duration(of: length)
     }
 
@@ -300,7 +303,7 @@ final class Clip {
 
     func turns(by time: TimeInterval) -> TimeInterval { timing?.turns(by: time, of: length) ?? (time >= length ? 1 : 0) }
 
-    func hasBegun(by time: TimeInterval) -> Bool { timing.map { time >= $0.delay && (time < duration || isFilled) } ?? true }
+    func hasBegun(by time: TimeInterval) -> Bool { timing.map { time >= $0.delay && (time < duration || isFilled) } ?? (duration > 0 || isFilled) }
 
     var movesJoints: Bool {
         switch content {

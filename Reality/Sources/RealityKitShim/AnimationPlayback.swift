@@ -226,6 +226,7 @@ extension Entity {
 /// older, each as much as it weighs.
 @MainActor final class AnimationPlayer {
     private weak var entity: Entity?
+    private let entityID: ObjectIdentifier
     private var clips: [AnimationPlaybackController] = []
     private var baseTransform: Transform?
     private var baseJoints: [Transform]?
@@ -238,11 +239,14 @@ extension Entity {
     private static var all: [AnimationPlayer] = []
     private var isListed = false
 
-    init(_ entity: Entity) { self.entity = entity }
+    init(_ entity: Entity) {
+        self.entity = entity
+        entityID = ObjectIdentifier(entity)
+    }
 
     func play(_ new: AnimationPlaybackController) {
         // Out of a scene no frame comes to drop those that are over.
-        if clips.count >= 16, entity?.root.renderer == nil {
+        if clips.count >= 16, renderer == nil, entity?.root.renderer == nil {
             begin()
             for clip in clips where clip.isOver && !clip.hasBeenSeen { forget(clip) }
             clips.removeAll { $0.state == .gone }
@@ -296,7 +300,8 @@ extension Entity {
             if self.renderer === renderer { leave(renderer) }
             return
         }
-        if let old = self.renderer, old !== renderer { leave(old) }
+        // One that is no more counts too.
+        if self.renderer !== renderer, self.renderer != nil || clips.contains(where: \.hasBeenSeen) { leave(self.renderer) }
         self.renderer = renderer
         begin()
         let isEnabled = entity.isEnabledInHierarchy
@@ -306,7 +311,7 @@ extension Entity {
             if clip.state == .left { clip.state = .waiting }
             // One that fades goes on with it. The others start again when it
             // is back.
-            guard isEnabled || clip.fade != nil else {
+            guard isEnabled || clip.fade != nil || clip.isOver else {
                 if clip.isHeld { continue }
                 if clip.hasCompleted { clip.state = .waiting }
                 clip.rewind()
@@ -315,7 +320,9 @@ extension Entity {
             let pace = clip.pace
             // One held just there isn't through, and one held beyond is.
             let before = clip.before ?? 0, isStill = pace ?? 0 == 0
-            if !clip.hasCompleted, isStill ? before > content.duration : before >= content.duration {
+            if content.duration < 0 {
+                if clip.before != nil { end(clip, renderer); continue }
+            } else if !clip.hasCompleted, isStill ? before > content.duration : before >= content.duration {
                 complete(clip, renderer)
                 if !content.isFilled {
                     clip.clock = before + elapsed * TimeInterval(pace ?? 0)
@@ -384,21 +391,21 @@ extension Entity {
         for clip in clips {
             let hadStarted = clip.state == .started
             forget(clip)
-            if hadStarted { renderer?.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: nil) }
+            if hadStarted { renderer?.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), ofGone: entityID) }
         }
         clips = []
     }
 
-    private func leave(_ renderer: RealityRenderer) {
+    private func leave(_ renderer: RealityRenderer?) {
         self.renderer = nil
         (baseTransform, baseJoints) = (nil, nil)
         for clip in clips {
-            let hadStarted = clip.state == .started
-            if clip.isOver { forget(clip) } else if clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {
+            let hadStarted = clip.state == .started || clip.hasBeenSeen && (clip.state == .stopped || clip.state == .takenOver)
+            if clip.isOver, !hadStarted { forget(clip) } else if clip.isOver || clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {
                 clip.state = .left
                 clip.rewind()
             }
-            if hadStarted, let entity { renderer.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: entity) }
+            if hadStarted, let entity { renderer?.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: entity) }
         }
         clips.removeAll { $0.state == .gone }
     }

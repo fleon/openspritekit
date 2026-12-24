@@ -236,7 +236,7 @@ public struct AnimationView: AnimationDefinition {
         self.speed = speed
     }
 
-    public var duration: TimeInterval { source.map { timing.duration(of: $0.timing.duration(of: $0.duration)) } ?? 0 }
+    public var duration: TimeInterval { source.map { timing.givenDuration(of: $0.timing.givenDuration(of: $0.duration)) } ?? 0 }
 }
 
 /// Clips that start together. Of two that move the same thing, the later one
@@ -273,6 +273,6 @@ public struct AnimationGroup: AnimationDefinition {
         self.speed = speed
     }
 
-    public var duration: TimeInterval { group.map { $0.timing.duration(of: $0.duration) }.max() ?? 0 }
+    public var duration: TimeInterval { group.map { $0.timing.givenDuration(of: $0.duration) }.max() ?? 0 }
 }
 #endif

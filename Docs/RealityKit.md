@@ -567,7 +567,8 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   One that fades out goes on doing so while its entity is disabled. Another
   parent changes nothing, and a clone has no clips.
 - **No time isn't none:** a `trimDuration` of 0, or `repeat(count: 0)`, plays as
-  if it wasn't there, so the latter never ends, though `duration` says 0.
+  if it wasn't there, so the latter never ends, though `duration` says 0. Within
+  a sequence, a group or a view such a clip does last no time.
 - **Name every joint, with all of its parts, in a clip that fades** or is
   blended: see "Not matched".
 
@@ -832,6 +833,8 @@ Each step draws something, and has its parity scenes and its tests:
 - **Views of views** (`AnimationView`) that each have trims, offsets, repeats or
   fills, a group's clip whose offset is as long as itself, and groups that
   overlap and are blended in part come out otherwise in some cases.
+- **Told to fade out while its entity is disabled,** a clip hangs on Apple: it
+  never moves nor ends again. Here it fades and ends.
 - **A controller's `speed` below 0** is only roughly as Apple's.
 - **Not there yet, of animation:** `FromToByAnimation`, `OrbitAnimation`,
   `BlendTreeAnimation`, moving an entity over time (`move(to:…duration:)`),

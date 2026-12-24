@@ -157,6 +157,91 @@ import simd
             stage.play(try walk(count: 3) { ($0.trimDuration, $0.repeatMode) = (0, .autoReverse) })
             try stage.steps(20)
         },
+        "fewer than no times": { stage in
+            stage.play(try walk(count: 3).repeat(count: -1))
+            try stage.steps(4)
+        },
+        "no time, then more": { stage in
+            stage.play(try .sequence(with: [walk(count: 3) { $0.trimDuration = 0 }, walk(20, count: 3)]))
+            try stage.steps(12)
+        },
+        "some, then no time": { stage in
+            stage.play(try .sequence(with: [walk(20, count: 3), walk(count: 3).repeat(count: 0)]))
+            try stage.steps(12)
+        },
+        "no time, viewed": { stage in
+            let clip = try walk(count: 3) { $0.trimDuration = 0 }
+            stage.play(try .generate(with: AnimationView(source: clip.definition, speed: 0.5)))
+            try stage.steps(8)
+            stage.play(try clip.repeat())
+            try stage.steps(8)
+            stage.play(try .group(with: [clip]))
+            try stage.steps(8)
+        },
+        "stopped and disabled": { stage in
+            stage.play(try walk())
+            try stage.steps(9) { step in
+                if step == 3 {
+                    stage.played[0].stop()
+                    stage.entity.isEnabled = false
+                }
+                if step == 6 { stage.entity.isEnabled = true }
+            }
+        },
+        "filled, stopped and disabled": { stage in
+            stage.play(try walk(count: 3) { $0.fillMode = .forwards })
+            try stage.steps(14) { step in
+                if step == 9 {
+                    stage.played[0].stop()
+                    stage.entity.isEnabled = false
+                }
+                if step == 11 { stage.entity.isEnabled = true }
+            }
+        },
+        "replaced while disabled": { stage in
+            stage.play(try walk())
+            try stage.steps(12) { step in
+                if step == 3 { stage.entity.isEnabled = false }
+                if step == 5 { stage.play(try walk(20)) }
+                if step == 7 { stage.entity.isEnabled = true }
+            }
+        },
+        "filled, and replaced while disabled": { stage in
+            stage.play(try walk(count: 3) { $0.fillMode = .forwards })
+            try stage.steps(16) { step in
+                if step == 9 { stage.entity.isEnabled = false }
+                if step == 11 { stage.play(try walk(20)) }
+                if step == 13 { stage.entity.isEnabled = true }
+            }
+        },
+        "faded while disabled": { stage in
+            stage.play(try walk())
+            try stage.steps(16) { step in
+                if step == 3 { stage.entity.isEnabled = false }
+                if step == 5 { stage.played[0].stop(blendOutDuration: 0.125) }
+                if step == 9 { stage.entity.isEnabled = true }
+            }
+        },
+        "stopped and removed": { stage in
+            stage.play(try walk())
+            try stage.steps(9) { step in
+                if step == 3 {
+                    stage.played[0].stop()
+                    stage.renderer.entities.remove(stage.entity)
+                }
+                if step == 6 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "replaced and removed": { stage in
+            stage.play(try walk())
+            try stage.steps(9) { step in
+                if step == 3 {
+                    stage.play(try walk(20))
+                    stage.renderer.entities.remove(stage.entity)
+                }
+                if step == 6 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
         "two before a frame": { stage in
             stage.play(try walk())
             stage.play(try walk(20))
