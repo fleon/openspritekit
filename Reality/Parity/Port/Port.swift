@@ -155,7 +155,8 @@ import SpriteKitShim
 
     /// How many pixels differ between a shadow map kept from frame to frame,
     /// as things in it stand still, move, come and go, and one drawn whole,
-    /// at the worst of the frames.
+    /// at the worst of the frames. Meshes made at other times are drawn in
+    /// another order, which rounds an outline otherwise.
     func keptShadowsDiffer() throws -> Int {
         let width = 256, height = 192
         /// The scene as it is in a frame, and the way there from the last.
@@ -196,9 +197,20 @@ import SpriteKitShim
             let whole = try RealityRenderer()
             _ = try build(whole, isWhole: frame)
             let picture = try picture(whole, other)
-            worst = max(worst, stride(from: 0, to: picture.count, by: 4).count { picture[$0..<$0 + 4] != kept[frame][$0..<$0 + 4] })
+            worst = max(worst, stride(from: 0, to: picture.count, by: 4).count { at in (at..<at + 4).contains { abs(picture[$0] - kept[frame][$0]) > 0.001 } })
         }
         return worst
+    }
+
+    /// How many pixels of a scene differ when what hides what is found first,
+    /// beyond what a slope read at an outline may (`dFdx`, whose neighbours a
+    /// GPU may shade or not).
+    func depthFirstDiffers(_ scene: ParityScene) throws -> Int {
+        let whole = try draw(scene).values
+        renderer.drawsDepthFirst = true
+        defer { renderer.drawsDepthFirst = false }
+        let first = try draw(scene).values
+        return stride(from: 0, to: whole.count, by: 4).count { at in (at..<at + 4).contains { abs(Float(whole[$0]) - Float(first[$0])) > 0.03 } }
     }
 
     /// How many buffers and textures stay behind once a scene and its backdrop

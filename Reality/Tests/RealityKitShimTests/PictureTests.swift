@@ -33,6 +33,11 @@ import Testing
         #expect(try #require(Port()).strained() == 0)
     }
 
+    @Test func depthFirstChangesNothing() throws {
+        let port = try #require(Port())
+        for scene in ParityScene.all { #expect(try port.depthFirstDiffers(scene) == 0, "\(scene.name)") }
+    }
+
     @Test func keptShadowsAreAsWholeOnes() throws {
         #expect(try #require(Port()).keptShadowsDiffer() == 0)
     }

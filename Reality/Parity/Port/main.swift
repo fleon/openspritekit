@@ -52,7 +52,9 @@ import Foundation
     print("\(changed == 0 ? "alike    " : "DIFFERENT") with eight million triangles out of sight: \(changed) pixels off")
     let differ = try port.keptShadowsDiffer()
     print("\(differ == 0 ? "alike    " : "DIFFERENT") with the shadows of what stands still kept: \(differ) pixels off")
-    return changed == 0 && differ == 0
+    let deep = try ParityScene.all.map { try (name: $0.name, differ: port.depthFirstDiffers($0)) }.max { $0.differ < $1.differ }
+    print("\(deep?.differ == 0 ? "alike    " : "DIFFERENT") with depth drawn first: \(deep?.differ ?? 0) pixels off in \(deep?.name ?? "")")
+    return changed == 0 && differ == 0 && deep?.differ == 0
 }
 
 #if os(macOS)

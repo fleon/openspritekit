@@ -104,7 +104,7 @@ final class GLShadows {
 
     /// How many vertices are gone through in a frame to join their places
     /// (`GLOutline`).
-    private static let mostJoined = 40_000
+    static let mostJoined = 40_000
 
     private struct Pass {
         var shadow: RealityFrame.Shadow
