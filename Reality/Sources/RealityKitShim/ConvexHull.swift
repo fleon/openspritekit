@@ -2,21 +2,26 @@
 import SpriteKitShim
 
 /// The least convex solid round some points, as the planes of its faces.
-/// Like Apple's it has at most 255 of them: a round one that would have more
-/// is cut a little short.
+/// Like Apple's it has some 255 of them at the most: a round one that would
+/// have more is cut a little short.
 struct ConvexHull: Sendable {
-    /// Each face's way out, and how far along it the face is.
+    /// Each face's way out, and how far along it the face is from `middle`.
     private(set) var planes: [SIMD4<Float>] = []
+    /// What the planes are measured from: from far off they would lose their
+    /// digits.
+    let middle: SIMD3<Float>
     /// Its corners.
     private(set) var points: [SIMD3<Float>] = []
 
     private static let mostFaces = 255
 
-    /// Nil if they are too few or have no solid round them.
+    /// Nil if they are too few, or in one line across the axes. Those in one
+    /// plane get a solid that is barely thick.
     init?(_ points: [SIMD3<Float>]) {
         guard points.count > 2, points.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { return nil }
         let box = points.reduce(into: BoundingBox.empty) { $0.formUnion($1) }
         let size = box.extents, sides = [size.x, size.y, size.z]
+        middle = box.center
         // What is flat along an axis becomes its own box, a little thick.
         if let least = sides.min(), least < 1e-6 {
             let shortest = sides.filter { $0 >= 1e-6 }.min()
@@ -26,23 +31,33 @@ struct ConvexHull: Sendable {
                 for side in [Float(-1), 1] {
                     var normal = SIMD4<Float>.zero
                     normal[axis] = side
-                    normal.w = side * box.center[axis] + half[axis]
+                    normal.w = half[axis]
                     planes.append(normal)
                 }
             }
             self.points = corners
             return
         }
-        guard var solid = Solid(points, size: Double(max(size.x, size.y, size.z))) else { return nil }
+        let most = Double(max(size.x, size.y, size.z)), center = SIMD3<Double>(middle)
+        var places = points.map { SIMD3<Double>($0) - center }, solid: Solid
+        do {
+            solid = try Solid(places, size: most)
+        } catch {
+            guard let normal = error.normal, Set(points).count > 3 else { return nil }
+            places = places.map { $0 + normal * (most * Solid.thin) } + places.map { $0 - normal * (most * Solid.thin) }
+            guard let thick = try? Solid(places, size: most) else { return nil }
+            solid = thick
+        }
         solid.grow(to: Self.mostFaces)
         planes = solid.planes
-        self.points = solid.corners.map { points[$0] }
+        self.points = solid.corners.map { SIMD3<Float>(places[$0] + center) }
     }
 
     func hit(from origin: SIMD3<Float>, along direction: SIMD3<Float>, within limit: Float) -> ShapeHit? {
+        let off = origin - middle
         var enter = -Float.infinity, leave = Float.infinity, normal = SIMD3<Float>.zero, isInside = true
         for plane in planes {
-            let out = plane.xyz, above = dot(out, origin) - plane.w, along = dot(out, direction)
+            let out = plane.xyz, above = dot(out, off) - plane.w, along = dot(out, direction)
             if above > 0 {
                 isInside = false
                 // Beside it, and not coming nearer.
@@ -65,6 +80,13 @@ struct ConvexHull: Sendable {
 /// Quickhull: a solid of triangles that grows by the point farthest outside
 /// it. In doubles, so that nearly flat ones stay whole.
 private struct Solid {
+    /// Of points with no solid round them. The normal of their plane, or nil
+    /// if they are in one line.
+    struct Flat: Error { var normal: SIMD3<Double>? }
+
+    /// What is less thick than this, for its size, is flat.
+    static let thin = 1e-4
+
     private struct Face {
         var corners: (Int, Int, Int)
         /// Across the edge from each corner to the next.
@@ -84,14 +106,16 @@ private struct Solid {
     /// Nearer to a face than this is on it.
     private let least: Double
     private var faces: [Face] = []
-    /// How many faces are in each plane, and how many planes have any.
+    /// How many faces are in each plane, its first one's normal, and how many
+    /// planes have any.
     private var inPlane: [Int] = []
+    private var normals: [SIMD3<Double>] = []
     private var planeCount = 0
 
     /// Four points that make a solid, and the others by the face they are
     /// outside of.
-    init?(_ given: [SIMD3<Float>], size: Double) {
-        points = given.map { SIMD3(Double($0.x), Double($0.y), Double($0.z)) }
+    init(_ given: [SIMD3<Double>], size: Double) throws(Flat) {
+        points = given
         least = size * 1e-6
         // The two farthest apart of those farthest along the axes.
         var ends: [Int] = []
@@ -108,15 +132,15 @@ private struct Solid {
             let apart = Self.dot(points[i] - points[j], points[i] - points[j])
             if apart > most { (a, b, most) = (i, j, apart) }
         } }
-        guard most > 0 else { return nil }
+        guard most > 0 else { throw Flat() }
         let line = points[b] - points[a]
         func fromLine(_ index: Int) -> Double { let c = Self.cross(line, points[index] - points[a]); return Self.dot(c, c) }
         let c = points.indices.max { fromLine($0) < fromLine($1) } ?? 0
-        guard fromLine(c).squareRoot() > least * most.squareRoot() else { return nil }
+        guard fromLine(c).squareRoot() > least * most.squareRoot() else { throw Flat() }
         let across = Self.cross(line, points[c] - points[a]), normal = across / Self.dot(across, across).squareRoot()
         func fromPlane(_ index: Int) -> Double { Self.dot(normal, points[index] - points[a]) }
         let d = points.indices.max { abs(fromPlane($0)) < abs(fromPlane($1)) } ?? 0
-        guard abs(fromPlane(d)) > least else { return nil }
+        guard abs(fromPlane(d)) > size * Self.thin else { throw Flat(normal: normal) }
         let (p, q) = fromPlane(d) > 0 ? (c, b) : (b, c)
         // `d` is behind the first, and each of the others has one corner of
         // its three opposite.
@@ -140,9 +164,10 @@ private struct Solid {
         if let other {
             let beside = faces[other]
             if size <= least * least { (normal, offset) = (beside.normal, beside.offset) }
-            if isAlike(normal, beside.normal) { plane = beside.plane }
+            // By the plane's first, or a gentle curve would be all one plane.
+            if isAlike(normal, normals[beside.plane]) { plane = beside.plane }
         }
-        if plane < 0 { plane = inPlane.count; inPlane.append(0) }
+        if plane < 0 { plane = inPlane.count; inPlane.append(0); normals.append(normal) }
         faces.append(Face(corners: corners, normal: normal, offset: offset, plane: plane))
         count(plane, 1)
         return faces.count - 1
@@ -229,17 +254,28 @@ private struct Solid {
         Set(faces.lazy.filter { !$0.isGone }.flatMap { [$0.corners.0, $0.corners.1, $0.corners.2] }).sorted()
     }
 
-    /// One for each plane, moved out as far as its farthest corner.
+    /// One for each plane, and one along each edge sharp enough for the two
+    /// beside it, a hair off, to meet far outside it. All are moved out as far
+    /// as the farthest corner.
     var planes: [SIMD4<Float>] {
         var largest: [Int: (size: Double, normal: SIMD3<Double>)] = [:]
         for face in faces where !face.isGone {
             let a = points[face.corners.0], out = Self.cross(points[face.corners.1] - a, points[face.corners.2] - a), size = Self.dot(out, out)
             if size >= largest[face.plane]?.size ?? 0 { largest[face.plane] = (size, face.normal) }
         }
+        var normals = largest.sorted { $0.key < $1.key }.map(\.value.normal)
+        for (index, face) in faces.enumerated() where !face.isGone {
+            let around = [face.corners.0, face.corners.1, face.corners.2]
+            for side in 0..<3 where face.beside[side] > index {
+                let other = faces[face.beside[side]].normal
+                guard Self.dot(face.normal, other) < -0.9 else { continue }
+                let out = Self.cross(points[around[(side + 1) % 3]] - points[around[side]], face.normal - other), size = Self.dot(out, out).squareRoot()
+                if size > 0 { normals.append(out / size) }
+            }
+        }
         let corners = corners.map { points[$0] }
-        return largest.sorted { $0.key < $1.key }.map { _, face in
-            let offset = corners.map { Self.dot(face.normal, $0) }.max() ?? 0
-            return SIMD4(SIMD3<Float>(face.normal), Float(offset))
+        return normals.map { normal in
+            SIMD4(SIMD3<Float>(normal), Float(corners.map { Self.dot(normal, $0) }.max() ?? 0))
         }
     }
 }

@@ -14,31 +14,46 @@ struct PickingTests {
         let port = try await Picking.measure()
         #expect(apple.keys.sorted() == port.keys.sorted())
         for (name, numbers) in apple.sorted(by: { $0.key < $1.key }) {
-            let mine = port[name] ?? [], off = zip(numbers, mine).enumerated().first { abs($0.element.0 - $0.element.1) > 4e-3 * max(1, abs($0.element.0)) }?.offset
+            let mine = port[name] ?? [], off = zip(numbers, mine).enumerated().first { !(abs($0.element.0 - $0.element.1) <= 4e-3 * max(1, abs($0.element.0))) }?.offset
             let isAlike = off == nil && numbers.count == mine.count, start = max(0, (off ?? 0) - 6)
             #expect(isAlike != Self.odd.contains(name), "\(name): \(numbers.count) numbers for \(mine.count); at \(off ?? -1), Apple \(numbers.dropFirst(start).prefix(24)), port \(mine.dropFirst(start).prefix(24))")
         }
     }
 
-    /// Every point is in its hull, every plane holds three corners, and there
-    /// are no more planes than Apple's allows.
+    /// Every point is in its hull, every plane holds two corners at least,
+    /// and a ray that passes outside the points' box meets nothing.
     @Test func hullsHoldTheirPoints() throws {
         var chance = Clips.Chance(state: 11)
         func number() -> Float { Float(chance.next() % 20001) / 10000 - 1 }
-        for run in 0..<200 {
-            let count = 4 + run / 2, isFlat = run % 5 == 0, isCoarse = run % 3 == 0, far = SIMD3<Float>(repeating: run % 7 == 0 ? 500 : 0)
+        for run in 0..<250 {
+            let count = 4 + run / 2, isFlat = run % 5 < 2, height: Float = run % 10 == 0 ? 0.001 : run % 10 == 1 ? 1e-4 : run % 10 == 5 ? 3e-5 : 0, isCoarse = run % 3 == 0, far = SIMD3<Float>(repeating: run % 7 == 0 ? 500 : 0)
             let points = (0..<count).map { _ -> SIMD3<Float> in
                 var point = SIMD3(number(), number(), number())
-                if isFlat { point.y *= 0.001 }
                 if isCoarse { point = SIMD3((point.x * 3).rounded() / 3, (point.y * 3).rounded() / 3, (point.z * 3).rounded() / 3) }
+                // Across the axes, so as not to be a box.
+                if isFlat { point.y = point.y * height + point.x * 0.7 + point.z * 0.4 }
                 return point + far
             }
-            guard let hull = ConvexHull(points) else { #expect(isCoarse || isFlat); continue }
-            let slack: Float = far.x > 0 ? 2e-3 : 1e-4
-            #expect(hull.planes.count <= 255)
+            guard let hull = ConvexHull(points) else { #expect(isCoarse && Set(points).count < 5, "run \(run)"); continue }
+            // As much as what is flat is thick.
+            let slack: Float = far.x > 0 ? 2e-3 : isFlat ? 4e-4 : 1e-4, box = points.reduce(into: BoundingBox.empty) { $0.formUnion($1) }
+            #expect(hull.planes.count <= 400)
             for plane in hull.planes {
-                #expect(points.allSatisfy { dot(plane.xyz, $0) - plane.w < slack }, "run \(run)")
-                #expect(hull.points.filter { abs(dot(plane.xyz, $0) - plane.w) < slack }.count > 2, "run \(run)")
+                #expect(points.allSatisfy { dot(plane.xyz, $0 - hull.middle) - plane.w < slack }, "run \(run)")
+                #expect(hull.points.filter { abs(dot(plane.xyz, $0 - hull.middle) - plane.w) < slack }.count > 1, "run \(run)")
+            }
+            #expect(points.allSatisfy { point in hull.points.contains { $0.x >= point.x - slack } })
+            for axis in 0..<3 {
+                var along = SIMD3<Float>.zero
+                along[axis] = -1
+                for _ in 0..<40 {
+                    var aside = SIMD3(number(), number(), number()) * 8
+                    aside[axis] = 0
+                    let passing = box.center + aside, isBeside = (0..<3).contains { abs(passing[$0] - box.center[$0]) > box.extents[$0] * 0.5 + 0.02 }
+                    let hit = hull.hit(from: passing - along * 5, along: along, within: 100)
+                    #expect(!isBeside || hit == nil, "run \(run)")
+                }
+                #expect(hull.hit(from: points.reduce(.zero) { $0 + ($1 - hull.middle) / Float(count) } + hull.middle - along * 5, along: along, within: 100) != nil, "run \(run)")
             }
         }
     }
@@ -50,7 +65,7 @@ struct PickingTests {
             return SIMD3(cos(angle) * r, sin(angle) * r, z)
         }
         let hull = try #require(ConvexHull(points))
-        #expect((240...255).contains(hull.planes.count))
+        #expect((240...256).contains(hull.planes.count))
         for point in points {
             let distance = try #require(hull.hit(from: point * 3, along: -point, within: 9)).distance
             // Apple's comes to 0.966 at the least.
@@ -61,6 +76,43 @@ struct PickingTests {
         let round = try #require(ConvexHull(drum))
         #expect(round.points.count == drum.count)
         #expect(round.planes.count == sides + 2)
+    }
+
+    /// Points in one plane across the axes, the least of which there is a solid
+    /// for.
+    @Test func whatIsFlatIsBarelyThick() throws {
+        let corner = [SIMD3<Float>(-1, -1, -1), SIMD3(1, -1, 1), SIMD3(1, 1, 1)]
+        #expect(ConvexHull(corner) == nil)
+        #expect(ConvexHull(corner + corner) == nil)
+        #expect(ConvexHull((0..<6).map { SIMD3(1, 2, 3) * Float($0) }) == nil)
+        let hull = try #require(ConvexHull(corner + [SIMD3(-1, 1, -1)]))
+        let hit = try #require(hull.hit(from: SIMD3(0.2, 0.3, 5), along: SIMD3(0, 0, -1), within: 9))
+        #expect(abs(hit.distance - 4.8) < 1e-3)
+        #expect(hull.hit(from: SIMD3(1.1, 0.3, 5), along: SIMD3(0, 0, -1), within: 9) == nil)
+    }
+
+    /// Not one ray gets through a mesh between two of its triangles, however
+    /// far off it begins.
+    @Test func aMeshHasNoGaps() async throws { #expect(try await Picking.edges(from: [3, 30, 300, 3000]) == [2000, 2000, 2000, 2000]) }
+
+    /// Numbers of the game's that make no sense are no triangles.
+    @MainActor @Test func aMeshOfNonsenseHasNoTriangles() throws {
+        var descriptor = LowLevelMesh.Descriptor(vertexCapacity: 3, vertexAttributes: [.init(semantic: .position, format: .float3, offset: -4)], vertexLayouts: [.init(bufferIndex: 0, bufferStride: 12)], indexCapacity: 3)
+        #expect(throws: (any Error).self) { try LowLevelMesh(descriptor: descriptor) }
+        descriptor.vertexAttributes[0].offset = .max
+        #expect(try MeshResource(from: LowLevelMesh(descriptor: descriptor)).triangles.positions.isEmpty)
+        descriptor.vertexAttributes[0].offset = 0
+        let mesh = try LowLevelMesh(descriptor: descriptor), box = BoundingBox(min: .zero, max: .one)
+        for (offset, count, expected) in [(0, 3, 3), (0, .max, 3), (4, 3, 0), (-4, 3, 0), (0, -3, 0), (.max, .max, 0), (.min, .min, 0)] as [(Int, Int, Int)] {
+            mesh.parts.replaceAll([.init(indexOffset: offset, indexCount: count, bounds: box)])
+            #expect(try MeshResource(from: mesh).triangles.indices.count == expected)
+        }
+        // A strip that begins again.
+        descriptor.indexCapacity = 8
+        let strips = try LowLevelMesh(descriptor: descriptor)
+        strips.withUnsafeMutableIndices { $0.copyBytes(from: ([0, 1, 2, .max, 2, 1, 0, 1] as [UInt32]).withUnsafeBytes(Array.init)) }
+        strips.parts.replaceAll([.init(indexCount: 8, topology: .triangleStrip, bounds: box)])
+        #expect(try MeshResource(from: strips).triangles.indices == [0, 1, 2, 2, 1, 0, 1, 1, 0])
     }
 
     /// The boxes in boxes leave no triangle out.

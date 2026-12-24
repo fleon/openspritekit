@@ -668,7 +668,8 @@ with its `scale` for half the height, and goes straight ahead.
   the query `.all` once for each triangle on the way. It alone has a
   `triangleHit`.
 - **A mirrored entity is never met,** by a scale below 0 of its own or of what it
-  is under, nor is one that is flat along an axis.
+  is under, nor is one that is flat along an axis. With a flat `relativeTo`
+  nothing is met.
 - **A stretched ball or capsule** stays round: it takes the scale along x for all
   of it. So do all other shapes of an entity that has one: give a ball an entity
   of its own if the others are to be stretched.
@@ -676,10 +677,12 @@ with its `scale` for half the height, and goes straight ahead.
   doesn't count, but an empty one hides it from every ray. Triggers are met.
 - **`generateCollisionShapes`** leaves an entity alone that has a
   `CollisionComponent`, even one with no shapes.
-- **A hull** (`generateConvex`) has at most 255 faces: a round mesh's lies up to
-  3% inside it. Points flat along an axis get a box, a twentieth of its shorter
-  side thick each way, and points in a slanted plane get nothing: the
-  initializer that can throw does.
+- **A hull** (`generateConvex`) has some 255 faces at the most: a round mesh's
+  lies up to 3% inside it. Points flat along an axis get a box, a twentieth of
+  its shorter side thick each way, and four or more in a slanted plane a solid
+  that is barely thick. Of three in a slanted plane, or any number in a slanted
+  line, there is none: the call that can throw does, and the other one stops the
+  game, as on Apple.
 - **Things equally far** come in no order to rely on, and `.any` gives one of
   them.
 
@@ -877,8 +880,24 @@ each pixel is lit once (`on-device.sh <serial> lights`):
 
 ### Picking
 
-RAYTABLE
-What the design already leans on:
+In milliseconds of the CPU's on the M31, for a ray across a scene of so many
+entities (`on-device.sh <serial> picking`):
+
+| Entities | Boxes | Capsules | Hulls of 250 faces |
+|---|---|---|---|
+| 100 | 0.11 | 0.05 | 0.05 |
+| 1,000 | 0.58 | 0.45 | 0.45 |
+| 5,000 | 2.3 | 2.3 | 2.3 |
+
+- **A ray goes through every entity,** and most of its time is spent getting past
+  those that have nothing to meet. A tap can afford it; hundreds of rays a frame
+  through thousands of entities can't.
+- **One static mesh** of 20,000 triangles takes 0.004 ms a ray.
+- **Making shapes takes longer:** 4 ms for a hull of 500 points on a ball, 9 for
+  that of a mesh of 20,000 triangles and 63 for such a static mesh. The `async`
+  calls do it off the main actor.
+
+### What it leans on
 
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
 - Skinning happens in the vertex shader, from a texture that holds
@@ -944,10 +963,18 @@ Each step draws something, and has its parity scenes and its tests:
   `ProjectiveTexture`, `SurroundingsLight`, `layers`, a spot light's size and its
   shadow's quality.
 - **Picking:** of 1,500 random scenes with 24 rays each, 19 had one that came out
-  otherwise: a ray through an edge that two triangles share meets one of them or
-  both, a triangle given twice is met once on Apple, and a hull's faces that are
-  almost in one plane differ by a millimetre or two. In two of them
-  Apple's met something it shouldn't have, or missed it.
+  otherwise: a triangle given twice is met once on Apple, and a hull's faces that
+  are almost in one plane differ by a millimetre or two. In two of them
+  Apple's met something it shouldn't have, or missed it. Here no ray gets through
+  a mesh between two triangles; on Apple 3% of those aimed at such an edge from
+  30 m do, and more from farther off.
+- **Thin hulls:** Apple's of points almost in one plane, or a millimetre across,
+  often leaves out some of their rim, or can't be made at all. Here they hold
+  all their points.
+- **An entity scaled to nothing** along all three axes can still be met on Apple.
+- **A static mesh of a `LowLevelMesh`** is made on Apple as if each part began at
+  the first index, and it stops the game if a part's numbers reach past the
+  buffer. Here a part is its own triangles, and what is past the end is left out.
 - **`Scene.convexCast`,** `ModelEntity`'s initializers with a `collisionShape`
   and `mass`, and a `LowLevelMesh`'s shapes from positions other than floats
   aren't there.

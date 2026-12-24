@@ -33,17 +33,19 @@ import SpriteKitShim
     nonisolated public static func == (lhs: ShapeResource, rhs: ShapeResource) -> Bool { lhs === rhs }
     nonisolated public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
 
-    /// The smallest a side or a radius is, as Apple's.
-    private nonisolated static let least: Float = 0.001
+    /// The least and the most that half a side or a radius is, as Apple's.
+    private nonisolated static let least: Float = 0.001, most: Float = 1e6
 
-    public static func generateBox(size: SIMD3<Float>) -> ShapeResource { ShapeResource(.box(half: pointwiseMax(size * 0.5, SIMD3(repeating: least)))) }
+    public static func generateBox(size: SIMD3<Float>) -> ShapeResource {
+        ShapeResource(.box(half: pointwiseMin(pointwiseMax(size * 0.5, SIMD3(repeating: least)), SIMD3(repeating: most))))
+    }
     public static func generateBox(width: Float, height: Float, depth: Float) -> ShapeResource { generateBox(size: SIMD3(width, height, depth)) }
-    public static func generateSphere(radius: Float) -> ShapeResource { ShapeResource(.ball(radius: max(radius, least))) }
+    public static func generateSphere(radius: Float) -> ShapeResource { ShapeResource(.ball(radius: min(max(radius, least), most))) }
 
     /// Upright. The height is all of it, round ends included.
     public static func generateCapsule(height: Float, radius: Float) -> ShapeResource {
-        let radius = max(radius, least)
-        return ShapeResource(.capsule(half: max(height * 0.5 - radius, least), radius: radius))
+        let radius = min(max(radius, least), most)
+        return ShapeResource(.capsule(half: min(max(height * 0.5 - radius, least), most), radius: radius))
     }
 
     /// The least solid without hollows round the points. There has to be one,
@@ -100,7 +102,7 @@ public enum ShapeResourceError: LocalizedError, Hashable {
     public var errorDescription: String? {
         switch self {
         case .staticMeshGenerationFailed: "No collision mesh can be made of these triangles: there are none, their indices don't come in threes, or one is past the positions."
-        case .convexPolyhedronGenerationFailed: "No convex shape has these points: they are too few, or all in one plane."
+        case .convexPolyhedronGenerationFailed: "No convex shape has these points: they are too few, all in one line, or not all finite."
         }
     }
 }
@@ -279,48 +281,72 @@ struct TriangleTree: Sendable {
     /// The nearest triangle, or with `everywhere` each one, that a ray meets
     /// from the front.
     func hits(from origin: SIMD3<Float>, along direction: SIMD3<Float>, within limit: Float, everywhere: Bool, _ found: (ShapeHit) -> Void) {
-        var best: ShapeHit?, limit = limit
-        visit(0, origin, direction, 1 / direction, &limit) { hit, limit in
-            if everywhere { return found(hit) }
-            best = hit
-            limit = hit.distance
+        var best: ShapeHit?, limit = limit, all: [ShapeHit] = [], beside: [ShapeHit] = []
+        let far = [origin, bounds.min, bounds.max].map { max(abs($0.x), abs($0.y), abs($0.z)) }.max() ?? 0
+        visit(0, Line(origin: origin, direction: direction, inverse: 1 / direction, size: length(direction), slack: far * 1e-6), &limit) { hit, isBeside, limit in
+            if !everywhere {
+                best = hit
+                limit = isBeside ? Self.about(hit.distance) : hit.distance
+            } else if isBeside {
+                beside.append(hit)
+            } else {
+                all.append(hit)
+            }
         }
+        // One met only by what rounding is allowed counts where none is met in
+        // earnest, or an edge would be met twice.
+        for hit in beside where !all.contains(where: { $0.distance <= Self.about(hit.distance) && hit.distance <= Self.about($0.distance) }) { all.append(hit) }
+        all.forEach(found)
         best.map(found)
     }
 
-    private func visit(_ index: Int, _ origin: SIMD3<Float>, _ direction: SIMD3<Float>, _ inverse: SIMD3<Float>, _ limit: inout Float, _ found: (ShapeHit, inout Float) -> Void) {
+    /// The farthest that is as good as this far.
+    private static func about(_ distance: Float) -> Float { distance * 1.00001 }
+
+    private struct Line {
+        let origin: SIMD3<Float>, direction: SIMD3<Float>, inverse: SIMD3<Float>
+        /// The direction's length.
+        let size: Float
+        /// How much larger the boxes are taken, for what rounding takes off.
+        let slack: Float
+    }
+
+    private func visit(_ index: Int, _ line: Line, _ limit: inout Float, _ found: (ShapeHit, _ isBeside: Bool, inout Float) -> Void) {
         let node = nodes[index]
-        guard Self.reaches(node.box, origin, inverse, limit) else { return }
+        guard Self.reaches(node.box, line, limit) else { return }
         if node.count == 0 {
-            visit(index + 1, origin, direction, inverse, &limit, found)
-            visit(node.first, origin, direction, inverse, &limit, found)
+            visit(index + 1, line, &limit, found)
+            visit(node.first, line, &limit, found)
             return
         }
+        let direction = line.direction
         for triangle in order[node.first..<node.first + node.count] {
             let triangle = Int(triangle)
             let a = positions[Int(indices[triangle * 3])], ab = positions[Int(indices[triangle * 3 + 1])] - a, ac = positions[Int(indices[triangle * 3 + 2])] - a
             let normal = cross(ab, ac), facing = -dot(normal, direction)
             guard facing > 0 else { continue }
-            let off = origin - a, turned = cross(off, direction)
+            let off = line.origin - a, turned = cross(off, direction)
             let u = dot(ac, turned), v = -dot(ab, turned)
-            guard u >= 0, v >= 0, u + v <= facing else { continue }
+            // What rounding is worth here, or a ray would fall between two
+            // that share an edge. Little for one it all but runs along.
+            let slack = min(4e-7 * (length(ab) + length(ac)) * length(off) * line.size, facing * 0.01)
+            guard u >= -slack, v >= -slack, u + v <= facing + slack else { continue }
             let distance = dot(off, normal) / facing
             guard distance >= 0, distance <= limit else { continue }
-            found(ShapeHit(distance: distance, normal: normal, triangle: (triangle, SIMD2(u, v) / facing)), &limit)
+            found(ShapeHit(distance: distance, normal: normal, triangle: (triangle, SIMD2(max(u, 0), max(v, 0)) / facing)), u < 0 || v < 0 || u + v > facing, &limit)
         }
     }
 
-    private static func reaches(_ box: BoundingBox, _ origin: SIMD3<Float>, _ inverse: SIMD3<Float>, _ limit: Float) -> Bool {
+    private static func reaches(_ box: BoundingBox, _ line: Line, _ limit: Float) -> Bool {
         var enter: Float = 0, leave = limit
         for axis in 0..<3 {
-            let a = (box.min[axis] - origin[axis]) * inverse[axis], b = (box.max[axis] - origin[axis]) * inverse[axis]
+            let a = (box.min[axis] - line.slack - line.origin[axis]) * line.inverse[axis], b = (box.max[axis] + line.slack - line.origin[axis]) * line.inverse[axis]
             // On a side, along it, neither is a number: it is let through.
             if a.isNaN || b.isNaN { continue }
             enter = max(enter, min(a, b))
             leave = min(leave, max(a, b))
         }
-        // A little more, for what rounding takes off.
-        return enter <= leave * 1.000001 + 1e-6
+        return enter <= leave
     }
 }
 
@@ -354,9 +380,11 @@ extension LowLevelMesh {
     fileprivate var positions: [SIMD3<Float>] {
         guard let attribute = descriptor.vertexAttributes.first(where: { $0.semantic == .position }), attribute.format == .float3 || attribute.format == .float4 else { return [] }
         let layout = descriptor.vertexLayouts[attribute.layoutIndex], bytes = vertexBuffers[layout.bufferIndex].bytes
+        // Further in than the buffer goes, and adding to it might not fit.
+        guard attribute.offset <= bytes.count else { return [] }
         return (0..<vertexCapacity).map { vertex in
             let at = layout.bufferOffset + vertex * layout.bufferStride + attribute.offset
-            guard at + 12 <= bytes.count else { return .zero }
+            guard at >= 0, at + 12 <= bytes.count else { return .zero }
             func value(_ index: Int) -> Float { bytes.loadUnaligned(fromByteOffset: at + index * 4, as: Float.self) }
             return SIMD3(value(0), value(1), value(2))
         }
@@ -365,16 +393,21 @@ extension LowLevelMesh {
     /// The vertices of a part's triangles, three for each.
     fileprivate func corners(of part: Part) -> [UInt32] {
         let bytes = indices.bytes, size = descriptor.indexSize
-        let listed: [UInt32] = (0..<part.indexCount).compactMap { index in
+        // The game's own numbers, which may be anything.
+        guard (0...bytes.count).contains(part.indexOffset) else { return [] }
+        let listed: [UInt32] = (0..<min(max(part.indexCount, 0), (bytes.count - part.indexOffset) / size)).map { index in
             let at = part.indexOffset + index * size
-            guard at >= 0, at + size <= bytes.count else { return nil }
             return size == 2 ? UInt32(bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self)) : bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self)
         }
         switch part.topology {
         case .triangle: return Array(listed.prefix(listed.count / 3 * 3))
         case .triangleStrip:
-            // Every other one goes round the other way.
-            return (0..<max(listed.count - 2, 0)).flatMap { $0 % 2 == 0 ? [listed[$0], listed[$0 + 1], listed[$0 + 2]] : [listed[$0], listed[$0 + 2], listed[$0 + 1]] }
+            // Every other one goes round the other way, and the last index
+            // there is begins another strip.
+            return listed.split(separator: size == 2 ? 0xFFFF : .max).flatMap { strip in
+                let strip = Array(strip)
+                return (0..<max(strip.count - 2, 0)).flatMap { $0 % 2 == 0 ? [strip[$0], strip[$0 + 1], strip[$0 + 2]] : [strip[$0], strip[$0 + 2], strip[$0 + 1]] }
+            }
         default: return []
         }
     }

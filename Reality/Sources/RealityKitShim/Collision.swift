@@ -107,7 +107,7 @@ extension Entity {
     public func generateCollisionShapes(recursive: Bool, static isStatic: Bool) {
         if modelComponent != nil, !components.has(CollisionComponent.self) {
             let bounds = visualBounds(recursive: false, relativeTo: self)
-            components.set(CollisionComponent(shapes: [.generateBox(size: bounds.extents).offsetBy(translation: bounds.center)], isStatic: isStatic))
+            if !bounds.isEmpty { components.set(CollisionComponent(shapes: [.generateBox(size: bounds.extents).offsetBy(translation: bounds.center)], isStatic: isStatic)) }
         }
         guard recursive else { return }
         for child in childEntities { child.generateCollisionShapes(recursive: true, static: isStatic) }

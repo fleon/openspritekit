@@ -71,6 +71,9 @@ public struct CollisionCastHit: Equatable {
         let reference = referenceEntity?.worldMatrix
         if let referenceEntity, let reference {
             guard referenceEntity.isActive, referenceEntity.root.renderer === renderer else { return [] }
+            // From a flat one there is no way back.
+            let axes = reference.upperLeft, most = RealityKitShim.length(axes.columns.0) * RealityKitShim.length(axes.columns.1) * RealityKitShim.length(axes.columns.2)
+            guard abs(axes.determinant) > most * 1e-6 else { return [] }
             ray.origin = reference.transform(point: origin)
             ray.direction = reference.transform(direction: direction)
         }

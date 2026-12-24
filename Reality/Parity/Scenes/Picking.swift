@@ -81,6 +81,30 @@ import simd
         return stage.log
     }
 
+    /// How many of 2,000 rays meet a mesh right at the edges its triangles share.
+    static func edges(from distances: [Float]) async throws -> [Int] {
+        let stage = try Stage()
+        var met: [Int] = []
+        var chance = Clips.Chance(state: 3)
+        func number(_ reach: Float) -> Float { (Float(chance.whole(0...2000)) / 1000 - 1) * reach }
+        let side = 9
+        let positions = (0..<side * side).map { V3(Float($0 % side) - 4, Float($0 / side) - 4, 0) + V3(number(0.3), number(0.3), number(0.3)) }
+        let faces = (0..<(side - 1) * (side - 1)).flatMap { cell -> [UInt16] in
+            let at = cell / (side - 1) * side + cell % (side - 1)
+            return [at, at + 1, at + side, at + 1, at + side + 1, at + side].map { UInt16($0) }
+        }
+        stage.add(try await .generateStaticMesh(positions: positions, faceIndices: faces))
+        for distance in distances {
+            met.append((0..<2000).filter { _ in
+                let from = V3(number(1), number(1), 1) * distance, x = chance.whole(1...6), y = chance.whole(1...6), at = y * side + x
+                let other = chance.pick([at + 1, at + side, at + side - 1]), part = Float(chance.whole(0...1000)) / 1000
+                let towards = positions[at] + (positions[other] - positions[at]) * part
+                return !stage.scene.raycast(origin: from, direction: towards - from, query: .nearest).isEmpty
+            }.count)
+        }
+        return met
+    }
+
     // MARK: By name
 
     private static let ball = ShapeResource.generateSphere(radius: 0.5), box = ShapeResource.generateBox(size: V3(1, 2, 3)), down = V3(0, 0, -1)
@@ -189,6 +213,12 @@ import simd
                 stage.hits(stage.scene.raycast(from: origin, to: origin + direction * 9, relativeTo: base))
             }
             stage.cast(V3(0, 0, 5), down, relativeTo: elsewhere)
+            // From a flat one nothing is met.
+            for scale in [V3(1, 0, 1), V3(0, 0, 0), V3(1, 1, 0)] {
+                base.scale = scale
+                stage.cast(V3(0, 0, 3), down, relativeTo: base)
+            }
+            base.scale = V3(1, 1, 1)
             base.isEnabled = false
             stage.cast(V3(0, 0, 3), down, relativeTo: base)
         },
@@ -236,6 +266,25 @@ import simd
                 stage.cast(V3(0.1, 0.05, 5), down)
             }
         },
+        // Met in its middle, and nowhere far outside.
+        "a hull barely thick": { stage in
+            for place in [V3(0, 0, 0), V3(20, 0, 0)] {
+                let shape: ShapeResource = try await .generateConvex(from: [V3(-0.75, 0, 0), V3(1, 0, -0.75), V3(0, 1e-4, 0.25), V3(1, 2e-4, 1), V3(0.75, 0, -0.75)].map { $0 + place })
+                for (shape, middle) in [(shape, place), (shape.offsetBy(translation: V3(0, 30, 0)), place + V3(0, 30, 0))] {
+                    let entity = stage.add(shape)
+                    stage.cast(middle + V3(0.4, 5, 0), V3(0, -1, 0))
+                    for radius in [Float(1.6), 6, 30] {
+                        stage.log.append(Float((0..<64).filter { step in
+                            let angle = Float(step) * .pi / 32
+                            return !stage.scene.raycast(origin: middle + V3(cos(angle) * radius, 5, sin(angle) * radius), direction: V3(0, -1, 0)).isEmpty
+                        }.count))
+                    }
+                    entity.removeFromParent()
+                }
+            }
+        },
+        // From farther off Apple's lets some through.
+        "edges in a mesh": { stage in stage.log += try await edges(from: [3]).map(Float.init) },
         "meshes": { stage in
             let faces: [([V3], [UInt16])] = [([], []), ([.zero], []), (corners, [0, 1, 2, 0]), (corners, [0, 0, 1, 0, 1, 2]), (corners, [0, 1, 7])]
             for (positions, indices) in faces {
@@ -256,6 +305,7 @@ import simd
             }
             made(Entity())
             made(ModelEntity())
+            made(ModelEntity(mesh: try .generate(from: MeshResource.Contents()), materials: []))
             for mesh in [MeshResource.generateBox(size: 1), .generatePlane(width: 1, depth: 2), .generateSphere(radius: 0.5), .generateCone(height: 1, radius: 1)] { made(ModelEntity(mesh: mesh, materials: [])) }
             // What has a component keeps it.
             let given = ModelEntity(mesh: .generateBox(size: 1), materials: [])
