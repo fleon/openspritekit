@@ -37,10 +37,12 @@ import SpriteKitShim
         /// How far along the camera's view the middle of its box is, for
         /// sorting.
         public var depth: Float
+        /// Copies counted.
+        package var indexCount: Int { part.indexCount * (instances?.drawnCount ?? 1) }
     }
 
     /// How many indices its draws read, copies counted.
-    public var indexCount: Int { draws.reduce(0) { $0 + $1.part.indexCount * ($1.instances?.drawnCount ?? 1) } }
+    public var indexCount: Int { draws.reduce(0) { $0 + $1.indexCount } }
 
     /// What one light sees: where its light ends, everything else is shaded.
     public struct Shadow {

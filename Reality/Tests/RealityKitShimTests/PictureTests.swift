@@ -33,6 +33,17 @@ import Testing
         #expect(try #require(Port()).strained() == 0)
     }
 
+    @Test func depthFirstChangesNothing() throws {
+        let port = try #require(Port())
+        for scene in ParityScene.all { #expect(try port.depthFirstDiffers(scene) == 0, "\(scene.name)") }
+    }
+
+    @Test func keptShadowsAreAsWholeOnes() throws {
+        let (pixels, frames) = try #require(Port()).keptShadowsDiffer()
+        #expect(pixels == 0)
+        #expect(frames > 20)
+    }
+
     /// A game's shader that doesn't compile stands out, and takes nothing else
     /// with it.
     @Test func aBrokenShaderIsMagenta() throws {

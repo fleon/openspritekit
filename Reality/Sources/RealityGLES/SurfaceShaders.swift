@@ -153,7 +153,7 @@ nonisolated extension Shaders {
         layout(location = \(Location.position.rawValue)) in vec3 a_position;
         \(asked.compactMap(\.attribute).joined(separator: "\n"))
         \(asked.map { "\(interface("out", $0))" }.joined(separator: "\n"))
-        \(look.isCaster ? "uniform mat4 u_place;" : "")
+        \(look.isCaster ? "uniform mat4 u_place;" : "invariant gl_Position;")
         void main() {
             vec4 world = u_world * port_placed(a_position);
             \(asked.map(\.code).joined(separator: "\n    "))
@@ -166,14 +166,14 @@ nonisolated extension Shaders {
         let words = surfaceWords(look), isLit = look.shading == .lit
         let slots = TextureSlot.allCases.filter { look.function == nil ? look.has($0) : words.contains("textures_\($0.name)") }
         var text = header + blocks + asked(look).map { interface("in", $0) + "\n" }.joined()
-        text += slots.map { "uniform sampler2D textures_\($0.name);\n" }.joined()
+        text += slots.map { "uniform \($0 == .custom ? "highp " : "")sampler2D textures_\($0.name);\n" }.joined()
         text += """
         // Zero has no direction, and stays zero.
         vec3 port_unit(vec3 v) { float size = dot(v, v); return size > 0.0 ? v * inversesqrt(size) : vec3(0.0); }
-        vec3 port_base = vec3(\(isLit ? "1.0" : "0.0"));
-        vec3 port_emissive = vec3(0.0);
+        mediump vec3 port_base = vec3(\(isLit ? "1.0" : "0.0"));
+        mediump vec3 port_emissive = vec3(0.0);
         vec3 port_normal = vec3(0.0, 0.0, 1.0);
-        float port_roughness = 0.0, port_metallic = 0.0, port_specular = 0.0, port_occlusion = 1.0, port_opacity = 1.0;
+        mediump float port_roughness = 0.0, port_metallic = 0.0, port_specular = 0.0, port_occlusion = 1.0, port_opacity = 1.0;
 
         """
         text += geometry.filter { words.contains($0.word) }.map { $0.code + "\n" }.joined()
@@ -194,7 +194,97 @@ nonisolated extension Shaders {
 
     private static func own(_ function: SurfaceFunction) -> String {
         let names = metalNames.split(separator: "\n").filter { line in !function.ownNames.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
-        return names.joined(separator: "\n") + "\n#line 1\n" + function.source + "\n"
+        return names.joined(separator: "\n") + "\n#line 1\n" + halved(function.source) + "\n"
+    }
+
+    /// Metal's `half` is a type here at high precision, for `half3(1.0)` to be
+    /// one too. What is declared as one is in 16 bits, as Metal's: a phone's
+    /// GPU works that out twice as fast. One that has a precision already, or a
+    /// macro of the game's own by that name, stays as it is.
+    static func halved(_ source: String) -> String {
+        guard source.contains("half") else { return source }
+        var types = ["half": "float", "half2": "vec2", "half3": "vec3", "half4": "vec4", "half2x2": "mat2", "half3x3": "mat3", "half4x4": "mat4"]
+        var precisions: Set = ["highp", "mediump", "lowp"]
+        func isWord(_ byte: UInt8) -> Bool { byte == UInt8(ascii: "_") || (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) }
+        func isBlank(_ byte: UInt8) -> Bool { byte == 32 || (9...13).contains(byte) }
+        let bytes = Array(source.utf8), bare = bare(bytes)
+
+        /// The words of a run, and whether each stands right before another.
+        func words(in range: Range<Int>) -> [(place: Range<Int>, text: String, isBeforeWord: Bool, isAfterMark: Bool)] {
+            var words: [(place: Range<Int>, text: String, isBeforeWord: Bool, isAfterMark: Bool)] = [], at = range.lowerBound, isAfterMark = true
+            while at < range.upperBound {
+                let start = at
+                while at < range.upperBound, isWord(bare[at]) { at += 1 }
+                guard at > start else {
+                    if !isBlank(bare[at]) { isAfterMark = true }
+                    at += 1
+                    continue
+                }
+                var next = at
+                while next < range.upperBound, isBlank(bare[next]) { next += 1 }
+                words.append((start..<at, String(decoding: bare[start..<at], as: UTF8.self), next > at && next < range.upperBound && isWord(bare[next]), isAfterMark))
+                isAfterMark = false
+            }
+            return words
+        }
+
+        // Directives, and what lies between them.
+        var code: [Range<Int>] = [], start = 0, line = 0
+        while line < bare.count {
+            let end = bare[line...].firstIndex(of: 10) ?? bare.count
+            if bare[line..<end].first(where: { !isBlank($0) }) == UInt8(ascii: "#") {
+                code.append(start..<line)
+                start = end
+                let words = words(in: line..<end)
+                if words.count > 1, words[0].text == "define" {
+                    types[words[1].text] = nil
+                    if words.count > 2, precisions.contains(words[words.count - 1].text) { precisions.insert(words[1].text) }
+                }
+            }
+            line = end + 1
+        }
+        code.append(start..<bare.count)
+
+        var text: [UInt8] = [], done = 0
+        for range in code {
+            var last = ""
+            for word in words(in: range) {
+                // A declaration has a name after it, and a value a bracket.
+                if word.isBeforeWord, word.isAfterMark || !precisions.contains(last), let type = types[word.text] {
+                    text += bytes[done..<word.place.lowerBound] + Array("mediump \(type)".utf8)
+                    done = word.place.upperBound
+                }
+                last = word.text
+            }
+        }
+        return String(decoding: text + bytes[done...], as: UTF8.self)
+    }
+
+    /// A shader's text with blanks for its comments and for where a line goes
+    /// on in the next.
+    private static func bare(_ bytes: [UInt8]) -> [UInt8] {
+        var bare = bytes, at = 0
+        func blank(_ range: Range<Int>) { for i in range where bare[i] != 10 { bare[i] = 32 } }
+        for i in bytes.indices where bytes[i] == UInt8(ascii: "\\") {
+            let end = bytes[(i + 1)...].first == 13 ? i + 2 : i + 1
+            if end < bytes.count, bytes[end] == 10 { for each in i...end { bare[each] = 32 } }
+        }
+        let slash = UInt8(ascii: "/"), star = UInt8(ascii: "*")
+        while at + 1 < bare.count {
+            guard bare[at] == slash, bare[at + 1] == slash || bare[at + 1] == star else {
+                at += 1
+                continue
+            }
+            var end = at + 2
+            if bare[at + 1] == slash {
+                while end < bare.count, bare[end] != 10 { end += 1 }
+            } else {
+                while end < bare.count, !(end > at + 3 && bare[end - 1] == slash && bare[end - 2] == star) { end += 1 }
+            }
+            blank(at..<end)
+            at = end
+        }
+        return bare
     }
 
     /// The game's way from the picture to the screen, in place of `present`.
@@ -204,11 +294,13 @@ nonisolated extension Shaders {
         out vec4 o_color;
         vec3 port_shown = vec3(0.0);
         #define post_picture u_layer
-        vec2 post_uv() { return port_place(); }
+        vec2 port_uv;
+        vec2 post_uv() { return port_uv; }
         vec4 post_value(int index) { return u_values[index]; }
         void post_set_color(vec3 value) { port_shown = value; }
         void \(function.name)();
-        void main() { \(function.name)(); o_color = vec4(port_shown, 1.0); }
+        // Worked out before any branch: a slope read inside one is undefined.
+        void main() { port_uv = port_place(); \(function.name)(); o_color = vec4(port_shown, 1.0); }
 
         """ + own(function)
     }
@@ -230,22 +322,22 @@ nonisolated extension Shaders {
     float material_constants_opacity_threshold() { return u_finish.z; }
     // From the output's top left, and 1 at the near plane.
     vec4 geometry_screen_position() { return vec4(gl_FragCoord.xy + vec2(u_lightCount.zw), 1.0 - gl_FragCoord.z, 1.0); }
-    vec3 surface_base_color() { return port_base; }
-    void surface_set_base_color(vec3 value) { port_base = clamp(value, 0.0, 1.0); }
-    vec3 surface_emissive_color() { return port_emissive; }
-    void surface_set_emissive_color(vec3 value) { port_emissive = max(value, vec3(0.0)); }
+    mediump vec3 surface_base_color() { return port_base; }
+    void surface_set_base_color(mediump vec3 value) { port_base = clamp(value, 0.0, 1.0); }
+    mediump vec3 surface_emissive_color() { return port_emissive; }
+    void surface_set_emissive_color(mediump vec3 value) { port_emissive = max(value, vec3(0.0)); }
     vec3 surface_normal() { return port_normal; }
     void surface_set_normal(vec3 value) { port_normal = port_unit(value); }
-    float surface_roughness() { return port_roughness; }
-    void surface_set_roughness(float value) { port_roughness = clamp(value, 0.0, 1.0); }
-    float surface_metallic() { return port_metallic; }
-    void surface_set_metallic(float value) { port_metallic = clamp(value, 0.0, 1.0); }
-    float surface_specular() { return port_specular; }
-    void surface_set_specular(float value) { port_specular = clamp(value, 0.0, 1.0); }
-    float surface_ambient_occlusion() { return port_occlusion; }
-    void surface_set_ambient_occlusion(float value) { port_occlusion = clamp(value, 0.0, 1.0); }
-    float surface_opacity() { return port_opacity; }
-    void surface_set_opacity(float value) { port_opacity = clamp(value, 0.0, 1.0); }
+    mediump float surface_roughness() { return port_roughness; }
+    void surface_set_roughness(mediump float value) { port_roughness = clamp(value, 0.0, 1.0); }
+    mediump float surface_metallic() { return port_metallic; }
+    void surface_set_metallic(mediump float value) { port_metallic = clamp(value, 0.0, 1.0); }
+    mediump float surface_specular() { return port_specular; }
+    void surface_set_specular(mediump float value) { port_specular = clamp(value, 0.0, 1.0); }
+    mediump float surface_ambient_occlusion() { return port_occlusion; }
+    void surface_set_ambient_occlusion(mediump float value) { port_occlusion = clamp(value, 0.0, 1.0); }
+    mediump float surface_opacity() { return port_opacity; }
+    void surface_set_opacity(mediump float value) { port_opacity = clamp(value, 0.0, 1.0); }
     vec3 unpack_normal(vec2 value) { vec2 xy = value * 2.0 - 1.0; return vec3(xy, sqrt(1.0 - clamp(dot(xy, xy), 0.0, 1.0))); }
     vec3 unpack_normal(vec3 value) { return value * 2.0 - 1.0; }
     vec3 unpack_normal(vec3 value, float intensity) { vec2 xy = (value.xy * 2.0 - 1.0) * intensity; return vec3(xy, sqrt(1.0 - clamp(dot(xy, xy), 0.0, 1.0))); }
@@ -321,8 +413,8 @@ nonisolated extension Shaders {
             \(call)
             vec3 G = port_unit(v_normal) * (gl_FrontFacing ? 1.0 : -1.0);
             vec3 N = \(normalIsSet ? "port_unit(port_unit(\(look.function == nil ? "v_tangent" : "cross(v_bitangent, v_normal)")) * port_normal.x + port_unit(v_bitangent) * port_normal.y + G * port_normal.z)" : "G");
-            vec3 base = port_base\(look.isBlended ? " * port_opacity" : "");
-            vec3 light = port_lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
+            mediump vec3 base = port_base\(look.isBlended ? " * port_opacity" : "");
+            mediump vec3 light = port_lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
             o_color = vec4(light + port_emissive * port_opacity, \(alpha));
         }
         """

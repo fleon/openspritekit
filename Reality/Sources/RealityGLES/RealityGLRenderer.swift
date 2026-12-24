@@ -1,6 +1,5 @@
 #if SPRITEKIT_SHIM
 import CRealityGL
-import Foundation
 import RealityKitShim
 import SpriteKitShim
 
@@ -31,6 +30,16 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var drawBytes: [UInt8] = []
     /// How many frames it has drawn.
     private var frames = 0
+    private var joining = GLMesh.Joining(frame: 0)
+
+    /// Whether a frame is drawn twice: first only how far off everything is,
+    /// then the surfaces that show. The picture is the same. It is worth it
+    /// where much hides much else and a pixel's shader is long; where the
+    /// shader is short, the triangles cost more than they save.
+    public var drawsDepthFirst = false
+
+    /// Whether any of the shadows of what stands still are kept.
+    package var keepsShadows: Bool { shadows?.keepsSome ?? false }
 
     public init() {}
 
@@ -82,6 +91,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         prepare()
         GLObject.deleteDropped()
         frames += 1
+        joining = GLMesh.Joining(frame: frames)
         defer { restoreState() }
         dropUnused()
         let output = try GLTexture.behind(texture, abilities)
@@ -95,7 +105,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
         var shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         let layer = needsLayer ? layer(shape) : output
-        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount <= Self.mostIndicesInTiles
+        let first = depthIndices(of: frame)
+        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount + first <= Self.mostIndicesInTiles
         var target = target(shape)
 
         // First, as it binds what it sends.
@@ -117,7 +128,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let clear = needsLayer ? SIMD4<Float>(0, 0, 0, 1) : frame.background ?? SIMD4()
         glClearColor(clear.x, clear.y, clear.z, clear.w)
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT))
-        try draw(frame, stride: stride, needsLayer: needsLayer, hasSamples: shape.samples > 1)
+        try draw(frame, stride: stride, needsLayer: needsLayer, hasSamples: shape.samples > 1, hasDepthFirst: first > 0)
         target.end()
         if needsLayer { try composite(layer, over: frame.background, isToneMapped: frame.isToneMapped, into: output, at: view, height: texture.height) }
     }
@@ -172,7 +183,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
         glFrontFace(gl(GL_CCW))
-        try maps.draw(frame, with: { try programs.program($0) }) { [textures, abilities, drawBuffer] program, surface, block in
+        try maps.draw(frame, with: { [programs] in try programs.program($0) }, joining: &joining) { [textures, abilities, drawBuffer] program, surface, block in
             textures.bind(surface, for: program, abilities)
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(block * stride), GLsizeiptr(DrawBlock.size))
         }
@@ -188,10 +199,11 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
 
     /// What isn't seen through leaves an alpha of 1, or none in a layer: there
     /// it is how much shows through (`Shaders.composite`).
-    private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool) throws {
+    private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
+        if hasDepthFirst { try drawDepth(of: frame, stride: stride) }
         let hasShadows = !frame.shadows.isEmpty
-        var program: GLProgram?, mesh: LowLevelMesh?, wasInstanced = false, place = 0
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
         for (index, batch) in frame.batches.enumerated() {
             let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
@@ -208,7 +220,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
-                GLMesh.bind(draw.mesh, isInstanced: isInstanced)
+                bound = GLMesh.bind(draw.mesh, isInstanced: isInstanced)
             }
             if surface.culling != culling {
                 culling = surface.culling
@@ -242,13 +254,64 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 instances = GLInstances(buffer: placeBuffer, offset: place * MemoryLayout<float4x4>.stride, count: batch.count)
                 place += batch.count
             }
-            draw.part.draw(of: draw.mesh, instances)
+            draw.part.draw(of: draw.mesh, bound, instances)
         }
         // The next clear needs it on.
         glDepthMask(1)
         glDisable(gl(GL_BLEND))
         glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE))
         glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
+    }
+
+    /// Whether something is among what `drawDepth` draws.
+    private static func isSolid(_ surface: SurfaceDescription) -> Bool { !surface.isBlended && !surface.isCutOut && !surface.hasHoles }
+
+    /// How many indices `drawDepth` goes through. None if something solid
+    /// ignores depth or leaves none: among those the order decides.
+    private func depthIndices(of frame: RealityFrame) -> Int {
+        guard drawsDepthFirst else { return 0 }
+        var count = 0
+        for batch in frame.batches {
+            let surface = frame.draws[batch.lowerBound].surface
+            guard surface.isBlended || surface.readsDepth && surface.writesDepth else { return 0 }
+            if Self.isSolid(surface) { count += frame.draws[batch].reduce(0) { $0 + $1.indexCount } }
+        }
+        return count
+    }
+
+    /// What hides what, before any of it is shaded.
+    private func drawDepth(of frame: RealityFrame, stride: Int) throws {
+        glColorMask(0, 0, 0, 0)
+        defer { glColorMask(1, 1, 1, 1) }
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
+        var culling: SurfaceDescription.Culling?
+        for (index, batch) in frame.batches.enumerated() {
+            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1
+            defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
+            guard Self.isSolid(surface) else { continue }
+            let wanted = try programs.program(.depth(isInstanced: isInstanced))
+            if wanted !== program {
+                program = wanted
+                glUseProgram(wanted.object.name)
+            }
+            if draw.mesh !== mesh || isInstanced != wasInstanced {
+                mesh = draw.mesh
+                wasInstanced = isInstanced
+                bound = GLMesh.bindOutline(of: draw.mesh, isInstanced: isInstanced, &joining)
+            }
+            if surface.culling != culling {
+                culling = surface.culling
+                surface.culling.set()
+            }
+            glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
+            var instances: GLInstances?
+            if let data = draw.instances {
+                instances = GLInstances(data)
+            } else if batch.count > 1, let placeBuffer {
+                instances = GLInstances(buffer: placeBuffer, offset: place * MemoryLayout<float4x4>.stride, count: batch.count)
+            }
+            draw.part.draw(of: draw.mesh, bound, instances)
+        }
     }
 
     /// The `Draw` block, as std140 lays it out.

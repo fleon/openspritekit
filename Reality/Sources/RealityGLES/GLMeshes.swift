@@ -54,18 +54,74 @@ final class GLMesh {
     private final class Pair {
         var once: GLMesh?
         var many: GLMesh?
+        /// For passes that only look for depth, once it has been in a few as
+        /// it is.
+        var outline: GLOutline?
+        /// What is worked out of it so far.
+        var joined: JoinedPlaces?
+        var version: UInt64 = 0
+        /// In how many frames, and which was the last.
+        var drawnAsIs = 0
+        var lastFrame = 0
+        /// Longer each time it changed after all.
+        var patience = 8
+        var hasOutline = true
+    }
+
+    private static func pair(of mesh: LowLevelMesh) -> Pair {
+        if let pair = mesh.backing as? Pair { return pair }
+        let pair = Pair()
+        mesh.backing = pair
+        return pair
+    }
+
+    func bind() { glBindVertexArray(array.name) }
+
+    /// What making outlines may still take of a frame.
+    struct Joining {
+        var frame: Int
+        /// How many more indices are gone through, some 2 to 4 ms of them on a
+        /// phone. A mesh with more takes several frames.
+        var indices = 40_000
+    }
+
+    /// Binds what a pass that only looks for depth needs of the mesh. One that
+    /// keeps being drawn in them as it is has its outline made.
+    static func bindOutline(of mesh: LowLevelMesh, isInstanced: Bool, _ joining: inout Joining) -> GLMesh {
+        let pair = pair(of: mesh), version = mesh.version
+        if pair.version != version || pair.outline?.isLost ?? false {
+            if pair.version != version, pair.outline != nil || pair.joined != nil || !pair.hasOutline, pair.patience < 1 << 16 { pair.patience *= 2 }
+            pair.version = version
+            pair.outline = nil
+            pair.joined = nil
+            pair.drawnAsIs = 0
+            pair.hasOutline = true
+        }
+        if pair.outline == nil, pair.hasOutline {
+            if pair.lastFrame != joining.frame { pair.drawnAsIs += 1 }
+            pair.lastFrame = joining.frame
+            if pair.drawnAsIs > pair.patience, joining.indices > 0 {
+                pair.joined = pair.joined ?? JoinedPlaces(mesh)
+                switch pair.joined?.go(on: &joining.indices) ?? .useless {
+                case .unfinished: break
+                case .finished: pair.outline = pair.joined.map(GLOutline.init)
+                case .useless: pair.hasOutline = false
+                }
+                if pair.outline != nil || !pair.hasOutline { pair.joined = nil }
+            }
+        }
+        return pair.outline?.bind(isInstanced: isInstanced) ?? bind(mesh, isInstanced: isInstanced)
     }
 
     /// Binds the mesh, ready to draw.
-    static func bind(_ mesh: LowLevelMesh, isInstanced: Bool) {
-        let pair = mesh.backing as? Pair ?? Pair()
-        mesh.backing = pair
+    @discardableResult static func bind(_ mesh: LowLevelMesh, isInstanced: Bool) -> GLMesh {
+        let pair = pair(of: mesh)
         if let mine = isInstanced ? pair.many : pair.once, !mine.array.isLost {
             glBindVertexArray(mine.array.name)
             // The array's own index buffer is bound with it, the others not.
             for bytes in mesh.vertexBuffers where !GLBytes.isCurrent(bytes) { GLBytes.bind(bytes, to: gl(GL_ARRAY_BUFFER)) }
             if !GLBytes.isCurrent(mesh.indices) { GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER)) }
-            return
+            return mine
         }
         let mine = GLMesh()
         if isInstanced { pair.many = mine } else { pair.once = mine }
@@ -82,23 +138,23 @@ final class GLMesh {
             }
         }
         GLBytes.bind(mesh.indices, to: gl(GL_ELEMENT_ARRAY_BUFFER))
+        return mine
     }
 
-    /// Reads the copies' places from there on, the mesh being bound for them.
-    static func setInstances(_ instances: GLInstances, of mesh: LowLevelMesh) {
-        guard let mine = (mesh.backing as? Pair)?.many else { return }
-        if let held = mine.instances, held.buffer === instances.buffer, held.offset == instances.offset { return }
+    /// Reads the copies' places from there on, itself being bound for them.
+    func setInstances(_ instances: GLInstances) {
+        if let held = self.instances, held.buffer === instances.buffer, held.offset == instances.offset { return }
         glBindBuffer(gl(GL_ARRAY_BUFFER), instances.buffer.name)
         for column in 0..<4 {
             let location = Shaders.Location.instance.rawValue + GLuint(column)
-            if mine.instances == nil {
+            if self.instances == nil {
                 glEnableVertexAttribArray(location)
                 glVertexAttribDivisor(location, 1)
             }
             // The last of a column's four numbers says nothing.
             glVertexAttribPointer(location, 3, gl(GL_FLOAT), 0, 64, UnsafeRawPointer(bitPattern: instances.offset + column * 16))
         }
-        mine.instances = instances
+        self.instances = instances
     }
 
     private func read(_ attribute: LowLevelMesh.Attribute, of mesh: LowLevelMesh, at location: GLuint) {
@@ -111,6 +167,11 @@ final class GLMesh {
             GLsizei(layout.bufferStride), UnsafeRawPointer(bitPattern: layout.bufferOffset + attribute.offset)
         )
     }
+}
+
+extension LowLevelMesh {
+    /// Another once any of its bytes change.
+    var version: UInt64 { vertexBuffers.reduce(indices.version) { $0 &+ $1.version } }
 }
 
 extension LowLevelMesh.VertexSemantic {

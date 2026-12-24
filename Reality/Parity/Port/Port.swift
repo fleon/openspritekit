@@ -61,7 +61,8 @@ import SpriteKitShim
         return texture
     }
 
-    func draw(_ scene: ParityScene) throws -> Picture {
+    /// A scene as Apple's picture has it, or some frames later with no time gone.
+    func draw(_ scene: ParityScene, again: Int = 0) throws -> Picture {
         let texture = try texture(width: scene.width, height: scene.height)
         let reality = try RealityRenderer()
         try scene.build(reality)
@@ -72,6 +73,7 @@ import SpriteKitShim
             try change(reality)
             try reality.updateAndRender(deltaTime: 1 / 60, cameraOutput: .init(target))
         }
+        for _ in 0..<again { try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(target)) }
         return Picture(width: scene.width, height: scene.height, values: try renderer.read(texture))
     }
 
@@ -151,6 +153,84 @@ import SpriteKitShim
         }
         let light = try picture(hidden: 0).values, heavy = try picture(hidden: hidden).values
         return stride(from: 0, to: light.count, by: 4).count { i in (0..<3).contains { abs(light[i + $0] - heavy[i + $0]) > 0.01 } }
+    }
+
+    /// How many pixels differ between a shadow map kept from frame to frame,
+    /// as things in it stand still, move, come and go, and one drawn whole,
+    /// at the worst of the frames. Meshes made at other times are drawn in
+    /// another order, which rounds an outline otherwise. And in how many of
+    /// the frames something was kept.
+    func keptShadowsDiffer() throws -> (pixels: Int, frames: Int) {
+        let width = 256, height = 192
+        /// The scene as it is in a frame, and the way there from the last.
+        func build(_ reality: RealityRenderer, at frame: Int?) throws -> (Int) throws -> Void {
+            reality.cameraSettings.colorBackground = .color(gray(0))
+            reality.orthographic(from: V3(0, 12, 8), height: 9)
+            reality.sun(from: V3(3, 6, 2), lux: 1000, shadow: .init(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+            reality.sun(from: V3(-3, 6, 1), lux: 700, shadow: .init(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+            let second = reality.entities[reality.entities.count - 1]
+            reality.add(.generatePlane(width: 14, depth: 12), [surface(color(1, 1, 1), roughness: 1)])
+            let ball = MeshResource.generateSphere(radius: 0.4), box = MeshResource.generateBox(size: 0.5), clay = surface(color(0.8, 0.5, 0.3), roughness: 0.8)
+            // Each a run of alike ones, so that some of a run move.
+            var balls: [ModelEntity] = [], boxes: [ModelEntity] = []
+            for i in 0..<32 { balls.append(reality.add(ball, [clay], at: V3(Float(i % 8) * 1.2 - 4, 0.5, Float(i / 8) * 1.6 - 3))) }
+            for i in 0..<6 { boxes.append(reality.add(box, [clay], at: V3(Float(i) * 1.6 - 3.2, 1.5, -2.2))) }
+            let copies = try LowLevelInstanceData(instanceCount: 3)
+            // Only a shader of the game's draws copies.
+            let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void copy() { surface_set_base_color(vec3(0.5)); }", options: nil)
+            let own = try library.map { try CustomMaterial(surfaceShader: .init(named: "copy", in: $0), lightingModel: .lit) }
+            reality.add(box, [own ?? clay], at: V3(0, 2, 2)).components.set(try MeshInstancesComponent(mesh: box, instances: copies))
+            let isLate = frame != nil
+            func step(_ frame: Int) {
+                // One moves all along, one stops, one sets off, one goes and
+                // comes back, and one is there late. So is a light, for a
+                // while, and copies move for a few frames.
+                second.isEnabled = (14..<34).contains(frame)
+                if frame == 0 || (8...13).contains(frame) || isLate {
+                    copies.withMutableTransforms { places in
+                        for i in 0..<3 { places[i] = Transform(translation: V3(Float(i) * 1.5 - 1.5, 0, Float(max(8, min(frame, 13))) * 0.05)).matrix }
+                    }
+                }
+                boxes[0].position.z = Float(frame) * 0.05
+                boxes[1].position.z = Float(min(frame, 12)) * 0.1
+                balls[7].position.y = 0.5 + Float(max(0, frame - 16)) * 0.1
+                balls[9].isEnabled = !(20..<30).contains(frame)
+                boxes[5].isEnabled = frame > 24
+            }
+            if let frame { step(frame) }
+            return step
+        }
+        func picture(_ reality: RealityRenderer, _ texture: RuntimeTexture) throws -> [Float] {
+            try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
+            return try renderer.read(texture)
+        }
+        let texture = try texture(width: width, height: height), other = try self.texture(width: width, height: height)
+        let reality = try RealityRenderer(), step = try build(reality, at: nil)
+        var kept: [[Float]] = [], worst = 0, frames = 0
+        for frame in 0..<40 {
+            try step(frame)
+            kept.append(try picture(reality, texture))
+            frames += renderer.keepsShadows ? 1 : 0
+        }
+        for frame in 0..<40 {
+            let whole = try RealityRenderer()
+            _ = try build(whole, at: frame)
+            let picture = try picture(whole, other)
+            worst = max(worst, stride(from: 0, to: picture.count, by: 4).count { at in (at..<at + 4).contains { abs(picture[$0] - kept[frame][$0]) > 0.001 } })
+        }
+        return (worst, frames)
+    }
+
+    /// How many pixels of a scene differ when what hides what is found first,
+    /// beyond what a slope read at an outline may (`dFdx`, whose neighbours a
+    /// GPU may shade or not).
+    func depthFirstDiffers(_ scene: ParityScene) throws -> Int {
+        let whole = try draw(scene).values
+        renderer.drawsDepthFirst = true
+        defer { renderer.drawsDepthFirst = false }
+        // A mesh is drawn by its outline alone once it has stayed as it is.
+        let first = try draw(scene, again: 10).values
+        return stride(from: 0, to: whole.count, by: 4).count { at in (at..<at + 4).contains { abs(Float(whole[$0]) - Float(first[$0])) > 0.03 } }
     }
 
     /// How many buffers and textures stay behind once a scene and its backdrop

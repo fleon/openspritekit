@@ -23,11 +23,13 @@ nonisolated enum Shaders {
     static let drawBinding: UInt32 = 1
     static let maximumLights = 32
 
+    /// A texture's values come in 16 bits, as Metal's `half4` does: all that
+    /// any the port has holds.
     static let header = """
     #version 300 es
     precision highp float;
     precision highp int;
-    precision highp sampler2D;
+    precision mediump sampler2D;
 
     """
 
@@ -88,6 +90,7 @@ nonisolated enum Shaders {
     layout(location = 1) in vec3 a_normal;
     out vec3 v_position;
     out vec3 v_normal;
+    invariant gl_Position;
     void main() {
         vec4 world = u_world * port_placed(a_position);
         v_position = world.xyz;
@@ -99,7 +102,7 @@ nonisolated enum Shaders {
     /// The tone curve and what undoes it, each a row of `u_tone`: the curve
     /// over its input, by the input's logarithm.
     static let tone = """
-    uniform sampler2D u_tone;
+    uniform highp sampler2D u_tone;
     vec3 port_toneAt(vec3 x, float start, float end, float row) {
         vec3 at = clamp((log2(max(x, vec3(1e-9))) - start) / (end - start), 0.0, 1.0);
         at = (at * \(Float(LightTables.tone.count - 1)) + 0.5) / \(Float(LightTables.tone.count));
@@ -121,30 +124,31 @@ nonisolated enum Shaders {
     /// towards the middle. The weights of the six by six texels under them come
     /// apart into three pairs each way, and the sampler takes a pair at once.
     static let shadow = """
-    uniform highp sampler2DArrayShadow u_shadows;
-    float port_through(int map, vec3 G, float GL) {
+    uniform mediump sampler2DArrayShadow u_shadows;
+    mediump float port_through(int map, vec3 G, mediump float GL) {
         const float size = \(Float(RealityFrame.shadowTexels));
         const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
-        const vec3 weights = vec3(0.033, 0.2458, 0.4424);
+        const mediump vec3 weights = vec3(0.033, 0.2458, 0.4424);
         // Off its own surface, and further at a slant.
         vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
         vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
         // No shadows past what the map covers.
         if (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim)))) return 1.0;
         float depth = clamp(place.z, 0.0, 1.0);
-        vec2 texel = floor(place.xy - 0.5), f = place.xy - 0.5 - texel;
-        vec2 first = weights.x + weights.y * (1.0 - f), last = weights.x + weights.y * f;
-        float middle = weights.y + weights.z;
+        vec2 texel = floor(place.xy - 0.5);
+        mediump vec2 f = place.xy - 0.5 - texel;
+        mediump vec2 first = weights.x + weights.y * (1.0 - f), last = weights.x + weights.y * f;
+        mediump float middle = weights.y + weights.z;
         // Each pair's place, in texels from the first texel's middle.
-        vec2 x = vec2(first.x, last.x), y = vec2(first.y, last.y);
-        vec3 atX = vec3(-2.0 + (weights.x * f.x + weights.y * (1.0 - f.x)) / x.x, (weights.y * (1.0 - f.x) + weights.z * f.x) / middle, 2.0 + weights.x * f.x / x.y);
-        vec3 atY = vec3(-2.0 + (weights.x * f.y + weights.y * (1.0 - f.y)) / y.x, (weights.y * (1.0 - f.y) + weights.z * f.y) / middle, 2.0 + weights.x * f.y / y.y);
-        atX = (atX + texel.x + 0.5) / size;
-        atY = (atY + texel.y + 0.5) / size;
-        vec3 wide = vec3(x.x, middle, x.y), high = vec3(y.x, middle, y.y);
-        float layer = float(map), sum = 0.0;
+        mediump vec2 x = vec2(first.x, last.x), y = vec2(first.y, last.y);
+        mediump vec3 fromX = vec3(-2.0 + (weights.x * f.x + weights.y * (1.0 - f.x)) / x.x, (weights.y * (1.0 - f.x) + weights.z * f.x) / middle, 2.0 + weights.x * f.x / x.y);
+        mediump vec3 fromY = vec3(-2.0 + (weights.x * f.y + weights.y * (1.0 - f.y)) / y.x, (weights.y * (1.0 - f.y) + weights.z * f.y) / middle, 2.0 + weights.x * f.y / y.y);
+        vec3 atX = (texel.x + 0.5 + fromX) / size, atY = (texel.y + 0.5 + fromY) / size;
+        mediump vec3 wide = vec3(x.x, middle, x.y), high = vec3(y.x, middle, y.y);
+        float layer = float(map);
+        mediump float sum = 0.0;
         for (int row = 0; row < 3; row++) {
-            vec3 lit = vec3(
+            mediump vec3 lit = vec3(
                 texture(u_shadows, vec4(atX.x, atY[row], layer, depth)),
                 texture(u_shadows, vec4(atX.y, atY[row], layer, depth)),
                 texture(u_shadows, vec4(atX.z, atY[row], layer, depth))
@@ -158,62 +162,67 @@ nonisolated enum Shaders {
 
     static func lighting(hasShadows: Bool) -> String { """
     uniform sampler2D u_shine;
-    float port_fifth(float x) { float x2 = x * x; return x2 * x2 * x; }
-    // G is the mesh's own normal, and N the one the surface has.
-    vec3 port_lit(vec3 base, float roughness, float metallic, float specular, vec3 N, vec3 G, vec3 V) {
-        const float PI = 3.14159265;
+    mediump float port_fifth(mediump float x) { mediump float x2 = x * x; return x2 * x2 * x; }
+    // G is the mesh's own normal, and N the one the surface has. What comes
+    // out within a thousandth is in 16 bits, which a phone's GPU works out
+    // twice as fast; directions, and what a small highlight is made of, isn't.
+    mediump vec3 port_lit(mediump vec3 base, mediump float roughness, mediump float metallic, mediump float specular, vec3 N, vec3 G, vec3 V) {
+        const mediump float PI = 3.14159265;
         roughness = clamp(roughness, 0.0, 1.0);
         metallic = clamp(metallic, 0.0, 1.0);
-        float a = roughness * roughness;
+        float rough2 = float(roughness) * float(roughness);
         // A normal that turns within a pixel makes the surface rougher, so
         // that a small highlight doesn't flicker (Tokuyoshi and Kaplanyan's
         // filter).
         vec3 dx = dFdx(N), dy = dFdy(N);
-        float a2 = min(1.0, a * a + min(0.25 * (dot(dx, dx) + dot(dy, dy)), 0.18));
-        a = sqrt(a2);
+        float a2 = min(1.0, rough2 * rough2 + min(0.25 * (dot(dx, dx) + dot(dy, dy)), 0.18));
+        mediump float a = sqrt(a2);
         roughness = sqrt(a);
-        vec3 F0 = mix(vec3(0.08 * specular), base, metallic);
-        vec3 albedo = base * (1.0 - metallic);
+        mediump vec3 F0 = mix(vec3(0.08 * specular), base, metallic);
+        mediump vec3 albedo = base * (1.0 - metallic);
         // What the specular part takes from the diffuse.
-        vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
+        mediump vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
         // What leans away from the eye is seen as from its other side.
         float toEye = dot(N, V);
         V -= 2.0 * min(toEye, 0.0) * N;
-        float NV = clamp(abs(toEye), 1e-3, 1.0), awayV = 1.0 - port_fifth(1.0 - NV), maskV = NV * NV * (1.0 - a2) + a2;
-        float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
-        vec2 shine = texture(u_shine, vec2(NV, row)).rg;
+        float NV = clamp(abs(toEye), 1e-3, 1.0), maskV = sqrt(NV * NV * (1.0 - a2) + a2);
+        mediump float awayV = 1.0 - port_fifth(1.0 - NV);
+        mediump float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
+        mediump vec2 shine = texture(u_shine, vec2(NV, row)).rg;
         // Light that bounces between facets before it leaves.
-        vec3 mean = (20.0 * F0 + 1.0) / 21.0;
-        vec3 bounced = mean * mean * shine.g / (1.0 - mean * (1.0 - shine.g)) * shine.r / PI;
-        vec3 sum = vec3(0.0);
+        mediump vec3 mean = (20.0 * F0 + 1.0) / 21.0;
+        mediump vec3 bounced = mean * mean * shine.g / (1.0 - mean * (1.0 - shine.g)) * shine.r / PI;
+        mediump vec3 sum = vec3(0.0);
         for (int i = 0; i < u_lightCount.x; i++) {
             vec3 L = u_lights[i * 2].xyz;
             float NL = dot(N, L);
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
-            float through = 1.0;
+            mediump float through = 1.0;
             \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
             vec3 H = L + V;
             float size = inversesqrt(dot(H, H));
             H *= size;
-            float NH = clamp((NL + NV) * size, 1e-3, 1.0), VH = clamp(dot(V, H), 0.0, 1.0);
+            float NH = clamp((NL + NV) * size, 1e-3, 1.0);
+            mediump float VH = clamp(dot(V, H), 0.0, 1.0);
             // Hammon's diffuse, for GGX.
-            float facing = 0.5 + 0.5 * dot(L, V);
-            float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + NH) / NH);
-            float flatPart = 1.05 * (1.0 - port_fifth(1.0 - NL)) * awayV;
-            vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
+            mediump float facing = 0.5 + 0.5 * dot(L, V), half0 = NH;
+            mediump float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + half0) / half0);
+            mediump float flatPart = 1.05 * (1.0 - port_fifth(1.0 - NL)) * awayV;
+            mediump vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
             // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
             // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
             // is turned away has Hammon's shorter form of the masking.
             vec3 NxH = cross(N, H);
             float d = dot(NxH, NxH) + NH * NH * a2;
-            float D = a2 / (PI * d * d);
-            float masked = toEye < 0.0 ? mix(2.0 * NL * NV, NL + NV, a) : NL * sqrt(maskV) + NV * sqrt(NL * NL * (1.0 - a2) + a2);
-            float G = 0.5 / masked;
-            vec3 F = F0 + (1.0 - F0) * port_fifth(1.0 - VH);
-            vec3 shining = D * G * F + bounced * texture(u_shine, vec2(NL, row)).r;
-            sum += (diffuse + shining) * (NL * through) * u_lights[i * 2 + 1].rgb;
+            float masked = toEye < 0.0 ? mix(2.0 * NL * NV, NL + NV, a) : NL * maskV + NV * sqrt(NL * NL * (1.0 - a2) + a2);
+            // With the light that falls there, which keeps it in bounds.
+            mediump float DG = min(a2 * 0.5 * NL / (3.14159265 * d * d * masked), 16000.0);
+            mediump vec3 F = F0 + (1.0 - F0) * port_fifth(1.0 - VH);
+            mediump vec3 color = u_lights[i * 2 + 1].rgb;
+            mediump float falls = NL, again = texture(u_shine, vec2(NL, row)).r;
+            sum += (DG * F + (diffuse + bounced * again) * falls) * through * color;
         }
         return sum;
     }
@@ -244,6 +253,17 @@ nonisolated enum Shaders {
     layout(location = 0) in vec3 a_position;
     uniform mat4 u_place;
     void main() { gl_Position = u_place * port_placed(a_position); }
+    """ }
+
+    /// The same place to the last bit as the other vertex shaders give, for a
+    /// first pass that finds what hides what.
+    static func depthVertex(isInstanced: Bool) -> String { header + blocks + placing(isInstanced: isInstanced) + """
+    layout(location = 0) in vec3 a_position;
+    invariant gl_Position;
+    void main() {
+        vec4 world = u_world * port_placed(a_position);
+        gl_Position = u_viewProjection * world;
+    }
     """ }
 
     static let shadowFragment = header + "void main() {}"

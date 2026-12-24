@@ -78,6 +78,8 @@ final class GLPrograms {
         case post(SurfaceFunction)
         /// How far from a light things are.
         case shadow(isInstanced: Bool)
+        /// How far from the eye they are.
+        case depth(isInstanced: Bool)
     }
 
     private var built: [Kind: GLProgram] = [:]
@@ -92,6 +94,7 @@ final class GLPrograms {
         case .present: try GLProgram(vertex: Shaders.presentVertex, fragment: Shaders.present)
         case let .post(function): try post(function)
         case let .shadow(isInstanced): try GLProgram(vertex: Shaders.shadowVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
+        case let .depth(isInstanced): try GLProgram(vertex: Shaders.depthVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program
