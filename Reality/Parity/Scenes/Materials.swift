@@ -58,7 +58,7 @@ private func corners(_ x: Int, _ y: Int, _ width: Int, _ height: Int) -> SIMD4<F
 }
 
 extension ParityScene {
-    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings, frameOfBumps, kindsInOrder, sheetsInOrder]
+    static let materials = [textures, slots, formats, samplers, smallerLevels, cutOuts, seenThrough, ownShaders, readings, frames, tonedShaders, refilled, opacities, swizzles, partReadings, frameOfBumps, kindsInOrder, sheetsInOrder, faded, fadedHoles, fadedShadows]
 
     /// Each of a plain material's textures, on a ball and a square.
     static let textures = ParityScene(name: "textures", width: 320, height: 160) { renderer in
@@ -578,4 +578,134 @@ extension ParityScene {
 /// Its uvs go past the texture on every side.
 @MainActor private func wide() throws -> MeshResource {
     try sheet(uvs: -0.8...1.7)
+}
+
+extension ParityScene {
+    /// What an `OpacityComponent` makes see-through: things of every kind, some
+    /// as one, over a pattern.
+    static let faded = ParityScene(name: "faded", width: 384, height: 256, outliers: 0.2) { renderer in
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        renderer.orthographic(from: V3(0, 0, 10), height: 5)
+        renderer.sun(from: V3(-3, 5, 6), lux: 1200)
+        for index in 0..<6 {
+            renderer.add(.generatePlane(width: 7.4, height: 0.2), [UnlitMaterial(color: index % 2 == 0 ? color(0.1, 0.1, 0.4) : color(0.9, 0.8, 0.4))], at: V3(0, 2.1 - Float(index) * 0.84, -3))
+        }
+        let ball = MeshResource.generateSphere(radius: 0.4), square = MeshResource.generatePlane(width: 0.7, height: 0.7), box = MeshResource.generateBox(size: 0.55)
+        let clay = surface(color(0.85, 0.5, 0.3), roughness: 0.4), leaf = surface(color(0.3, 0.7, 0.3), roughness: 0.7)
+        var glass = surface(color(0.3, 0.6, 1), roughness: 0.3)
+        glass.blending = .transparent(opacity: 0.6)
+        func place(_ column: Int, _ row: Int, _ z: Float = 0) -> V3 { V3(Float(column) * 0.95 - 3.3, 2 - Float(row) * 0.95, z) }
+        /// Under one, whose opacity this is.
+        @MainActor func one(_ opacity: Float, at position: V3, _ parts: [Entity]) {
+            let one = Entity(components: OpacityComponent(opacity: opacity))
+            one.position = position
+            for part in parts { one.addChild(part) }
+            renderer.entities.append(one)
+        }
+        @MainActor func part(_ mesh: MeshResource, _ material: any Material, _ position: V3 = V3(0, 0, 0), yaw: Float = 0, opacity: Float? = nil) -> Entity {
+            let model = ModelEntity(mesh: mesh, materials: [material])
+            model.position = position
+            model.orientation = Transform(yaw: yaw).rotation
+            if let opacity { model.components.set(OpacityComponent(opacity: opacity)) }
+            return model
+        }
+        // Little to all of it, and beyond.
+        for (column, opacity) in [Float(0), 0.1, 0.35, 0.65, 0.9, 1, 7].enumerated() { one(opacity, at: place(column, 0), [part(ball, clay)]) }
+        // Metal, blended itself, unlit, one that shines, seen from both sides.
+        var shining = clay, both = clay
+        shining.emissiveColor = .init(color: color(0.2, 0.4, 0.8))
+        both.faceCulling = .none
+        let kinds: [any Material] = [surface(color(1, 0.8, 0.4), roughness: 0.4, metallic: 1), glass, UnlitMaterial(color: color(0.9, 0.3, 0.5)), shining, both]
+        for (column, material) in kinds.enumerated() {
+            one(0.5, at: place(column, 1), [part(column == 4 ? box : ball, material, yaw: 0.6)])
+        }
+        // As one, over each other, crossing, with what is blended in front and
+        // behind, and each by itself.
+        one(0.5, at: place(5, 1), [part(ball, clay, V3(-0.1, 0, 0)), part(ball, leaf, V3(0.15, 0.1, 0.2))])
+        one(0.5, at: place(6, 1), [part(square, both, yaw: 0.6), part(square, leaf, yaw: -0.6)])
+        one(0.6, at: place(0, 2), [part(ball, clay), part(square, glass, V3(0.1, 0.1, 1)), part(square, glass, V3(-0.1, 0.1, 1.2))])
+        one(0.6, at: place(1, 2), [part(square, glass, V3(0.1, 0.1, 0)), part(ball, clay, V3(0, 0, 1))])
+        one(0.5, at: place(2, 2), [part(ball, clay, V3(-0.1, 0, 0)), part(ball, leaf, V3(0.15, 0.1, 0.2), opacity: 0.6)])
+        one(0.5, at: place(3, 2), [part(ball, leaf, V3(0.15, 0.1, 0.2), opacity: 1), part(ball, clay, V3(-0.1, 0, 0), opacity: 1)])
+        one(1, at: place(4, 2), [part(ball, clay, V3(-0.1, 0, 0)), part(ball, leaf, V3(0.15, 0.1, 0.2), opacity: 0.6)])
+        // Among what is blended: nearer than the middle of the two, and
+        // further.
+        for column in 5..<7 {
+            one(0.6, at: place(column, 2), [part(ball, clay, V3(-0.1, 0, -0.8)), part(ball, leaf, V3(0.15, 0.1, 1.2))])
+            renderer.add(square, [glass], at: place(column, 2, column == 5 ? 0 : 0.4))
+        }
+        // Textures, holes, and shaders of the game's own.
+        @MainActor func put(_ column: Int, _ material: any Material) { one(0.6, at: place(column, 3), [part(square, material, yaw: 0.3), part(ball, clay, V3(0.2, -0.2, -0.6))]) }
+        let soft = try texture(16, 16) { x, y in
+            let d = SIMD2(Float(x) - 7.5, Float(y) - 7.5)
+            return SIMD4(0.4 + Float(x) / 30, 0.7, 0.2 + Float(y) / 30, max(0, 1 - (d.x * d.x + d.y * d.y).squareRoot() / 9))
+        }
+        var painted = PBR()
+        painted.baseColor = .init(texture: .init(soft))
+        painted.roughness = 0.6
+        put(0, painted)
+        painted.opacityThreshold = 0.3
+        put(1, painted)
+        painted.opacityThreshold = nil
+        painted.blending = .transparent(opacity: .init(scale: 0.9, texture: .init(soft)))
+        put(2, painted)
+        put(3, try ShaderPairs.material("holes", SIMD4(3, 0, 0, 0)))
+        put(4, try ShaderPairs.material("fading") { $0.blending = .transparent(opacity: 1.0); $0.baseColor.tint = color(0.3, 0.4, 0.9) })
+        put(5, try ShaderPairs.material("passed", lit: false) { $0.emissiveColor.color = color(0.6, 0.3, 0.2) })
+        // Copies, and one that ignores depth.
+        let copies = part(.generateSphere(radius: 0.2), clay)
+        let places = [V3(-0.15, 0, 0), V3(0.1, 0.1, 0.1), V3(0.1, -0.15, -0.1)].map { Transform(translation: $0) }
+        copies.components.set(try MeshInstancesComponent(mesh: .generateSphere(radius: 0.2), instances: try placed(places)))
+        one(0.5, at: place(6, 3), [copies])
+        var ghost = leaf
+        ghost.readsDepth = false
+        one(0.5, at: place(0, 4), [part(square, ghost)])
+        renderer.add(ball, [clay], at: place(0, 4, 1))
+        // The nearer middle is drawn last, wherever that is across the view.
+        for (index, way) in [Float(1), -1].enumerated() {
+            for (material, z, x) in [(glass, Float(0.6), Float(2.4)), (leaf, 0.4, 0)] as [(PBR, Float, Float)] {
+                var material = material
+                (material.blending, material.writesDepth) = (.transparent(opacity: 0.6), false)
+                renderer.add(.generatePlane(width: x == 0 ? 0.6 : 5.6, height: x == 0 ? 0.3 : 0.12), [material], at: V3(1 + way * x, -1.7 - Float(index) * 0.35, z))
+            }
+        }
+    }
+
+    /// Cut-outs whose samples their alpha picks, one after another, fading or
+    /// not; and an opaque shader of the game's own that says how much there is.
+    static let fadedHoles = ParityScene(name: "faded-holes", width: 320, height: 128) { renderer in
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        renderer.orthographic(from: V3(0, 0, 10), height: 2)
+        renderer.sun(from: V3(-3, 5, 6), lux: 1200)
+        renderer.add(.generatePlane(width: 4.8, height: 0.3), [UnlitMaterial(color: color(0.1, 0.1, 0.4))], at: V3(0, 0, -3))
+        let soft = try texture(16, 16) { x, y in
+            let d = SIMD2(Float(x) - 7.5, Float(y) - 7.5)
+            return SIMD4(0.4 + Float(x) / 30, 0.7, 0.2 + Float(y) / 30, max(0, 1 - (d.x * d.x + d.y * d.y).squareRoot() / 9))
+        }
+        var leaf = PBR()
+        leaf.baseColor = .init(texture: .init(soft))
+        leaf.roughness = 0.6
+        leaf.opacityThreshold = 0.3
+        let square = MeshResource.generatePlane(width: 0.7, height: 0.7), clay = surface(color(0.85, 0.5, 0.3), roughness: 0.4)
+        let own = try ShaderPairs.material("fading") { $0.baseColor.tint = color(0.3, 0.4, 0.9) }
+        for (index, (material, opacity)) in ([(leaf, 1), (leaf, 0.6), (leaf, 0.8), (clay, 0.6), (leaf, 0.4), (own, 1), (own, 0.6), (clay, 0.8), (own, 0.3), (leaf, 0.6)] as [(any Material, Float)]).enumerated() {
+            let model = renderer.add(square, [material], at: V3(Float(index % 5) * 0.95 - 1.9, index < 5 ? 0.45 : -0.45, Float(index) * 0.1))
+            if opacity < 1 { model.components.set(OpacityComponent(opacity: opacity)) }
+        }
+    }
+
+    /// Something of which there is only a part casts as if it was all there,
+    /// and one of which there is none doesn't; and shadows on what fades.
+    static let fadedShadows = ParityScene(name: "faded-shadows", width: 256, height: 128) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0.5))
+        renderer.orthographic(from: V3(0, 7, 5), height: 3.4)
+        renderer.sun(from: V3(-2, 7, 2), lux: 1200, shadow: Shadow(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+        let floor = surface(color(0.8, 0.8, 0.75), roughness: 0.9), clay = surface(color(0.85, 0.5, 0.3), roughness: 0.6), tile = MeshResource.generateBox(width: 0.7, height: 0.1, depth: 0.7)
+        renderer.add(.generatePlane(width: 5, depth: 1.5), [floor], at: V3(0, 0, -0.9))
+        renderer.add(.generatePlane(width: 5, depth: 1.5), [floor], at: V3(0, 0, 0.9)).components.set(OpacityComponent(opacity: 0.5))
+        for (column, opacity) in [Float(0), 0.02, 0.5, 1].enumerated() {
+            for z in [Float(-0.8), 1] { renderer.add(tile, [clay], at: V3(Float(column) * 1.2 - 1.8, 0.6, z)).components.set(OpacityComponent(opacity: opacity)) }
+        }
+    }
 }

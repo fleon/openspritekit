@@ -25,9 +25,11 @@ public class RealityRenderer {
             for entity in Array(sequence) {
                 // One that is here already keeps its place.
                 if entity.renderer === renderer { continue }
-                entity.leaveHierarchy()
-                entity.renderer = renderer
-                renderer.roots.insert(entity, at: index)
+                entity.betweenScenes(to: renderer) {
+                    entity.leaveHierarchy()
+                    entity.renderer = renderer
+                    renderer.roots.insert(entity, at: Swift.min(index, renderer.roots.count))
+                }
                 index += 1
             }
         }
@@ -40,12 +42,17 @@ public class RealityRenderer {
 
         /// The last one takes its place, as on Apple.
         public mutating func remove(at index: Int) {
-            renderer.roots.swapAt(index, renderer.roots.count - 1)
-            renderer.roots.removeLast().renderer = nil
+            let root = renderer.roots[index]
+            root.betweenScenes(to: nil) { renderer.take(root) }
         }
 
         public mutating func removeAll() {
-            for index in indices.reversed() { remove(at: index) }
+            // The first, and the others from the last on, as Apple's.
+            let all = renderer.roots, gone = AnimationPlayer.isAnyPlaying ? AnimationPlayer.leave(all.prefix(1) + all.dropFirst().reversed(), renderer) : []
+            // With those that whoever heard of it has added.
+            for entity in renderer.roots { entity.renderer = nil }
+            renderer.roots = []
+            AnimationPlayer.finish(gone, in: renderer)
         }
 
         public mutating func replaceAll<S>(_ children: S) where S: Sequence, S.Element: Entity {
@@ -116,6 +123,16 @@ public class RealityRenderer {
     }
 
     fileprivate(set) var roots: [Entity] = []
+
+    @MainActor fileprivate func takeRoot(at index: Int) {
+        roots.swapAt(index, roots.count - 1)
+        roots.removeLast().renderer = nil
+    }
+
+    @MainActor func take(_ root: Entity) {
+        if let index = roots.firstIndex(where: { $0 === root }) { takeRoot(at: index) }
+    }
+
     /// The camera last drawn from, which goes on being used while there is
     /// no other, as Apple's does.
     private var lastCamera: Entity?

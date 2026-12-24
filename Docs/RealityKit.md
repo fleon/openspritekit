@@ -29,14 +29,14 @@ public SDK interfaces and headers, published papers, and those measurements.
 | First | Soon after | Not planned |
 |---|---|---|
 | `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
-| `ModelComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | `PerspectiveCameraComponent`, picking | AR, anchors, `ARView`, `RealityView` |
-| `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers, transparency, `OpacityComponent` | Reality Composer files, USD loading |
+| `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | Picking | AR, anchors, `ARView`, `RealityView` |
+| `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `PointLightComponent`, `SpotLightComponent` | Shader graph materials |
 | `DirectionalLightComponent` and `Shadow` (`.fixed` and `.automatic`) | `EnvironmentResource` | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
 | `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
-| `SampledAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `AnimationEvents` | `FromToByAnimation`, `move(to:relativeTo:duration:)` | |
-| `OrthographicCameraComponent`, `RealityRenderer` | | |
+| `SampledAnimation`, `FromToByAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `move(to:relativeTo:duration:timingFunction:)`, `AnimationEvents` | | |
+| `OrthographicCameraComponent`, `PerspectiveCameraComponent`, `RealityRenderer` | | |
 
 Models arrive through `LowLevelMesh` and `MeshResource.Contents`, both of which
 take plain arrays: a game brings its own file format, or shares one through
@@ -339,11 +339,22 @@ its own x and y, which under an unevenly scaled parent isn't along its z.
   several kinds its sort shuffles those of one kind. The port keeps up to 24 in
   order, and of more it moves together what shares a mesh and a material.
   Don't rely on either: move one surface off the other.
-- **A renderer's root** that is removed is replaced by the last one.
+- **A renderer's root** that is removed is replaced by the last one. Its
+  `removeFromParent()` takes it out of the renderer.
 - **What is seen through** comes after everything else, the farthest first, by
-  the middle of its box along the view. Of the plain materials only
-  `SimpleMaterial` heeds its colour's alpha, which multiplies the colour before
-  it is lit: what the surface reflects doesn't fade.
+  how far the middle of its box is from the camera, even an orthographic one:
+  of two wide sheets the one whose middle is off to the side counts as further.
+  Of the plain materials only `SimpleMaterial` heeds its colour's alpha, which
+  multiplies the colour before it is lit: what the surface reflects doesn't fade.
+- **An `OpacityComponent`** makes all under its entity see-through as one thing:
+  of what is solid in it only the nearest shows, and through that whatever is
+  behind them all. Its highlights fade with it. Opacities multiply down the
+  hierarchy, and each entity with one of its own is a thing by itself. It is
+  drawn among what is seen through, by the middle of the box around all of it.
+  A shader of the game's own that sets an opacity on something opaque, which
+  otherwise shows the background through, then shows what is behind it too.
+  Its shadow doesn't fade, until an opacity of 0 takes both away. What fades is
+  drawn twice, first for its depth.
 - **Tone mapping** runs once a pixel's samples are resolved, on what was
   drawn there, and the result goes over the background, which is never tone
   mapped. `UnlitMaterial(applyPostProcessToneMap: false)` draws the *inverse*
@@ -543,7 +554,8 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
 `AnimationResource.generate(with:)`. They move in `RealityRenderer.update`.
 
 - **Say what it moves:** with no `bindTarget` a clip plays, tells its events and
-  moves nothing. `.transform` and `.jointTransforms` are the two there are here.
+  moves nothing. There are `.transform`, `.jointTransforms` and `.opacity` (of
+  `Float`s) here.
 - **Its length** is its frames times `frameInterval`, so the last frame is held
   for an interval of its own. A walk that is to repeat smoothly ends on a frame
   like its first, and is trimmed there or has that hitch.
@@ -560,8 +572,30 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   whatever their layer, unless it is played with a `blendLayerOffset` other than
   0 (or the handoff `.compose`): then it lies over them, by its `blendFactor`.
   `stop(blendOutDuration:)` lets those beneath come back.
+- **`FromToByAnimation`** goes from one value to another by an
+  `AnimationTimingFunction`. With no `from` it starts at what is beneath it: where
+  the entity is, or where a clip in a lower layer has it by then. With only `to`
+  and `by`, it starts `by` before `to`.
+- **`move(to:relativeTo:duration:)`** sets the entity's own transform to the
+  target on the next update, and shows it getting there. So `stop()` jumps to the
+  target, as does taking the entity out of its scene; a transform set meanwhile
+  moves the target, and only shows on the next update, so of two properties set
+  one after the other only the second counts: set `transform` once. In no scene
+  a move does nothing at all.
+- **Don't fade a move out, nor move an entity while a clip moves it.** After
+  `stop(blendOutDuration:)` on a move, or a move begun during a clip that moves
+  the same entity, Apple's leaves the entity where it is seen: its transform can
+  be set, but doesn't show until the entity is told to move again. The port does
+  the same, so that it is found on either side.
+- **A `speed` below 0** on a controller plays a clip from its end: at −0.25 s it is
+  a quarter of a second before that, and it is over at its start.
 - **Two that overlap in an `AnimationGroup`** and move the same thing fade from
   one to the other over the time they share.
+- **Taken out of its scene as a clip completes,** an entity plays that clip again
+  when it is back, unless it is told to `stopAllAnimations()` as it goes.
+- **Taking an entity away tells of its clips' end first,** and of those under it,
+  while it is still in its place: put it back from there and nothing happens, as
+  it hasn't left yet. Do that a frame later.
 - **Disabling an entity,** or taking it out of the scene, starts its clips again
   from 0 when it is back. A paused one is lost when its entity is taken out.
   One paused while its entity is in no scene, `startsPaused` too, plays once it is
@@ -796,7 +830,8 @@ Each step draws something, and has its parity scenes and its tests:
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
 9. Skeletons, clips and blending. *Built.*
-10. Picking, perspective, point lights, transparency, the rest of the subset.
+10. Point and spot lights, picking, the rest of the subset. *Perspective,
+    transparency, opacity and moves are built.*
 11. `PlatformReality` and the shader pair checker.
 
 ## Not matched
@@ -836,10 +871,18 @@ Each step draws something, and has its parity scenes and its tests:
   overlap and are blended in part come out otherwise in some cases.
 - **Told to fade out while its entity is disabled,** a clip hangs on Apple: it
   never moves nor ends again. Here it fades and ends.
-- **A controller's `speed` below 0** is only roughly as Apple's.
-- **Not there yet, of animation:** `FromToByAnimation`, `OrbitAnimation`,
-  `BlendTreeAnimation`, moving an entity over time (`move(to:…duration:)`),
-  clips of opacity or parameters, `AnimationLibraryComponent` and `store(in:)`,
+- **Turned round halfway:** a clip whose controller's `speed` is set below 0 and
+  back, or that fades then, may tell its start or a loop a frame off, and one
+  with an offset may be a frame off itself.
+- **An eased clip with both a trim and an offset** is eased a little otherwise.
+- **As a clip is heard to have ended,** what other clips move may still be where it
+  was a frame before; on Apple all are in this frame's place by then.
+- **Moved within the scene and played on as what it was under leaves,** by who
+  hears of that, an entity hangs on the new clip's first frame on Apple. Here it
+  plays.
+- **A root's `parent`** is nil; on Apple it is an anchor of the renderer's.
+- **Not there yet, of animation:** `OrbitAnimation`, `BlendTreeAnimation`, clips
+  of parameters, `AnimationLibraryComponent` and `store(in:)`,
   playing on another clock (`clock:`) or without moving the entity
   (`separateAnimatedValue:`), the handoff `.stop`, `AnimationGroup.additive`,
   events of components (`componentType:`), and `SceneEvents`.

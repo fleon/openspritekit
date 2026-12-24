@@ -34,15 +34,29 @@ import SpriteKitShim
         public var instances: LowLevelInstanceData?
         let drawn: DrawnSurface
         public var surface: SurfaceDescription { drawn.description }
-        /// How far along the camera's view the middle of its box is, for
-        /// sorting.
+        /// How far along the camera's view the middle of its box is, or for
+        /// what is seen through how far from the camera, for sorting.
         public var depth: Float
+        /// Into `fades`, or -1.
+        public var fade = -1
         /// Where its joints begin in the frame's, or -1.
         package var pose = -1
         /// Which values a posed one's shader reads its posed place for.
         package var lacks: LackingValues = []
         /// Copies counted.
         package var indexCount: Int { part.indexCount * (instances?.drawnCount ?? 1) }
+    }
+
+    /// All that one `OpacityComponent` makes see-through. Its draws come one
+    /// after another.
+    public struct Fade {
+        /// How much of it there is, over 0 and under 1.
+        public var opacity: Float
+        /// Those of its draws whose materials aren't seen through themselves:
+        /// of these only the nearest shows, through which whatever is behind
+        /// them all does.
+        public var solid = 0..<0
+        fileprivate var box = BoundingBox.empty
     }
 
     /// How many indices its draws read, copies counted.
@@ -101,6 +115,7 @@ import SpriteKitShim
     /// four numbers, one after another.
     package var joints: [SIMD4<Float>] = []
     public var draws: [Draw] = []
+    public var fades: [Fade] = []
     /// Runs of draws, in order, that differ in their placements alone, so that
     /// the GPU can be asked for each run at once: asking is what costs a phone
     /// most (`Docs/RealityKit.md`, "Speed on phones").
@@ -181,7 +196,7 @@ import SpriteKitShim
             // The first shadow since the last frame: once more, with an eye to
             // what casts it.
             isGathering = true
-            (lights, placements, joints, draws, lamps) = ([], [], [], [], [])
+            (lights, placements, joints, draws, fades, lamps) = ([], [], [], [], [], [])
             for root in roots { add(root, at: .identity, view) }
         }
         hasShadowLights = !lamps.isEmpty
@@ -223,13 +238,29 @@ import SpriteKitShim
         let forward: SIMD3<Float>
     }
 
-    private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View) {
+    /// How much there is of what is under an `OpacityComponent`.
+    private struct Opacity {
+        /// All of those above it multiplied, and Apple keeps none in bounds.
+        var part: Float
+        /// Into `fades`, or -1.
+        var fade = -1
+    }
+
+    private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View, _ opacity: Opacity? = nil) {
         guard entity.isEnabled else { return }
+        var opacity = opacity
+        if let own = entity.opacityComponent?.opacity {
+            opacity = Opacity(part: (opacity?.part ?? 1) * own)
+            if let part = opacity?.part, part > 0, part < 1 {
+                opacity?.fade = fades.count
+                fades.append(Fade(opacity: part))
+            }
+        }
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
         // Most carry a model and no more.
         guard entity.hasOtherComponents else {
-            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view) }
-            for child in entity.childEntities { add(child, at: world, view) }
+            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view, opacity) }
+            for child in entity.childEntities { add(child, at: world, view, opacity) }
             return
         }
         if let light = entity.components[DirectionalLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
@@ -239,12 +270,15 @@ import SpriteKitShim
             lights.append(DirectionalLight(direction: back, color: SIMD4(linear: light.color).xyz * (light.intensity / 683)))
         }
         if let model = entity.modelComponent {
-            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view)
+            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity)
         }
-        for child in entity.childEntities { add(child, at: world, view) }
+        for child in entity.childEntities { add(child, at: world, view, opacity) }
     }
 
-    private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View) {
+    private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View, _ opacity: Opacity?) {
+        // It casts as if it was all there, unless there is nothing of it.
+        if let part = opacity?.part, !(part > 0) { return }
+        let fade = opacity?.fade ?? -1
         let mesh = model.mesh.storage, surfaces = model.surfaces
         var placement: Int?, isTurned = false
         /// Where its joints are among the frame's, once a part needs them.
@@ -300,6 +334,7 @@ import SpriteKitShim
                 bounds.max += SIMD3(repeating: model.boundsMargin)
             }
             let placed = bounds.transformed(by: world)
+            if fade >= 0, !isAnywhere, !isHidden { fades[fade].box.formUnion(placed) }
             let isSeen = !isHidden && (isAnywhere || view.frustum.mayShow(placed))
             let mayCast = casts && surface.castsShadow
             guard isSeen || mayCast, !surface.isGone else { continue }
@@ -324,10 +359,10 @@ import SpriteKitShim
                 ))
             }
             guard isSeen else { continue }
-            let depth = dot(placed.center - view.eye, view.forward)
+            let away = placed.center - view.eye, depth = surface.isBlended ? length(away) : dot(away, view.forward)
             // A place that isn't a number would leave the others unsorted.
             draws.append(Draw(
-                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, pose: pose, lacks: lacks
+                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, pose: pose, lacks: lacks
             ))
         }
     }
@@ -365,7 +400,8 @@ import SpriteKitShim
     /// scene the rest are sorted between such: alike ones together, to be one
     /// batch, and the nearest first among them, for what is hidden to cost
     /// little. Those that differ stay in order of the first of each. What is
-    /// seen through comes last, the farthest first.
+    /// seen through comes last, the farthest first, and all that fades as one
+    /// stays together.
     private mutating func sort() {
         struct Group {
             /// The first draw of any with its shader and textures, then with
@@ -402,12 +438,16 @@ import SpriteKitShim
             leads.removeAll(keepingCapacity: true)
         }
         var kinds = [[Int]](repeating: [], count: SurfaceDescription.drawnKinds), seenThrough: [Int] = []
+        // Of each fade, those that are solid and those that aren't.
+        var faded = [(solid: [Int], rest: [Int])](repeating: ([], []), count: fades.count)
         for index in draws.indices {
-            if draws[index].drawn.isBlended { seenThrough.append(index) } else { kinds[draws[index].drawn.kind].append(index) }
+            if draws[index].fade >= 0 {
+                if draws[index].drawn.isBlended { faded[draws[index].fade].rest.append(index) } else { faded[draws[index].fade].solid.append(index) }
+            } else if draws[index].drawn.isBlended { seenThrough.append(index) } else { kinds[draws[index].drawn.kind].append(index) }
         }
         let isLarge = draws.count > Self.inOrder
         if isLarge { looks = draws.map(Look.init) }
-        for kind in kinds {
+        func lineUp(_ kind: some Sequence<Int>) {
             for index in kind {
                 if isLarge, draws[index].drawn.usesDepth {
                     add(index)
@@ -418,7 +458,31 @@ import SpriteKitShim
             }
             endRun()
         }
-        order += seenThrough.sorted { draws[$0].depth != draws[$1].depth ? draws[$0].depth > draws[$1].depth : $0 < $1 }
+        for kind in kinds { lineUp(kind) }
+        func farthestFirst(_ some: [Int]) -> [Int] { some.sorted { draws[$0].depth != draws[$1].depth ? draws[$0].depth > draws[$1].depth : $0 < $1 } }
+        guard !fades.isEmpty else {
+            order += farthestFirst(seenThrough)
+            draws = order.map { draws[$0] }
+            return
+        }
+        var all = seenThrough.map { (depth: draws[$0].depth, index: $0, fade: -1) }
+        for (fade, some) in faded.enumerated() {
+            guard let first = [some.solid.first, some.rest.first].compactMap({ $0 }).min() else { continue }
+            let depth = length(fades[fade].box.center - cameraPosition)
+            all.append((depth.isFinite ? depth : 0, first, fade))
+        }
+        for one in all.sorted(by: { $0.depth != $1.depth ? $0.depth > $1.depth : $0.index < $1.index }) {
+            guard one.fade >= 0 else { order.append(one.index); continue }
+            var solid = faded[one.fade].solid.sorted { (draws[$0].drawn.kind, $0) < (draws[$1].drawn.kind, $1) }[...]
+            let start = order.count
+            while let first = solid.first {
+                let kind = solid.prefix { draws[$0].drawn.kind == draws[first].drawn.kind }
+                lineUp(kind)
+                solid = solid.dropFirst(kind.count)
+            }
+            fades[one.fade].solid = start..<order.count
+            order += farthestFirst(faded[one.fade].rest)
+        }
         draws = order.map { draws[$0] }
     }
 
@@ -437,7 +501,7 @@ extension RealityFrame.Draw {
     /// Whether it is the other but for its place. One with instances is a run
     /// by itself.
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && drawn == other.drawn
+        instances == nil && other.instances == nil && fade == other.fade && mesh === other.mesh && part.isAlike(other.part) && drawn == other.drawn
     }
 }
 

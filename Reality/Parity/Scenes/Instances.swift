@@ -10,7 +10,7 @@ import simd
 
 private typealias Shadow = DirectionalLightComponent.Shadow
 
-@MainActor private func placed(_ places: [Transform], capacity: Int? = nil) throws -> LowLevelInstanceData {
+@MainActor func placed(_ places: [Transform], capacity: Int? = nil) throws -> LowLevelInstanceData {
     let data = try LowLevelInstanceData(instanceCount: places.count, instanceCapacity: capacity ?? places.count)
     data.withMutableTransforms { transforms in for (index, place) in places.enumerated() { transforms[index] = place.matrix } }
     return data

@@ -5,7 +5,7 @@ import Testing
 struct ClipTests {
     /// Runs in which Apple's does what the port leaves alone
     /// (`Docs/RealityKit.md`, "Not matched").
-    private static let odd: Set<String> = ["grouped 8", "viewed 1", "faded while disabled"]
+    private static let odd: Set<String> = ["grouped 8", "viewed 1", "faded while disabled", "backwards 1", "backwards 2", "backwards 5", "backwards 14"]
 
     /// Clips stepped through, against Apple's numbers for the same steps.
     @Test func matchApple() throws {
@@ -119,6 +119,127 @@ struct ClipTests {
         entity = nil
         try renderer.update(0.1)
         #expect(ended == 1)
+    }
+
+    /// Two that are played on, under one root, and what is to be done as the
+    /// first is heard to have ended.
+    private final class Pair {
+        let renderer: RealityRenderer, parent = Entity(), other = Entity()
+        var first: Entity? = Entity(), second: Entity? = Entity()
+        var told: [EventSubscription] = [], ended: [String] = []
+
+        init(_ act: @escaping @MainActor (Pair) -> Void) throws {
+            renderer = try RealityRenderer()
+            for entity in [parent, other] { renderer.entities.append(entity) }
+            let clip = try AnimationResource.generate(with: SampledAnimation<Transform>(frames: (0..<3).map { Transform(translation: V3(Float($0), 0, 0)) }, frameInterval: 0.1, bindTarget: .transform))
+            for (entity, name) in [(first, "first"), (second, "second")] {
+                guard let entity else { continue }
+                entity.name = name
+                parent.addChild(entity)
+                entity.playAnimation(name == "first" ? clip : clip.repeat())
+            }
+            told.append(renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { [weak self] event in
+                guard let self else { return }
+                let name = event.playbackController.entity?.name ?? "gone"
+                ended.append(name)
+                if name == "first" { act(self) }
+            })
+            try renderer.update(0.1)
+        }
+
+        deinit { for each in told { each.cancel() } }
+    }
+
+    /// As on Apple, all under it are heard of first, and it leaves after.
+    @Test func whatLeavesIsHeardOfWhereItWas() throws {
+        // Put back in its place while it is there still: that does nothing.
+        let back = try Pair { $0.renderer.entities.append($0.parent) }
+        back.renderer.entities.remove(back.parent)
+        #expect(back.ended == ["first", "second"])
+        #expect(back.renderer.entities.count == 1)
+        // What was put somewhere else before its turn has ended for good.
+        let moved = try Pair { pair in pair.second.map { pair.other.addChild($0) } }
+        moved.renderer.entities.remove(moved.parent)
+        for _ in 0..<3 { try moved.renderer.update(0.1) }
+        #expect(moved.ended == ["first", "second"])
+        #expect(moved.second?.parent === moved.other)
+        // Taken away one by one, it has only moved.
+        let children = try Pair { pair in pair.second.map { pair.other.addChild($0) } }
+        children.parent.children.removeAll()
+        #expect(children.ended == ["first"])
+        #expect(children.second?.parent === children.other)
+        // What is added meanwhile goes too.
+        let added = try Pair { $0.renderer.entities.append(Entity()) }
+        added.renderer.entities.removeAll()
+        #expect(added.renderer.entities.isEmpty)
+        #expect(added.ended == ["first", "second"])
+    }
+
+    /// Children before what they are under. Of all there are the first root,
+    /// and then from the last on.
+    @Test func whoIsHeardOfFirst() throws {
+        let renderer = try RealityRenderer(), clip = try AnimationResource.generate(with: SampledAnimation<Transform>(frames: [Transform()], frameInterval: 1, bindTarget: .transform)).repeat()
+        func grow(_ name: String, _ children: [Entity] = []) -> Entity {
+            let entity = Entity()
+            entity.name = name
+            for child in children { entity.addChild(child) }
+            return entity
+        }
+        let below = grow("below"), all = [grow("0", [grow("a", [below]), grow("b")]), grow("1"), grow("2"), grow("3")]
+        var ended: [String] = []
+        let told = renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { event in
+            ended.append(event.playbackController.entity?.name ?? "")
+            // Out of a root still to come: heard of all the same.
+            if ended.count == 1 { all[1].addChild(all[2]) }
+        }
+        defer { told.cancel() }
+        renderer.entities.append(contentsOf: all)
+        for name in ["0", "a", "below", "b", "1", "2", "3"] { all.lazy.compactMap { $0.findEntity(named: name) }.first?.playAnimation(clip) }
+        try renderer.update(0.1)
+        renderer.entities.removeAll()
+        #expect(ended == ["below", "a", "b", "0", "3", "2", "1"])
+        #expect(renderer.entities.isEmpty)
+    }
+
+    /// Where it is to be is worked out before its clips are heard of. It is put
+    /// there after, or before if that is under another.
+    @Test func whatKeepsItsPlaceAsItLeaves() throws {
+        for isUnderAnother in [false, true] {
+            let pair = try Pair { $0.first?.position.x = 7 }, outside = Entity()
+            pair.parent.position.x = 10
+            outside.position.x = 1000
+            if isUnderAnother { pair.first.map { outside.addChild($0, preservingWorldTransform: true) } } else { pair.first?.removeFromParent(preservingWorldTransform: true) }
+            #expect(pair.ended == ["first"])
+            #expect(pair.first?.position.x == (isUnderAnother ? 7 : 10))
+        }
+    }
+
+    /// Heard of even if whoever hears of another lets go of it.
+    @Test func whatIsLetGoMeanwhileIsHeardOf() throws {
+        let pair = try Pair { $0.second?.removeFromParent(); $0.second = nil }
+        pair.renderer.entities.remove(pair.parent)
+        #expect(pair.ended == ["first", "second"])
+        let alone = try Pair { _ in }
+        let done = alone.renderer.subscribe(to: AnimationEvents.PlaybackCompleted.self) { event in event.playbackController.entity?.removeFromParent() }
+        defer { done.cancel() }
+        alone.first = nil
+        for _ in 0..<5 { try alone.renderer.update(0.1) }
+        #expect(alone.ended == ["gone"])
+    }
+
+    /// Played from a handler on one that has left, a clip waits.
+    @Test func whatIsPlayedOnOneThatIsAwayWaits() throws {
+        let clip = try AnimationResource.generate(with: SampledAnimation<Transform>(frames: [Transform](repeating: Transform(translation: V3(9, 0, 0)), count: 3), frameInterval: 0.1, bindTarget: .transform))
+        let pair = try Pair { $0.second?.playAnimation(clip) }
+        pair.second?.stopAllAnimations()
+        try pair.renderer.update(0.1)
+        pair.second?.removeFromParent()
+        for _ in 0..<5 { try pair.renderer.update(0.1) }
+        #expect(pair.ended == ["second", "first"])
+        #expect(pair.second?.position.x != 9)
+        pair.second.map { pair.other.addChild($0) }
+        try pair.renderer.update(0.1)
+        #expect(pair.second?.position.x == 9)
     }
 
     @Test func aRendererThatIsGoneIsLeft() throws {

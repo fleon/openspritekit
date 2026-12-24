@@ -50,6 +50,8 @@ typedef struct __GLsync *GLsync;
 #define GL_ONE 1
 #define GL_ONE_MINUS_SRC_ALPHA 0x0303
 #define GL_FUNC_ADD 0x8006
+#define GL_CONSTANT_ALPHA 0x8003
+#define GL_ONE_MINUS_CONSTANT_ALPHA 0x8004
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_ELEMENT_ARRAY_BUFFER 0x8893
 #define GL_STREAM_DRAW 0x88E0
@@ -141,6 +143,7 @@ typedef struct __GLsync *GLsync;
     F(void, glBindFramebuffer, (GLenum target, GLuint framebuffer), (target, framebuffer)) \
     F(void, glBindRenderbuffer, (GLenum target, GLuint renderbuffer), (target, renderbuffer)) \
     F(void, glBindTexture, (GLenum target, GLuint texture), (target, texture)) \
+    F(void, glBlendColor, (GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha), (red, green, blue, alpha)) \
     F(void, glBlendEquation, (GLenum mode), (mode)) \
     F(void, glBlendFunc, (GLenum sfactor, GLenum dfactor), (sfactor, dfactor)) \
     F(void, glBlendFuncSeparate, (GLenum sfactorRGB, GLenum dfactorRGB, GLenum sfactorAlpha, GLenum dfactorAlpha), (sfactorRGB, dfactorRGB, sfactorAlpha, dfactorAlpha)) \
@@ -194,6 +197,7 @@ typedef struct __GLsync *GLsync;
     F(void, glTexImage2D, (GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels), (target, level, internalformat, width, height, border, format, type, pixels)) \
     F(void, glTexParameteri, (GLenum target, GLenum pname, GLint param), (target, pname, param)) \
     F(void, glTexSubImage2D, (GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels), (target, level, xoffset, yoffset, width, height, format, type, pixels)) \
+    F(void, glUniform1f, (GLint location, GLfloat v0), (location, v0)) \
     F(void, glUniform1i, (GLint location, GLint v0), (location, v0)) \
     F(void, glUniform2i, (GLint location, GLint v0, GLint v1), (location, v0, v1)) \
     F(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3), (location, v0, v1, v2, v3)) \

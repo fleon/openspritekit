@@ -35,6 +35,7 @@ import SpriteKitShim
     nonisolated(unsafe) fileprivate(set) var childEntities: [Entity] = []
     var localTransform: Transform? = Transform()
     var modelComponent: ModelComponent? { didSet { fitPose() } }
+    var opacityComponent: OpacityComponent?
     /// Only for one that has, or had, a mesh with skeletons.
     var pose: EntityPose?
     /// Only for one that is, or was, animated.
@@ -98,6 +99,7 @@ import SpriteKitShim
         copy.isEnabled = isEnabled
         copy.localTransform = localTransform
         copy.modelComponent = modelComponent
+        copy.opacityComponent = opacityComponent
         fetchPoses()
         copy.otherComponents = otherComponents
         copy.copyPose(of: self)
@@ -144,6 +146,7 @@ extension Entity {
             get {
                 if T.self == Transform.self { return entity.localTransform as! T? }
                 if T.self == ModelComponent.self { return entity.modelComponent as! T? }
+                if T.self == OpacityComponent.self { return entity.opacityComponent as! T? }
                 if T.self == SkeletalPosesComponent.self { return entity.heldPoses as! T? }
                 return entity.otherComponents[ObjectIdentifier(T.self)] as! T?
             }
@@ -156,6 +159,7 @@ extension Entity {
             get {
                 if componentType == Transform.self { return entity.localTransform }
                 if componentType == ModelComponent.self { return entity.modelComponent }
+                if componentType == OpacityComponent.self { return entity.opacityComponent }
                 if componentType == SkeletalPosesComponent.self { return entity.heldPoses }
                 return entity.otherComponents[ObjectIdentifier(componentType)]
             }
@@ -166,9 +170,11 @@ extension Entity {
 
         public func set<T: Component>(_ component: T) {
             if let transform = component as? Transform {
-                entity.localTransform = transform
+                entity.transform = transform
             } else if let model = component as? ModelComponent {
                 entity.modelComponent = model
+            } else if let opacity = component as? OpacityComponent {
+                entity.opacityComponent = OpacityComponent(opacity: Swift.min(Swift.max(opacity.opacity, 0), 1))
             } else if let poses = component as? SkeletalPosesComponent {
                 entity.take(poses)
             } else {
@@ -189,6 +195,8 @@ extension Entity {
                 entity.localTransform = nil
             } else if componentType == ModelComponent.self {
                 entity.modelComponent = nil
+            } else if componentType == OpacityComponent.self {
+                entity.opacityComponent = nil
             } else if componentType == SkeletalPosesComponent.self {
                 entity.leavePose()
             } else {
@@ -200,6 +208,7 @@ extension Entity {
             entity.leavePose()
             entity.localTransform = nil
             entity.modelComponent = nil
+            entity.opacityComponent = nil
             entity.otherComponents = [:]
         }
 
@@ -211,6 +220,7 @@ extension Entity {
             var all: [any Component] = []
             if let transform = entity.localTransform { all.append(transform) }
             if let model = entity.modelComponent { all.append(model) }
+            if let opacity = entity.opacityComponent { all.append(opacity) }
             all.append(contentsOf: entity.otherComponents.values)
             return all
         }
@@ -254,35 +264,64 @@ extension HasHierarchy {
     }
 
     public func removeFromParent(preservingWorldTransform: Bool = false) {
-        guard let parent = parentEntity else { return }
-        if preservingWorldTransform { transform = Transform(matrix: transformMatrix(relativeTo: nil)) }
-        // Cleared first: the array may hold the last reference to it.
-        parentEntity = nil
-        parent.childEntities.removeAll { $0 === self }
+        // A renderer's root comes out of the renderer, as on Apple.
+        guard parentEntity != nil || renderer != nil else { return }
+        let world = preservingWorldTransform ? transformMatrix(relativeTo: nil) : nil
+        let (parent, holder) = (parentEntity, renderer)
+        var hasLeft = false
+        betweenScenes(to: nil) {
+            // Who heard of its clips may have put it somewhere else.
+            guard parentEntity === parent, renderer === holder else { return }
+            leaveHierarchy()
+            hasLeft = true
+        }
+        if hasLeft, let world { transform = Transform(matrix: world) }
     }
 
-    /// Out of the parent or the renderer that has it.
+    /// Runs what takes it, and all under it, to a place in this renderer, or
+    /// in none. As on Apple, whoever listens hears of its clips' end while it
+    /// is where it was.
+    func betweenScenes(to next: RealityRenderer?, _ change: () -> Void) {
+        guard AnimationPlayer.isAnyPlaying else { return change() }
+        let before = root.renderer
+        guard next !== before else { return change() }
+        let gone = before.map { AnimationPlayer.leave([self], $0) } ?? []
+        change()
+        AnimationPlayer.settle(self, gone, from: before)
+    }
+
+    /// Out of the parent or the renderer that has it, on its way to another.
     func leaveHierarchy() {
-        removeFromParent()
-        if let renderer {
-            var roots = renderer.entities
-            roots.remove(self)
+        if let parent = parentEntity {
+            // Cleared first: the array may hold the last reference to it.
+            parentEntity = nil
+            parent.childEntities.removeAll { $0 === self }
         }
+        renderer?.take(self)
+    }
+
+    private func isUnder(_ entity: Entity) -> Bool {
+        var above: Entity? = self
+        while let each = above {
+            if each === entity { return true }
+            above = each.parentEntity
+        }
+        return false
     }
 
     fileprivate func insertChild(_ entity: Entity, at index: Int, preservingWorldTransform: Bool) {
-        var above: Entity? = self
-        while let each = above {
-            precondition(each !== entity, "an entity can't be its own descendant")
-            above = each.parentEntity
-        }
+        precondition(!isUnder(entity), "an entity can't be its own descendant")
         // One that is here already keeps its place.
         guard entity.parentEntity !== self else { return }
-        let world = preservingWorldTransform ? entity.transformMatrix(relativeTo: nil) : nil
-        entity.leaveHierarchy()
-        childEntities.insert(entity, at: min(index, childEntities.count))
-        entity.parentEntity = self
-        if let world { entity.setTransformMatrix(world, relativeTo: nil) }
+        // Set first, as on Apple: who hears of its clips finds it so.
+        if preservingWorldTransform { entity.transform = Transform(matrix: transformMatrix(relativeTo: nil).inverse * entity.transformMatrix(relativeTo: nil)) }
+        entity.betweenScenes(to: root.renderer) {
+            // Who heard of its clips may have put this under it.
+            guard !isUnder(entity) else { return }
+            entity.leaveHierarchy()
+            childEntities.insert(entity, at: min(index, childEntities.count))
+            entity.parentEntity = self
+        }
     }
 }
 
@@ -313,7 +352,8 @@ extension EntityCollection {
     }
 
     public mutating func removeAll(where shouldBeRemoved: (Entity) throws -> Bool) rethrows {
-        for index in Array(indices).reversed() where try shouldBeRemoved(self[index]) { remove(at: index) }
+        // Those who hear that its clips have ended may remove others.
+        for entity in try filter(shouldBeRemoved).reversed() { remove(entity) }
     }
 
     public mutating func replaceAll<S>(_ entities: S) where S: Sequence, S.Element: Entity {
@@ -362,7 +402,10 @@ extension Entity {
         }
 
         public func removeAll(keepCapacity: Bool = false, preservingWorldTransforms: Bool = false) {
-            for child in entity.childEntities { child.removeFromParent(preservingWorldTransform: preservingWorldTransforms) }
+            // Twice, as who hears of one's clips may put another back.
+            for _ in 0..<2 where !entity.childEntities.isEmpty {
+                for child in entity.childEntities { entity.removeChild(child, preservingWorldTransform: preservingWorldTransforms) }
+            }
         }
 
         public func replaceAll<S>(_ children: S, preservingWorldTransforms: Bool = false) where S: Sequence, S.Element: Entity {
