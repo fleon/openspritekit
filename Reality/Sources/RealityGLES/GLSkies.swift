@@ -23,6 +23,21 @@ final class GLSkies {
 
     func contextLost() { (table, framebuffer, bound) = (nil, nil, nil) }
 
+    /// What it takes to make what isn't there yet.
+    func programs(for frame: RealityFrame) -> [GLPrograms.Kind] {
+        var kinds: [GLPrograms.Kind] = []
+        for sky in frame.skies {
+            for resource in [sky.first, sky.second].compactMap({ $0 }) where held(resource)?.specular?.isLost ?? true {
+                switch resource.source {
+                case .sheet: kinds += [.skySource(isSheet: true), .skyBlur, .skyFall]
+                case .cube: kinds += [.skySource(isSheet: false), .skyBlur, .skyFall]
+                case .filtered: break
+                }
+            }
+        }
+        return kinds
+    }
+
     /// Makes what isn't there yet. Before any pass, which it would interrupt.
     func send(_ frame: RealityFrame, _ programs: GLPrograms, _ abilities: GLAbilities, emptyArray: GLObject?) throws {
         bound = nil

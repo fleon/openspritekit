@@ -42,6 +42,39 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// shader is short, the triangles cost more than they save.
     public var drawsDepthFirst = false
 
+    /// What isn't drawn into while a program it takes isn't there yet: that is
+    /// built beside the frames that follow. Whatever else is drawn meanwhile, as
+    /// by the game when a clip ends, waits for its own.
+    private var patient: RuntimeTexture?
+    /// Whether that is what is being drawn into.
+    private var holdsFrames = false
+    /// Whether it was left as it was.
+    private var isHolding = false
+
+    /// Does `work`, which draws into `output`, and answers whether all of it was
+    /// drawn, and what puts it on the screen is there too. If not, it can be
+    /// once `isReady`.
+    func drawIfReady(into output: RuntimeTexture, through effect: RealityPostEffect?, _ work: () throws -> Void) throws -> Bool {
+        prepare()
+        (patient, holdsFrames, isHolding) = (output, true, false)
+        defer { (patient, holdsFrames) = (nil, false) }
+        _ = try program(effect.map { .post($0.function) } ?? .present)
+        try work()
+        return !isHolding
+    }
+
+    /// Whether what a frame was left undrawn for is there by now.
+    func isReady() throws -> Bool {
+        prepare()
+        return try programs.areReady()
+    }
+
+    /// Goes on with what no frame waits for, a program at a time.
+    func buildAhead() { programs.buildAhead(abilities) }
+
+    /// Whether some of that is still to come.
+    package var isBuildingAhead: Bool { programs.isBuildingAhead }
+
     /// Whether any of the shadows of what stands still are kept.
     package var keepsShadows: Bool { shadows?.keepsSome ?? false }
 
@@ -72,6 +105,16 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         joints = nil
         textures.contextLost()
         skies.contextLost()
+        programs.contextLost()
+    }
+
+    /// Nil for one that the frame is left undrawn for. `isAlone` is what may be
+    /// sent with others like it in another frame, or without them.
+    private func program(_ kind: GLPrograms.Kind, isAlone: Bool = false) throws -> GLProgram? {
+        guard holdsFrames else { return try programs.program(kind) }
+        let program = try programs.ready(kind, isAlone: isAlone, abilities)
+        if program == nil { isHolding = true }
+        return program
     }
 
     /// Frees what it draws into, most of the memory it takes, while nothing
@@ -95,6 +138,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     // MARK: A frame
 
     public func draw(_ frame: RealityFrame, into texture: RuntimeTexture) throws {
+        holdsFrames = texture === patient
         prepare()
         GLObject.deleteDropped()
         frames += 1
@@ -120,8 +164,10 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
 
         // First, as it binds what it sends.
         textures.send(frame)
-        if !frame.skies.isEmpty { try skies.send(frame, programs, abilities, emptyArray: emptyArray) }
+        if !frame.skies.isEmpty, try skies.programs(for: frame).reduce(true, { try program($1) != nil && $0 }) { try skies.send(frame, programs, abilities, emptyArray: emptyArray) }
         setState()
+        let chosen = try choosePrograms(for: frame, hasSamples: shape.samples > 1, hasDepthFirst: first > 0)
+        if needsLayer { _ = try program(.composite(isToneMapped: frame.isToneMapped)) }
         let stride = send(frame, needsLayer: needsLayer)
         if !frame.joints.isEmpty {
             let held = joints ?? GLJoints()
@@ -129,6 +175,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             held.send(frame.joints)
         }
         try drawShadows(of: frame, stride: stride)
+        // Before anything of the last picture is gone.
+        guard !holdsFrames || !isHolding else { return }
         do {
             try target.begin(into: layer.object)
         } catch where target.resolvesInTiles {
@@ -143,7 +191,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let clear = needsLayer ? SIMD4<Float>(0, 0, 0, 1) : frame.background ?? SIMD4()
         glClearColor(clear.x, clear.y, clear.z, clear.w)
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT))
-        try draw(frame, stride: stride, needsLayer: needsLayer, hasSamples: shape.samples > 1, hasDepthFirst: first > 0)
+        try draw(frame, with: chosen, stride: stride, needsLayer: needsLayer, hasSamples: shape.samples > 1, hasDepthFirst: first > 0)
         target.end()
         if needsLayer { try composite(layer, over: frame.background, isToneMapped: frame.isToneMapped, into: output, at: view, height: texture.height) }
     }
@@ -200,7 +248,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
         glFrontFace(gl(GL_CCW))
-        try maps.draw(frame, with: { [programs] in try programs.program($0) }, joining: &joining) { [textures, abilities, drawBuffer] program, surface, block in
+        try maps.draw(frame, with: { [self] in try program($0, isAlone: $1) }, joining: &joining) { [textures, abilities, drawBuffer] program, surface, block in
             textures.bind(surface, for: program, abilities)
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(block * stride), GLsizeiptr(DrawBlock.size))
         }
@@ -214,12 +262,29 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glBindSampler(GLuint(unit), 0)
     }
 
+    /// What each run is drawn with. Fewer if some of it isn't there.
+    private func choosePrograms(for frame: RealityFrame, hasSamples: Bool, hasDepthFirst: Bool) throws -> [GLProgram] {
+        var lights = Self.lights(of: frame), chosen: [GLProgram] = []
+        chosen.reserveCapacity(frame.batches.count)
+        for batch in frame.batches {
+            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isAlone = draw.instances == nil, way = draw.mesh.way(isInstanced: !isAlone || batch.count > 1, pose: draw.pose, draw.lacks)
+            lights.skies = frame.countSkies(of: draw)
+            if let program = try program(kind(of: surface, isFaded: draw.fade >= 0 && frame.fades[draw.fade].opacity < 1, lights, hasSamples: hasSamples, way), isAlone: isAlone) { chosen.append(program) }
+            // And what `drawDepth` draws it with, if it does.
+            guard hasDepthFirst || draw.fade >= 0, !surface.isBlended || draw.fade >= 0 else { continue }
+            _ = try program(Self.hidesAll(surface) ? .depth(way) : kind(of: surface, isFaded: false, lights, hasSamples: hasSamples, way), isAlone: isAlone)
+        }
+        return chosen
+    }
+
+    private static func lights(of frame: RealityFrame) -> Shaders.Lights { Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights) }
+
     /// What isn't seen through leaves an alpha of 1, or none in a layer: there
     /// it is how much shows through (`Shaders.composite`).
-    private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
+    private func draw(_ frame: RealityFrame, with chosen: [GLProgram], stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         if hasDepthFirst { try drawDepth(of: frame, frame.batches.indices, stride: stride) }
-        var lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights)
+        let lights = Self.lights(of: frame)
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, mix = Mix.none, fade = -1
         for (index, batch) in frame.batches.enumerated() {
@@ -240,8 +305,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             // As Apple's: one that lets the background through is blended with
             // whatever is behind it, once it fades.
             let isBlended = surface.isBlended || part < 1 && surface.letsBackgroundThrough
-            lights.skies = frame.countSkies(of: draw)
-            let wanted = try programs.program(kind(of: surface, isFaded: part < 1, lights, hasSamples: hasSamples, way))
+            let wanted = chosen[index]
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
@@ -510,9 +574,10 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glFramebufferTexture2D(gl(GL_FRAMEBUFFER), gl(GL_COLOR_ATTACHMENT0), gl(GL_TEXTURE_2D), output.object.name, 0)
         let isWhole = view.x == 0 && view.y == 0 && view.width == output.width && view.height == output.height
         if isWhole, background != nil {
-            // Nothing there is kept, so a tiled GPU needn't read it back.
-            var color = [gl(GL_COLOR_ATTACHMENT0)]
-            glInvalidateFramebuffer(gl(GL_FRAMEBUFFER), 1, &color)
+            // Nothing there is kept, so a tiled GPU needn't read it back. Told
+            // so by glInvalidateFramebuffer, ANGLE's Metal then throws away what
+            // is drawn here too.
+            glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
         }
         if !isWhole { clear(output, around: view, alpha: isToneMapped ? 0 : 1) }
         glViewport(GLint(view.x), GLint(view.y), GLsizei(view.width), GLsizei(view.height))

@@ -13,6 +13,8 @@ final class GLShadows {
     private var drawn = [Drawn?](repeating: nil, count: RealityFrame.maximumShadows)
     /// Where the alike ones stand.
     private let places = GLObject(.buffer)
+    /// Whether the map being drawn has all its casters.
+    private var hasAll = true
     /// The frame it was last used in.
     var lastUsed = 0
 
@@ -70,8 +72,9 @@ final class GLShadows {
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
     /// `prepare` readies one its own shaders shape, of which `block` is the uniforms, and
-    /// `joining` is `GLMesh.bindOutline`'s.
-    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
+    /// `joining` is `GLMesh.bindOutline`'s. Without its program one is left out,
+    /// and the map drawn again next time.
+    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind, _ isAlone: Bool) throws -> GLProgram?, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<drawn.count { drawn[index] = nil }
         // One that couldn't be drawn may have been over where others are.
@@ -99,6 +102,7 @@ final class GLShadows {
                 held: shadow.casters.map(\.mesh) + shadow.casters.compactMap(\.instances) + shadow.casters.flatMap { $0.surface?.textures?.texels.map(\.storage) ?? [] }
             )
             if let last, last.projection == shadow.projection { now.follow(last, shifts: shifts) }
+            hasAll = true
             let pass = Pass(shadow: shadow, frame: frame, program: program, prepare: prepare, first: first)
             if now.keepsMore() {
                 now.isKept = now.ages.map { $0 >= Drawn.settled }
@@ -112,7 +116,7 @@ final class GLShadows {
                 stillMaps.copy(area, to: maps)
                 try draw(pass, now.isKept.map { !$0 }, into: maps.layers[area.layer], isOver: true, &joining)
             }
-            drawn[index] = now
+            if hasAll { drawn[index] = now }
         }
         if !drawn.contains(where: { !($0?.isKept.isEmpty ?? true) }) { stillMaps = nil }
         isDone = true
@@ -121,7 +125,7 @@ final class GLShadows {
     private struct Pass {
         var shadow: RealityFrame.Shadow
         var frame: RealityFrame
-        var program: (GLPrograms.Kind) throws -> GLProgram
+        var program: (GLPrograms.Kind, _ isAlone: Bool) throws -> GLProgram?
         var prepare: (GLProgram, SurfaceDescription, Int) -> Void
         /// Where the uniforms of those their own shaders shape begin.
         var first: Int
@@ -161,7 +165,11 @@ final class GLShadows {
             let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.surface == nil, way = caster.mesh.way(isInstanced: isInstanced, pose: caster.pose, caster.lacks)
             defer { if !isWhole { block += 1 } }
             guard !some.isEmpty else { continue }
-            let wanted = try pass.program(caster.surface.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way.placesOnly))
+            guard let wanted = try pass.program(caster.surface.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way.placesOnly), caster.instances == nil) else {
+                hasAll = false
+                if caster.instances == nil, batch.count > 1 { next += some.count }
+                continue
+            }
             if wanted !== current {
                 current = wanted
                 placement = -1

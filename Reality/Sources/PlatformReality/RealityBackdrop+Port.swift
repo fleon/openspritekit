@@ -7,7 +7,10 @@ extension RealityBackdrop {
     /// Draws every `RealityRenderer`: there is one context to draw in.
     private static let device = RealityGLRenderer()
 
-    public convenience init(_ renderer: RealityRenderer) { self.init(renderer, gl: Self.device) }
+    public convenience init(_ renderer: RealityRenderer) {
+        self.init(renderer, gl: Self.device)
+        buildsBeside = true
+    }
 
     /// Whether the depth of everything is drawn first, and then only what
     /// shows is shaded. It is worth it where much hides much else and shaders
