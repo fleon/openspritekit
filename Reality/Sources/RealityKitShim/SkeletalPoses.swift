@@ -151,7 +151,7 @@ extension Entity {
             heldPoses = nil
             return
         }
-        if heldPoses != nil, pose?.skin?.skin === skin { return }
+        if pose?.skin?.skin === skin, pose?.isUnread == true || heldPoses != nil { return }
         var new = pose ?? EntityPose(transforms: skin.rest)
         if new.isLeft {
             (new.transforms, new.drawn, new.isLeft) = (skin.rest, nil, false)
@@ -176,6 +176,7 @@ extension Entity {
     /// transform stay, a skeleton given no pose goes to rest, and no poses at
     /// all change nothing.
     func take(_ component: SkeletalPosesComponent) {
+        fetchPoses()
         guard var new = pose, let skin = new.skin?.skin else { return }
         // The arrays in it are then its own to change.
         pose = nil
@@ -207,6 +208,8 @@ extension Entity {
     /// The first skeleton's joints, moved by a clip. The component that says
     /// so is made when someone asks (`fetchPoses`): most never do.
     func animate(_ joints: [Transform]) {
+        // One that is held still is worked out once.
+        guard pose?.transforms[0] != joints else { return }
         pose?.transforms[0] = joints
         pose?.isStale = true
         pose?.isUnread = true
@@ -225,7 +228,7 @@ extension Entity {
             new.transforms = new.drawn.flatMap { EntityPose.fits($0, skin.rest) && $0.count == skin.rest.count ? $0 : nil } ?? skin.rest
             new.isStale = true
         }
-        (new.isLeft, new.isHeld) = (true, false)
+        (new.isLeft, new.isHeld, new.isUnread) = (true, false, false)
         pose = new
     }
 

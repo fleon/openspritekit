@@ -553,9 +553,9 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
 - **Pausing, resuming and `speed`** take hold after one more frame.
 - **By name:** `jointNames` picks the joints. Those the skeleton doesn't have are
   passed over, and those the clip doesn't name stay as they are.
-- **`transitionDuration`** fades a clip in over what was there, and the clips it
-  takes the place of play on until it is there whole. With none it takes over at
-  once.
+- **`transitionDuration`** fades a clip in from where the last one had got to:
+  that one ends there and then. Played with the handoff `.replace()`, those
+  before it go on beneath until it is there whole.
 - **Layers:** a clip ends the others on the entity that move the same thing,
   whatever their layer, unless it is played with a `blendLayerOffset` other than
   0 (or the handoff `.compose`): then it lies over them, by its `blendFactor`.
@@ -564,7 +564,10 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   one to the other over the time they share.
 - **Disabling an entity,** or taking it out of the scene, starts its clips again
   from 0 when it is back. A paused one is lost when its entity is taken out.
-  Another parent changes nothing, and a clone has no clips.
+  One that fades out goes on doing so while its entity is disabled. Another
+  parent changes nothing, and a clone has no clips.
+- **No time isn't none:** a `trimDuration` of 0, or `repeat(count: 0)`, plays as
+  if it wasn't there, so the latter never ends, though `duration` says 0.
 - **Name every joint, with all of its parts, in a clip that fades** or is
   blended: see "Not matched".
 
@@ -832,5 +835,7 @@ Each step draws something, and has its parity scenes and its tests:
 - **A controller's `speed` below 0** is only roughly as Apple's.
 - **Not there yet, of animation:** `FromToByAnimation`, `OrbitAnimation`,
   `BlendTreeAnimation`, moving an entity over time (`move(to:…duration:)`),
-  clips of opacity or parameters, `AnimationLibraryComponent`, playing on another
-  clock (`clock:`), and `SceneEvents`.
+  clips of opacity or parameters, `AnimationLibraryComponent` and `store(in:)`,
+  playing on another clock (`clock:`) or without moving the entity
+  (`separateAnimatedValue:`), the handoff `.stop`, `AnimationGroup.additive`,
+  events of components (`componentType:`), and `SceneEvents`.

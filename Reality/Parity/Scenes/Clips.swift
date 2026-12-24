@@ -96,6 +96,72 @@ import simd
                 if step == 7 { stage.renderer.entities.append(stage.entity) }
             }
         },
+        "let go": { stage in
+            var other: Entity? = Entity()
+            if let other {
+                stage.renderer.entities.append(other)
+                stage.played.append(other.playAnimation(try walk()))
+            }
+            try stage.steps(3)
+            if let other { stage.renderer.entities.remove(other) }
+            other = nil
+            try stage.steps(3)
+        },
+        "disabled as it fades": { stage in
+            stage.play(try walk())
+            try stage.steps(26) { step in
+                if step == 3 { stage.played[0].stop(blendOutDuration: 0.5) }
+                if step == 6 { stage.entity.isEnabled = false }
+                if step == 9 { stage.entity.isEnabled = true }
+            }
+        },
+        "disabled for long as it fades": { stage in
+            stage.play(try walk())
+            try stage.steps(26) { step in
+                if step == 3 { stage.played[0].stop(blendOutDuration: 0.25) }
+                if step == 5 { stage.entity.isEnabled = false }
+                if step == 14 { stage.entity.isEnabled = true }
+            }
+        },
+        "removed as it fades": { stage in
+            stage.play(try walk())
+            try stage.steps(26) { step in
+                if step == 3 { stage.played[0].stop(blendOutDuration: 0.5) }
+                if step == 6 { stage.renderer.entities.remove(stage.entity) }
+                if step == 9 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "filled and disabled": { stage in
+            stage.play(try walk(count: 3) { $0.fillMode = .forwards })
+            try stage.steps(26) { step in
+                if step == 9 { stage.entity.isEnabled = false }
+                if step == 11 { stage.entity.isEnabled = true }
+            }
+        },
+        "filled and removed": { stage in
+            stage.play(try walk(count: 3) { $0.fillMode = .forwards })
+            try stage.steps(26) { step in
+                if step == 9 { stage.renderer.entities.remove(stage.entity) }
+                if step == 11 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "repeated no times": { stage in
+            stage.play(try walk(count: 3).repeat(count: 0))
+            try stage.steps(20)
+        },
+        "for no time": { stage in
+            stage.play(try walk(count: 3) { $0.trimDuration = 0 })
+            try stage.steps(10)
+        },
+        "over and over for no time": { stage in
+            stage.play(try walk(count: 3) { ($0.trimDuration, $0.repeatMode) = (0, .autoReverse) })
+            try stage.steps(20)
+        },
+        "two before a frame": { stage in
+            stage.play(try walk())
+            stage.play(try walk(20))
+            try stage.steps(4)
+        },
         "elsewhere": { stage in
             stage.play(try walk())
             let parent = Entity()

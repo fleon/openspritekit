@@ -100,15 +100,12 @@ import SpriteKitShim
 
     public var isPaused: Bool { !isOver && !hasLeft && fade == nil && (isHeld || entity?.isActive != true) }
     public var isPlaying: Bool { !isOver && !hasLeft && fade == nil && !isPaused }
-    public var isStopped: Bool { isOver }
-    public var isComplete: Bool { isOver }
+    public var isStopped: Bool { isOver && entity != nil }
+    public var isComplete: Bool { isStopped }
     /// False once it is over and that has been told.
     public var isValid: Bool { state != .gone }
 
-    public var duration: TimeInterval {
-        guard let clip else { return 0 }
-        return clip.duration
-    }
+    public var duration: TimeInterval { clip?.givenDuration ?? 0 }
 
     /// Since it began, however often it has repeated.
     public var time: TimeInterval {
@@ -137,11 +134,16 @@ import SpriteKitShim
     /// Goes back to what is beneath it, over this many seconds.
     public func stop(blendOutDuration: TimeInterval) {
         guard !isOver else { return }
-        if blendOutDuration <= 0 { stop() } else if let fade { if cut == nil, fade.of != blendOutDuration { cut = .asked } } else {
+        if !(blendOutDuration > 0) { stop() } else if let fade { if cut == nil, fade.of != blendOutDuration { cut = .asked } } else {
             fade = (nil, blendOutDuration)
             // One that never was seen starts, even if it was to wait.
             if before == nil { isHeld = false }
         }
+    }
+
+    /// To its start, as if it hadn't been seen.
+    fileprivate func rewind() {
+        (now, before, isNew, hasBeenSeen, turns, clock, hasArrived, hasCompleted) = (0, nil, true, false, 0, 0, false, false)
     }
 
     fileprivate func give(up targets: Targets) {
@@ -239,6 +241,12 @@ extension Entity {
     init(_ entity: Entity) { self.entity = entity }
 
     func play(_ new: AnimationPlaybackController) {
+        // Out of a scene no frame comes to drop those that are over.
+        if clips.count >= 16, entity?.root.renderer == nil {
+            begin()
+            for clip in clips where clip.isOver && !clip.hasBeenSeen { forget(clip) }
+            clips.removeAll { $0.state == .gone }
+        }
         clips.append(new)
         if !isListed {
             isListed = true
@@ -272,11 +280,12 @@ extension Entity {
     static func update(_ renderer: RealityRenderer, by elapsed: TimeInterval) {
         guard !all.isEmpty else { return }
         for player in all { player.advance(renderer, by: elapsed) }
+        for player in all where player.entity == nil && (player.renderer == nil || player.renderer === renderer) { player.endAll() }
         // With those that were played since, by the game as it was told of one.
         for player in all { player.join(renderer) }
         for player in all where player.renderer === renderer { player.show(renderer) }
         all.removeAll { player in
-            player.isListed = !player.clips.isEmpty && player.entity != nil
+            player.isListed = !player.clips.isEmpty
             return !player.isListed
         }
     }
@@ -287,6 +296,7 @@ extension Entity {
             if self.renderer === renderer { leave(renderer) }
             return
         }
+        if let old = self.renderer, old !== renderer { leave(old) }
         self.renderer = renderer
         begin()
         let isEnabled = entity.isEnabledInHierarchy
@@ -294,9 +304,12 @@ extension Entity {
             if clip.state == .told { forget(clip) }
             guard let content = clip.clip else { continue }
             if clip.state == .left { clip.state = .waiting }
-            guard isEnabled else {
-                // It starts again when it is back.
-                if !clip.isHeld { (clip.now, clip.before, clip.isNew, clip.hasBeenSeen, clip.turns, clip.clock, clip.hasArrived) = (0, nil, true, false, 0, 0, false) }
+            // One that fades goes on with it. The others start again when it
+            // is back.
+            guard isEnabled || clip.fade != nil else {
+                if clip.isHeld { continue }
+                if clip.hasCompleted { clip.state = .waiting }
+                clip.rewind()
                 continue
             }
             let pace = clip.pace
@@ -366,12 +379,25 @@ extension Entity {
         (clip.state, clip.now, clip.clip) = (.gone, 0, nil)
     }
 
+    /// Its entity is no more.
+    private func endAll() {
+        for clip in clips {
+            let hadStarted = clip.state == .started
+            forget(clip)
+            if hadStarted { renderer?.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: nil) }
+        }
+        clips = []
+    }
+
     private func leave(_ renderer: RealityRenderer) {
         self.renderer = nil
         (baseTransform, baseJoints) = (nil, nil)
         for clip in clips {
             let hadStarted = clip.state == .started
-            if clip.isOver { forget(clip) } else if clip.isHeld { (clip.state, clip.now) = (.told, 0) } else { (clip.state, clip.now, clip.before, clip.isNew, clip.hasBeenSeen, clip.turns, clip.clock, clip.hasArrived) = (.left, 0, nil, true, false, 0, 0, false) }
+            if clip.isOver { forget(clip) } else if clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {
+                clip.state = .left
+                clip.rewind()
+            }
             if hadStarted, let entity { renderer.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: entity) }
         }
         clips.removeAll { $0.state == .gone }
@@ -394,13 +420,14 @@ extension Entity {
             case .stopped:
                 if wasSeen { end(clip, renderer) } else { forget(clip) }
             case .takenOver:
+                if !wasSeen, clip.clip?.hasBegun(by: 0) == true { renderer.tell(AnimationEvents.PlaybackStarted(playbackController: clip), of: entity) }
                 (clip.state, clip.now) = (.told, 0)
                 renderer.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), of: entity)
             default: break
             }
         }
         clips.removeAll { $0.state == .gone }
-        if clips.isEmpty { (baseTransform, baseJoints) = (nil, nil) }
+        if clips.isEmpty { (baseTransform, baseJoints, bindings) = (nil, nil, [:]) }
     }
 
     /// Part of a clip, as it is now.
@@ -472,7 +499,7 @@ extension Entity {
         let taken = pieces(of: .joints, taken: true), going = pieces(of: .joints, taken: false)
         guard taken != nil || going != nil else { (baseJoints, bindings) = (nil, [:]); return }
         guard let pose = entity.pose, !pose.isLeft, let names = pose.skin?.skin.names.first else { return }
-        if taken == nil, let bare = isBare(.joints) { baseJoints = bare ? [Transform](repeating: .identity, count: names.count) : nil }
+        if taken == nil, let bare = isBare(.joints) { (baseJoints, bindings) = (bare ? [Transform](repeating: .identity, count: names.count) : nil, [:]) }
         if baseJoints?.count != names.count { (baseJoints, bindings) = (pose.transforms[0], [:]) }
         guard var base = baseJoints else { return }
         if let taken, !taken.isEmpty {

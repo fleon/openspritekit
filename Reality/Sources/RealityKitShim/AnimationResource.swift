@@ -60,7 +60,10 @@ struct ClipTiming {
     /// The part of the source that is played.
     let first: TimeInterval
     let last: TimeInterval?
+    /// Nil for one of no time, too: Apple's plays it as if there was none.
     let trimDuration: TimeInterval?
+    /// Whether it says that it lasts no time all the same.
+    private let isNoTime: Bool
     let offset: TimeInterval
     let delay: TimeInterval
     let speed: TimeInterval
@@ -69,7 +72,8 @@ struct ClipTiming {
     init(trimStart: TimeInterval?, trimEnd: TimeInterval?, trimDuration: TimeInterval?, offset: TimeInterval, delay: TimeInterval, speed: Float, repeatMode: AnimationRepeatMode) {
         first = trimStart ?? 0
         last = trimEnd
-        self.trimDuration = trimDuration
+        isNoTime = trimDuration.map { !($0 > 0) } ?? false
+        self.trimDuration = isNoTime ? nil : trimDuration
         self.offset = offset
         self.delay = delay
         self.speed = TimeInterval(speed)
@@ -77,13 +81,15 @@ struct ClipTiming {
     }
 
     /// Whether it changes nothing.
-    var isPlain: Bool { first == 0 && last == nil && trimDuration == nil && offset == 0 && delay == 0 && speed == 1 && repeatMode == .none }
+    var isPlain: Bool { first == 0 && last == nil && trimDuration == nil && !isNoTime && offset == 0 && delay == 0 && speed == 1 && repeatMode == .none }
 
     private func period(of source: TimeInterval) -> TimeInterval { min(trimDuration ?? .infinity, (last ?? source) - first) }
 
     func duration(of source: TimeInterval) -> TimeInterval {
         delay + (trimDuration ?? (repeatMode == .none ? period(of: source) : .infinity)) / abs(speed)
     }
+
+    func givenDuration(of source: TimeInterval) -> TimeInterval { isNoTime ? delay : duration(of: source) }
 
     /// When in the source it is at `time`. Nil when it isn't anywhere.
     func place(at time: TimeInterval, of source: TimeInterval, isFilledBefore: Bool) -> TimeInterval? {
@@ -159,6 +165,8 @@ final class Clip {
     /// Of its content, once through.
     private let length: TimeInterval
     let duration: TimeInterval
+    /// What it is said to be.
+    var givenDuration: TimeInterval { timing?.givenDuration(of: length) ?? duration }
 
     /// A view that changes nothing is what it is a view of.
     static func lay(out definition: any AnimationDefinition) throws -> Clip {

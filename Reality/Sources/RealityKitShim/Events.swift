@@ -12,14 +12,14 @@ extension Entity: EventSource {}
 /// Handlers are called for as long as this is held on to.
 public struct EventSubscription {
     fileprivate let token: Token
-    public func cancel() { token.isCancelled = true }
+    public func cancel() { token.handler = nil }
 
     final class Token {
         let type: any Event.Type
         weak var source: Entity?
         let hasSource: Bool
-        let handler: (any Event) -> Void
-        fileprivate(set) var isCancelled = false
+        /// Nil once cancelled, with all it held on to.
+        fileprivate(set) var handler: ((any Event) -> Void)?
 
         init(_ type: any Event.Type, _ source: Entity?, _ handler: @escaping (any Event) -> Void) {
             self.type = type
@@ -41,10 +41,10 @@ struct EventSubscribers {
         return EventSubscription(token: token)
     }
 
-    func tell<E: Event>(_ event: E, of source: Entity) {
+    func tell<E: Event>(_ event: E, of source: Entity?) {
         for each in all {
-            guard let token = each.token, !token.isCancelled, token.type == E.self, !token.hasSource || token.source === source else { continue }
-            token.handler(event)
+            guard let token = each.token, let handler = token.handler, token.type == E.self, !token.hasSource || source != nil && token.source === source else { continue }
+            handler(event)
         }
     }
 }
@@ -56,7 +56,7 @@ extension RealityRenderer {
         subscribers.add(.init(event, sourceObject as? Entity) { if let event = $0 as? E { handler(event) } })
     }
 
-    @MainActor func tell<E: Event>(_ event: E, of source: Entity) { subscribers.tell(event, of: source) }
+    @MainActor func tell<E: Event>(_ event: E, of source: Entity?) { subscribers.tell(event, of: source) }
 }
 
 public enum AnimationEvents {
