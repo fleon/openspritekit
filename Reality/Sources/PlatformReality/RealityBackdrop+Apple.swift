@@ -20,15 +20,24 @@ public final class RealityBackdrop {
     /// Apple's renderer sees to it itself, whatever this says.
     public static var drawsDepthFirst = false
 
+    /// Told, for each picture drawn, how long after the last one it came: what
+    /// the picture's own scale is to be chosen by
+    /// (`RenderScaleController.pictureWasDrawn`), as the `SKView` in front
+    /// doesn't wait for it.
+    public var onFrame: ((TimeInterval) -> Void)?
+
     private let picture = PictureView()
     private weak var view: SKView?
     private var link: CADisplayLink?
+    /// Kept while the renderer has none, as it does itself.
+    private weak var lastCamera: Entity?
     private var last: CFTimeInterval?
+    /// The time the renderer hasn't been told of yet.
+    private var owed: TimeInterval = 0
+    private var isOwed = false
     private var wasPaused = false
-    private var output: (texture: any MTLTexture, camera: RealityRenderer.CameraOutput)?
-    /// Reached by each step of a frame on the GPU, one after another.
-    private var event: (any MTLEvent)?
-    private var step: UInt64 = 0
+    /// What it can draw into, that no frame under way has.
+    private var idle: [Output] = []
     private var framesUnderWay = 0
     private var hasFailed = false
 
@@ -58,7 +67,10 @@ public final class RealityBackdrop {
         link?.invalidate()
         link = nil
         last = nil
-        output = nil
+        owed = 0
+        isOwed = false
+        wasPaused = false
+        idle = []
         picture.removeFromSuperview()
         guard let view else { return }
         Self.shown.removeObject(forKey: view)
@@ -66,95 +78,147 @@ public final class RealityBackdrop {
         self.view = nil
     }
 
-    /// Right behind the view, wherever it has got to. A controller's own view
-    /// has none above it until it is in a window.
+    /// Right behind the view, wherever it has got to, under way there too. A
+    /// controller's own view has none above it until it is in a window.
     private func place() {
         guard let view, let parent = view.superview else { return picture.removeFromSuperview() }
-        if picture.superview !== parent || (parent.subviews.firstIndex(of: picture) ?? 0) > (parent.subviews.firstIndex(of: view) ?? 0) {
-            parent.insertSubview(picture, belowSubview: view)
+        UIView.performWithoutAnimation {
+            if picture.superview !== parent || (parent.subviews.firstIndex(of: picture) ?? 0) > (parent.subviews.firstIndex(of: view) ?? 0) {
+                parent.insertSubview(picture, belowSubview: view)
+            }
+            let from = view.layer.presentation() ?? view.layer, to = picture.layer
+            if to.bounds.size != from.bounds.size { to.bounds.size = from.bounds.size }
+            if to.anchorPoint != from.anchorPoint { to.anchorPoint = from.anchorPoint }
+            if to.position != from.position { to.position = from.position }
+            if !CATransform3DEqualToTransform(to.transform, from.transform) { to.transform = from.transform }
+            if to.opacity != from.opacity { to.opacity = from.opacity }
+            if picture.isHidden != view.isHidden { picture.isHidden = view.isHidden }
         }
-        if picture.bounds.size != view.bounds.size { picture.bounds.size = view.bounds.size }
-        if picture.center != view.center { picture.center = view.center }
-        if picture.transform != view.transform { picture.transform = view.transform }
-        if picture.isHidden != view.isHidden { picture.isHidden = view.isHidden }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
         guard let view else { return hide() }
         place()
         guard let window = view.window, !view.isHidden else { return last = nil }
-        // The frame the view pauses in is still to come here.
-        let isHeld = view.isPaused && wasPaused
-        defer { wasPaused = view.isPaused }
-        guard !isHeld else { return last = nil }
         let rate = Float(max(view.preferredFramesPerSecond, 1))
         if link.preferredFrameRateRange.preferred != rate { link.preferredFrameRateRange = CAFrameRateRange(minimum: min(rate, 30), maximum: rate, preferred: rate) }
-        // The GPU is behind: the next frame makes up for this one.
-        guard framesUnderWay < Self.mostUnderWay else { return }
-        // A stop, as for a debugger, isn't made up for.
-        let elapsed = last.map { min(max(link.targetTimestamp - $0, 0), 0.25) } ?? 0
-        last = link.targetTimestamp
-        do {
-            try draw(elapsed, density: window.screen.nativeScale)
-        } catch {
-            guard !hasFailed else { return }
-            hasFailed = true
-            print("RealityKit: \(error)")
+        // The frame the view pauses in is still to come here.
+        if view.isPaused, wasPaused {
+            last = nil
+        } else {
+            // A stop, as for a debugger, isn't made up for.
+            if let last { owed += min(max(link.targetTimestamp - last, 0), 0.25) }
+            last = link.targetTimestamp
+            isOwed = true
         }
-    }
-
-    private static let mostUnderWay = 3
-
-    private func draw(_ elapsed: TimeInterval, density: CGFloat) throws {
-        let painter = try Painter.shared.get()
-        guard let event = event ?? painter.device.makeEvent() else { throw RealityBackdropError("no Metal event") }
-        self.event = event
-        let screen = CGSize(width: (picture.bounds.width * density).rounded(), height: (picture.bounds.height * density).rounded())
+        wasPaused = view.isPaused
+        // Of the size it comes to, not of each on the way there.
+        let density = window.screen.nativeScale
+        let screen = CGSize(width: (view.bounds.width * density).rounded(), height: (view.bounds.height * density).rounded())
         guard screen.width >= 1, screen.height >= 1 else { return }
         if picture.metal.drawableSize != screen {
             picture.metal.contentsScale = density
             picture.metal.drawableSize = screen
+            isOwed = true
         }
-        let scale = min(max(renderScale, 0.25), 1)
-        let output = try output(painter.device, width: max(Int(screen.width * scale), 1), height: max(Int(screen.height * scale), 1))
-        // Not over the last picture before it has been shown.
-        try renderer.updateAndRender(
-            deltaTime: elapsed, cameraOutput: output.camera, actionsBeforeRender: step > 0 ? [.wait(for: event, value: step)] : [], actionsAfterRender: [.signal(event, value: step + 1)]
-        )
-        step += 1
-        guard let drawable = picture.metal.nextDrawable(), let buffer = painter.queue.makeCommandBuffer() else { return }
-        buffer.encodeWaitForEvent(event, value: step)
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = drawable.texture
-        pass.colorAttachments[0].loadAction = .dontCare
-        pass.colorAttachments[0].storeAction = .store
-        if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
-            encoder.setRenderPipelineState(postEffect?.pipeline ?? painter.plain)
-            encoder.setFragmentTexture(output.texture, index: 0)
-            let values = (0..<RealityPostEffect.valueCount).map { index in postEffect.map { $0.values.indices.contains(index) ? $0.values[index] : .zero } ?? .zero }
-            encoder.setFragmentBytes(values, length: values.count * MemoryLayout<SIMD4<Float>>.stride, index: 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-            encoder.endEncoding()
-        }
-        step += 1
-        buffer.encodeSignalEvent(event, value: step)
-        framesUnderWay += 1
-        buffer.addCompletedHandler { [weak self] _ in
-            DispatchQueue.main.async { self?.framesUnderWay -= 1 }
-        }
-        buffer.present(drawable)
-        buffer.commit()
+        // The GPU is behind: a later frame makes up for this one.
+        guard isOwed, framesUnderWay < Self.mostUnderWay else { return }
+        let elapsed = owed
+        owed = 0
+        isOwed = false
+        do {
+            if try draw(elapsed, over: screen), elapsed > 0 { onFrame?(elapsed) }
+        } catch { say(error) }
     }
 
-    private func output(_ device: any MTLDevice, width: Int, height: Int) throws -> (texture: any MTLTexture, camera: RealityRenderer.CameraOutput) {
-        if let output, output.texture.width == width, output.texture.height == height { return output }
+    /// One that the GPU draws, and one that is made ready.
+    private static let mostUnderWay = 2
+
+    /// False with nothing to see it by, which leaves the picture as it is.
+    private func draw(_ elapsed: TimeInterval, over screen: CGSize) throws -> Bool {
+        let painter = try Painter.shared.get(), active = renderer.activeCamera
+        if let active { lastCamera = active }
+        // With no camera Apple's never says that it is done.
+        guard let camera = active ?? lastCamera else {
+            try renderer.update(elapsed)
+            return false
+        }
+        if active == nil { renderer.activeCamera = camera }
+        defer { if active == nil { renderer.activeCamera = nil } }
+        let scale = min(max(renderScale, 0.25), 1)
+        let output = try output(painter.device, width: max(Int(screen.width * scale), 1), height: max(Int(screen.height * scale), 1))
+        let values = (0..<RealityPostEffect.valueCount).map { index in postEffect.map { $0.values.indices.contains(index) ? $0.values[index] : .zero } ?? .zero }
+        let showing = Showing(texture: output.texture, layer: picture.metal, queue: painter.queue, pipeline: postEffect?.pipeline ?? painter.plain, values: values)
+        // Shown once it is there, by whoever says so, and not by an event the
+        // GPU waits for: one that never came would hold all it does.
+        try renderer.updateAndRender(deltaTime: elapsed, cameraOutput: output.camera, onComplete: { [weak self] _ in
+            showing.go { error in
+                DispatchQueue.main.async { self?.isDone(output, error) }
+            }
+        })
+        framesUnderWay += 1
+        return true
+    }
+
+    private func isDone(_ output: Output, _ error: (any Error)?) {
+        framesUnderWay -= 1
+        if link != nil { idle.append(output) }
+        if let error { say(error) }
+    }
+
+    private func say(_ error: any Error) {
+        guard !hasFailed else { return }
+        hasFailed = true
+        print("RealityKit: \(error)")
+    }
+
+    private func output(_ device: any MTLDevice, width: Int, height: Int) throws -> Output {
+        idle.removeAll { $0.texture.width != width || $0.texture.height != height }
+        if let output = idle.popLast() { return output }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
         descriptor.usage = [.renderTarget, .shaderRead]
         descriptor.storageMode = .private
         guard let texture = device.makeTexture(descriptor: descriptor) else { throw RealityBackdropError("no texture to draw into") }
-        let made = (texture, try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture)))
-        output = made
-        return made
+        return Output(texture: texture, camera: try .init(.singleProjection(colorTexture: texture)))
+    }
+}
+
+/// One frame's own, until it is on the screen.
+@available(iOS 18.0, tvOS 26.0, macCatalyst 18.0, *)
+private struct Output: @unchecked Sendable {
+    let texture: any MTLTexture
+    let camera: RealityRenderer.CameraOutput
+}
+
+/// Puts one frame's picture on the screen.
+private nonisolated struct Showing: @unchecked Sendable {
+    let texture: any MTLTexture
+    let layer: CAMetalLayer
+    let queue: any MTLCommandQueue
+    let pipeline: any MTLRenderPipelineState
+    let values: [SIMD4<Float>]
+
+    /// The screen can keep one waiting for somewhere to draw.
+    private static let line = DispatchQueue(label: "RealityBackdrop", qos: .userInteractive)
+
+    func go(_ done: @escaping @Sendable ((any Error)?) -> Void) {
+        Self.line.async {
+            guard let drawable = layer.nextDrawable(), let buffer = queue.makeCommandBuffer() else { return done(nil) }
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = drawable.texture
+            pass.colorAttachments[0].loadAction = .dontCare
+            pass.colorAttachments[0].storeAction = .store
+            if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
+                encoder.setRenderPipelineState(pipeline)
+                encoder.setFragmentTexture(texture, index: 0)
+                encoder.setFragmentBytes(values, length: values.count * MemoryLayout<SIMD4<Float>>.stride, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                encoder.endEncoding()
+            }
+            buffer.addCompletedHandler { done($0.error) }
+            buffer.present(drawable)
+            buffer.commit()
+        }
     }
 }
 

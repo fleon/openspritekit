@@ -144,15 +144,29 @@ mean the same on both sides with no correction in a shader.
 | Float textures filtered | Half float: core in ES 3 | |
 
 **On Apple** the same arrangement is a view of its own right behind the
-`SKView`, in whatever holds that, which `PlatformReality` keeps in place as it
-moves and turns. It draws `RealityRenderer`'s texture there after each of the
-renderer's frames, on the GPU's own time. Two views are two layers, so the 3D
-can be one frame behind the interface.
+`SKView`, in whatever holds that. `PlatformReality` keeps it where the `SKView`
+is and as see-through as it is, through animations too. It draws each of
+`RealityRenderer`'s textures there once the renderer says it is done. Two views
+are two layers, and nothing holds one back for the other: the 3D can be a frame
+or two behind the interface, and slow 3D doesn't slow the interface.
 
 **The render scale** is then the backdrop's (`renderScale`), and the interface
 keeps the screen's pixels. A game whose `RenderScaleController` chooses it says
-so once: `scales.onPictureScale = { backdrop.renderScale = $0 }`. Off Apple the
-shell's renderer does it by itself.
+so once, and hands it the picture's own frames to choose by, for the view's say
+nothing of slow 3D:
+
+```swift
+scales.onPictureScale = { backdrop.renderScale = $0 }
+backdrop.onFrame = { scales.pictureWasDrawn(after: $0) }
+```
+
+Off Apple the shell's renderer does it by itself.
+
+**An app on Apple has to be linked with a current SDK**, as one Xcode builds is.
+RealityKit goes by the SDK the executable says it was linked with, and to an old
+one it plays `.autoReverse` once and stops. The port does what it does for a
+current one. SwiftPM writes the package's oldest iOS there for an executable of
+its own, which `Scripts/demo-apple.sh` puts right.
 
 **Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
 iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
@@ -266,12 +280,12 @@ void brick() {
   adds its own vertex stage, lights and shadow round it and builds one program
   for each function, lighting model and kind of mesh.
 - **Checking:** `Reality/Scripts/shaders.sh <folder>...` holds the `.metal` and
-  `.glsl` files in a game's folders to each other, and compiles every GLSL
-  function in each kind of program the port builds round one. A missing twin, one
+  `.glsl` files in a game's folders to each other, and compiles both, the GLSL
+  functions in each kind of program the port builds round one. A missing twin, one
   of another kind and one that doesn't compile are named by file and line, and
-  the script fails: make it one of the game's checks. It needs a Mac, whose
-  compiler is ANGLE's, as on Windows; a phone's may still find something. It
-  doesn't tell whether two twins look alike.
+  the script fails: make it one of the game's checks. It needs a Mac with Xcode's
+  Metal toolchain, and its GLSL compiler is ANGLE's, as on Windows; a phone's may
+  still find something. It doesn't tell whether two twins look alike.
 
 ### A post effect of the game's
 

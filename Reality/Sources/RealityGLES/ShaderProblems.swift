@@ -4,8 +4,11 @@ import RealityKitShim
 /// For `Reality/Scripts/shaders.sh`, which finds what is wrong with a game's
 /// shaders before a player does.
 extension SurfaceFunction {
-    /// Whether it is a post effect rather than a surface, by what it calls.
-    package var isPostEffect: Bool { words.contains { $0.hasPrefix("post_") } }
+    /// Whether it is a post effect rather than a surface, by what it calls of
+    /// the port's.
+    package var isPostEffect: Bool {
+        !words.subtracting(ownNames).isDisjoint(with: ["post_picture", "post_uv", "post_value", "post_set_color"])
+    }
 
     /// What this GPU's compiler says against it, in each of the kinds of
     /// program it can be built into. Nil if nothing. In the current context.

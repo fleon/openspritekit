@@ -68,7 +68,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RealityKitShimTests",
-            dependencies: ["RealityKitShim", "RealityParity", shim],
+            dependencies: ["RealityKitShim", "PlatformReality", "RealityParity", shim],
             path: "Tests/RealityKitShimTests",
             swiftSettings: [v5, shimDefine, mainActor]
         ),

@@ -36,7 +36,9 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
     /// Set, the scale is for a picture behind the view (`PlatformReality`'s
     /// `RealityBackdrop.renderScale`), which is told it here, and the view
     /// itself keeps all the screen's pixels: slow 3D never blurs an
-    /// interface.
+    /// interface. It is then the picture's frames that are timed
+    /// (`pictureWasDrawn`), and no longer the view's, which don't wait for
+    /// them.
     public var onPictureScale: ((Double) -> Void)? {
         didSet {
             applied.map { onPictureScale?($0.scale) }
@@ -69,13 +71,22 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
 
     public func view(_ view: SKView, shouldRenderAtTime time: TimeInterval) -> Bool {
         let renders = forwarded?.view?(view, shouldRenderAtTime: time) ?? true
-        if renders, governs, !governor.isDecided, DisplaySettings.configuration.isMeasured(view.scene), let applied, let last = lastFrame, time > last,
-           governor.add(frame: time - last, budget: DisplaySettings.frameBudget(rate: applied.rate, refresh: view.window?.screen.maximumFramesPerSecond)) {
-            // Drawn from the next scene on (`apply`).
-            DisplaySettings.noteAutoChosen(governor.rung)
-        }
+        if renders, onPictureScale == nil, let last = lastFrame, time > last { measure(time - last) }
         lastFrame = renders ? time : lastFrame
         return renders
+    }
+
+    /// A picture behind the view was drawn this long after the last one
+    /// (`RealityBackdrop.onFrame`).
+    public func pictureWasDrawn(after elapsed: TimeInterval) {
+        if onPictureScale != nil { measure(elapsed) }
+    }
+
+    private func measure(_ frame: TimeInterval) {
+        guard governs, !governor.isDecided, let view, DisplaySettings.configuration.isMeasured(view.scene), let applied,
+              governor.add(frame: frame, budget: DisplaySettings.frameBudget(rate: applied.rate, refresh: view.window?.screen.maximumFramesPerSecond)) else { return }
+        // Drawn from the next scene on (`apply`).
+        DisplaySettings.noteAutoChosen(governor.rung)
     }
 
     /// The scale the governor stands at, for the next scene: called as a

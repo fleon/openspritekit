@@ -19,6 +19,7 @@ extension RealityBackdrop {
 
     /// The view keeps it until it has another, or this one hides.
     public func show(behind view: SKView) {
+        if shownBehind !== view { hide() }
         view.allowsTransparency = true
         view.backdrop = self
         shownBehind = view
@@ -26,6 +27,7 @@ extension RealityBackdrop {
 
     /// Frees what it draws into.
     public func hide() {
+        defer { shownBehind = nil }
         guard let view = shownBehind, view.backdrop === self else { return }
         view.backdrop = nil
         view.allowsTransparency = false

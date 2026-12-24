@@ -491,7 +491,8 @@ view's delegate; the game calls `apply()` as each scene change starts,
 `fitDrawable()` after layout, and hears density changes through
 `onDensityChange`. A game with a 3D picture behind the view
 (`Docs/RealityKit.md`) sets `onPictureScale`: the scale is then that
-picture's, and the view keeps all the screen's pixels. On Android the shell's renderer applies them through
+picture's, chosen by the frames it says it drew (`pictureWasDrawn`), and the
+view keeps all the screen's pixels. On Android the shell's renderer applies them through
 `GameHost`: a controller that also adopts `DisplaySettingsHost` gets its
 display members (`displayChoices`, `observeDisplayChoices`, `isMeasured`,
 `setRunning`, `noteAutoChosen`, `pinnedRenderScale`) from

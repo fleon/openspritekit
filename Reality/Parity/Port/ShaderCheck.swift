@@ -2,8 +2,7 @@ import Foundation
 import RealityGLES
 import RealityKitShim
 
-/// Holds a game's Metal and GLSL shaders to each other, and compiles the GLSL
-/// ones (`Scripts/shaders.sh`): each function a material or a post effect names
+/// Holds a game's Metal and GLSL shaders to each other, and compiles both (`Scripts/shaders.sh`): each function a material or a post effect names
 /// needs a twin of the same name and kind in the other language.
 struct ShaderCheck {
     struct File {
@@ -24,37 +23,77 @@ struct ShaderCheck {
         var place: String
     }
 
-    /// Every function in Metal that RealityKit or a post effect can be given.
-    static func metal(in file: File) -> [Metal] {
-        let text = withoutComments(file.text)
-        func all(_ pattern: String, _ kind: (Substring?) -> Kind?) -> [Metal] {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-            return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
-                guard let name = Range(match.range(at: 1), in: text), let kind = kind(Range(match.range(at: 2), in: text).map { text[$0] }) else { return nil }
-                return Metal(name: String(text[name]), kind: kind, place: "\(file.name):\(text[..<name.lowerBound].count { $0 == "\n" } + 1)")
+    /// Every function in a Metal file that RealityKit or a post effect can be
+    /// given, by the name `makeFunction` finds it by. The compiler is who says:
+    /// macros, `#if`s, headers and namespaces are its own to read. Throws what
+    /// it finds wrong.
+    static func metal(at path: String) throws -> [Metal] {
+        let code = try compiled(path).split(separator: "\n")
+        // !64 = distinct !DISubprogram(name: "brick", scope: !12, file: !12, line: 7, ...
+        let nodes = Dictionary(code.compactMap { line -> (Substring, Substring)? in
+            guard line.hasPrefix("!"), let equals = line.range(of: " = ") else { return nil }
+            return (line[..<equals.lowerBound], line[equals.upperBound...])
+        }) { first, _ in first }
+        // define void @brick(%"struct..."* %0) local_unnamed_addr #0 !dbg !64 {
+        var places: [String: String] = [:]
+        for line in code where line.hasPrefix("define ") {
+            guard let name = name(in: line), let at = after("!dbg ", in: line).flatMap({ nodes[$0] }), let number = after("line: ", in: at) else { continue }
+            let file = after("file: ", in: at).flatMap { nodes[$0] }.flatMap { after("filename: ", in: $0) }
+            places[name] = "\(file.map(String.init) ?? path):\(number)"
+        }
+        // !air.visible = !{!26, !30}
+        // !26 = !{void (%"struct.realitykit::surface::surface_data_t"*)* @brick, !27, !28}
+        func all(_ stage: String, _ kind: (Substring) -> Kind?) -> [Metal] {
+            (nodes["!air.\(stage)"]?.dropFirst(2).dropLast().components(separatedBy: ", ") ?? []).compactMap { id in
+                guard let node = nodes[id[...]], let kind = kind(node), let name = name(in: node) else { return nil }
+                return Metal(name: name, kind: kind, place: places[name] ?? path)
             }
         }
-        // `[[visible]] void name(realitykit::surface_parameters`, whichever way
-        // round the first two are, and `fragment float4 name(`.
-        let attribute = #"\[\[\s*visible\s*\]\]"#, taken = #"(\w+)\s*\(\s*(?:realitykit\s*::\s*)?(\w+)"#
-        return all("(?:\(attribute)\\s*void|void\\s*\(attribute))\\s+\(taken)") { $0 == "surface_parameters" ? .surface : $0 == "geometry_parameters" ? .geometry : nil }
-            + all(#"\bfragment\s+\w+\s+(\w+)\s*(\()"#) { _ in .post }
+        return all("visible") { $0.contains(#"(%"struct.realitykit::surface::"#) ? .surface : $0.contains(#"(%"struct.realitykit::geometry_modifier::"#) ? .geometry : nil }
+            + all("fragment") { _ in .post }
     }
 
-    /// As many lines, and nothing said in any of them.
-    private static func withoutComments(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"//[^\n]*|/\*[\s\S]*?\*/"#) else { return text }
-        var text = text
-        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
-            guard let range = Range(match.range, in: text) else { continue }
-            text.replaceSubrange(range, with: " " + text[range].filter { $0 == "\n" })
+    private static func name(in line: Substring) -> String? { after("@", in: line).map(String.init) }
+
+    /// The word, or what is in quotes, that comes after something.
+    private static func after(_ mark: String, in line: Substring) -> Substring? {
+        guard let start = line.range(of: mark)?.upperBound else { return nil }
+        let rest = line[start...]
+        return rest.first == "\"" ? rest.dropFirst().prefix { $0 != "\"" } : rest.prefix { !" ,(){}".contains($0) }
+    }
+
+    /// Xcode's, which is downloaded apart from it.
+    static let hasCompiler: Bool = {
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        tool.arguments = ["-sdk", "macosx", "metal", "--version"]
+        tool.standardOutput = FileHandle.nullDevice
+        tool.standardError = FileHandle.nullDevice
+        return (try? tool.run()).map { tool.waitUntilExit() } != nil && tool.terminationStatus == 0
+    }()
+
+    struct CompilerError: Error { var lines: [String] }
+
+    /// As the compiler's own, readable code, with the lines it came from.
+    private static func compiled(_ path: String) throws -> String {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("shaders-\(UUID().uuidString).ll"), tool = Process(), said = Pipe()
+        defer { try? FileManager.default.removeItem(at: out) }
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        tool.arguments = ["-sdk", "macosx", "metal", "-gline-tables-only", "-w", "-S", "-emit-llvm", path, "-o", out.path]
+        tool.standardError = said
+        try tool.run()
+        let text = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        tool.waitUntilExit()
+        guard tool.terminationStatus == 0 else {
+            let lines = text.split(separator: "\n").filter { $0.contains("error: ") }.map { $0.replacingOccurrences(of: #":\d+: (?:fatal )?error: "#, with: ": ", options: .regularExpression) }
+            throw CompilerError(lines: lines.isEmpty ? ["\(path): \(text)"] : lines)
         }
-        return text
+        return try String(contentsOf: out, encoding: .utf8)
     }
 
     /// What is wrong, a line each. `excepted` are names only one side is to
     /// have.
-    @MainActor static func problems(metal: [File], glsl: [File], excepted: Set<String> = []) -> [String] {
+    @MainActor static func problems(metal: [String], glsl: [File], excepted: Set<String> = []) -> [String] {
         var problems: [String] = [], twins: [String: (function: SurfaceFunction, file: File)] = [:]
         for file in glsl {
             do {
@@ -63,8 +102,15 @@ struct ShaderCheck {
                 }
             } catch { problems.append("\(file.name): \(error)") }
         }
-        var named: [String: Metal] = [:]
-        for function in metal.flatMap(Self.metal(in:)) {
+        var named: [String: Metal] = [:], functions: [Metal] = []
+        for path in metal {
+            do {
+                functions += try Self.metal(at: path)
+            } catch let error as CompilerError { problems += error.lines } catch { problems.append("\(path): \(error)") }
+        }
+        // A twin can't be missed in what can't be read.
+        let isReadable = problems.isEmpty
+        for function in functions {
             if let other = named.updateValue(function, forKey: function.name) { problems.append("\(function.place): there is a \(function.name) at \(other.place) too") }
             guard !excepted.contains(function.name) else { continue }
             guard function.kind != .geometry else {
@@ -72,6 +118,7 @@ struct ShaderCheck {
                 continue
             }
             guard let twin = twins[function.name] else {
+                guard isReadable else { continue }
                 problems.append("\(function.place): the \(function.kind.rawValue) \(function.name) has no twin in GLSL")
                 continue
             }
@@ -79,7 +126,7 @@ struct ShaderCheck {
             if kind != function.kind { problems.append("\(function.place): \(function.name) is a \(function.kind.rawValue) in Metal and a \(kind.rawValue) in \(twin.file.name)") }
         }
         for (name, twin) in twins.sorted(by: { $0.key < $1.key }) {
-            if named[name] == nil, !excepted.contains(name) { problems.append("\(twin.file.name): \(name) has no twin in Metal") }
+            if isReadable, named[name] == nil, !excepted.contains(name) { problems.append("\(twin.file.name):\(twin.function.line): \(name) has no twin in Metal") }
             if let problem = twin.function.problem() { problems += said(problem, name, twin.file) }
         }
         return problems
@@ -105,13 +152,23 @@ struct ShaderCheck {
                 folders.append(URL(fileURLWithPath: next))
             }
         }
-        let paths = folders.flatMap { folder in
-            (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []).sorted { $0.path < $1.path }
+        var paths: Set<String> = []
+        for folder in folders {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue, let found = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) else {
+                print("error: no folder at \(folder.path)")
+                return false
+            }
+            for case let file as URL in found where try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true { paths.insert(file.standardizedFileURL.path) }
         }
-        func files(_ type: String) throws -> [File] { try paths.filter { $0.pathExtension == type }.map { File(name: $0.path, text: try String(contentsOf: $0, encoding: .utf8)) } }
-        let metal = try files("metal"), glsl = try files("glsl")
+        func files(_ type: String) -> [String] { paths.filter { $0.hasSuffix(".\(type)") }.sorted() }
+        let metal = files("metal"), glsl = try files("glsl").map { File(name: $0, text: try String(contentsOfFile: $0, encoding: .utf8)) }
         guard !metal.isEmpty || !glsl.isEmpty else {
             print("no .metal or .glsl files in \(folders.map(\.path).joined(separator: ", "))")
+            return false
+        }
+        guard hasCompiler else {
+            print("error: no Metal compiler: xcodebuild -downloadComponent MetalToolchain fetches one")
             return false
         }
         guard Port() != nil else {
@@ -120,7 +177,7 @@ struct ShaderCheck {
         }
         let problems = problems(metal: metal, glsl: glsl, excepted: excepted)
         for problem in problems { print("error: \(problem)") }
-        if problems.isEmpty { print("the shaders agree (.metal files: \(metal.count), .glsl files: \(glsl.count)), and every GLSL one compiles") }
+        if problems.isEmpty { print("the shaders agree (.metal files: \(metal.count), .glsl files: \(glsl.count)), and compile") }
         return problems.isEmpty
     }
 }

@@ -69,6 +69,8 @@ final class RuntimeLibrary: MTLLibrary, @unchecked Sendable {
 /// material can be drawn with, or a whole picture.
 public final class SurfaceFunction: Hashable, Sendable {
     public let name: String
+    /// Where its file names it.
+    package let line: Int
     /// Its file, without the functions it never comes to. What is left is on
     /// the lines it was.
     package let source: String
@@ -85,8 +87,9 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// the time or the camera.
     package let readsMoment: Bool
 
-    private init(name: String, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
+    private init(name: String, line: Int, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
+        self.line = line
         self.source = source
         self.words = words
         self.ownNames = ownNames
@@ -139,7 +142,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                 }
             }
             let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1, besides: ownNames) }.joined()
-            functions.append(SurfaceFunction(name: name, source: text, words: words, ownNames: ownNames, samplers: samplers))
+            functions.append(SurfaceFunction(name: name, line: source[..<(part.named ?? part.range.lowerBound)].count { $0 == "\n" } + 1, source: text, words: words, ownNames: ownNames, samplers: samplers))
         }
         return known.withLock { known in
             if let functions = known[source] { return functions }
@@ -153,6 +156,8 @@ public final class SurfaceFunction: Hashable, Sendable {
         var range: Range<String.Index>
         /// Nil for what isn't a function.
         var name: String?
+        /// Where that stands.
+        var named: String.Index?
         /// Whether it takes nothing and returns nothing.
         var isSurface = false
         var words: Set<String> = []
@@ -190,7 +195,7 @@ public final class SurfaceFunction: Hashable, Sendable {
             // What has been read since the last thing ended.
             var start = source.startIndex, open = Part(range: start..<start), head: [Token.Kind] = []
             func isOpen(_ mark: Character) -> Bool { mark == "{" || mark == "(" || mark == "[" }
-            var isBody = false
+            var isBody = false, word: String.Index?
             // Where each `#if` not yet ended found it: the other side begins
             // from there too.
             var branches: [(depth: Int, head: [Token.Kind], isBody: Bool, name: String?, isSurface: Bool)] = []
@@ -200,7 +205,9 @@ public final class SurfaceFunction: Hashable, Sendable {
             for token in Token.all(in: source) {
                 switch token.kind {
                 case .word where skipped > 0, .mark where skipped > 0: continue
-                case let .word(word): open.words.insert(word)
+                case let .word(name):
+                    open.words.insert(name)
+                    word = token.range.lowerBound
                 case let .directive(line):
                     let words = line.split { !Token.isInWord($0) }.map(String.init)
                     if skipped > 0 {
@@ -237,6 +244,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                         let taken = head[(bracket + 1)...].dropLast()
                         open.isSurface = bracket == 2 && head[0] == .word("void") && (taken.isEmpty || Array(taken) == [.word("void")])
                     }
+                    if mark == "(", depth == 0, !isBody { open.named = word }
                     if isOpen(mark) { depth += 1 }
                     if mark == "}" || mark == ")" || mark == "]" { depth = max(0, depth - 1) }
                     if depth == 0, mark == ";" || (mark == "}" && isBody) {

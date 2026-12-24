@@ -19,6 +19,10 @@ rm -rf "$app"
 mkdir -p "$app"
 cp "$build/DerivedData/Build/Products/Debug-iphonesimulator/RealityAppleDemo" "$app/"
 cp "$root/Text/Tests/Fixtures/Fonts/Montserrat.ttf" "$app/"
+# A package's executable says it was linked with the SDK of its oldest iOS, for
+# which RealityKit plays animations another way (`.autoReverse` stops after one
+# turn). An app that Xcode links says which it was.
+xcrun vtool -set-build-version iossim 26.0 "$(xcrun --sdk iphonesimulator --show-sdk-version)" -replace -output "$app/RealityAppleDemo" "$app/RealityAppleDemo" 2>/dev/null
 sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 xcrun -sdk iphonesimulator metal -target air64-apple-ios26.0-simulator -isysroot "$sdk" \
     "$root/Reality/Demo/Shaders/demo.metal" -o "$app/default.metallib"
