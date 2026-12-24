@@ -44,6 +44,10 @@ public enum BundleResources {
     /// language's `.lproj`, which a game's localization opens with
     /// `Bundle(path:)`.
     public nonisolated(unsafe) static var folderProvider: ((_ name: String, _ extension: String) -> String?)?
+
+    /// Answers with a readable `file:` URL for every resource with an
+    /// extension in a folder of the bundle's.
+    public nonisolated(unsafe) static var contentsProvider: ((_ folder: String, _ extension: String) -> [URL])?
 }
 
 public extension Bundle {
@@ -66,6 +70,14 @@ public extension Bundle {
         if let url = BundleResources.url(forResource: base, withExtension: split) { return url }
         let name: String? = name, ext: String? = nil
         return url(forResource: name, withExtension: ext)
+    }
+
+    /// The same for all there are of one kind in a folder.
+    func urls(forResourcesWithExtension ext: String, subdirectory folder: String) -> [URL]? {
+        if let urls = BundleResources.contentsProvider?(folder, ext), !urls.isEmpty { return urls }
+        let ext: String? = ext, folder: String? = folder
+        // corelibs Foundation answers with `NSURL`s.
+        return urls(forResourcesWithExtension: ext, subdirectory: folder)?.map { $0 as URL }
     }
 
     /// The same for `path(forResource:ofType:)`, which a game's localization

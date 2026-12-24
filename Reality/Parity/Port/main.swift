@@ -22,7 +22,8 @@ import Foundation
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
         let isShown = try isPresented(port)
-        return try isKeptClean(port) && isShown
+        let isClean = try isKeptClean(port)
+        return try isUnstrained(port) && isClean && isShown
     }
     return true
 }
@@ -31,7 +32,9 @@ import Foundation
 @MainActor func isPresented(_ port: Port) throws -> Bool {
     let misplaced = try port.misplaced(.shapes)
     print("\(misplaced == 0 ? "alike    " : "DIFFERENT") on the screen, behind an SKView: \(misplaced) pixels off")
-    return misplaced == 0
+    let turned = try port.misplaced(.shapes, isTurned: true)
+    print("\(turned == 0 ? "alike    " : "DIFFERENT") on the screen, through a function of the game's: \(turned) pixels off")
+    return misplaced == 0 && turned == 0
 }
 
 /// Whether what a scene made goes with it, and is made again in a new context.
@@ -40,6 +43,13 @@ import Foundation
     print("\(left == 0 ? "alike    " : "DIFFERENT") once a scene has gone: \(left) buffers and textures left")
     print("\(outlives ? "alike    " : "DIFFERENT") in the next context")
     return left == 0 && outlives
+}
+
+/// Whether edges stay smooth in a pass too heavy for a tiled GPU's memory.
+@MainActor func isUnstrained(_ port: Port) throws -> Bool {
+    let changed = try port.strained()
+    print("\(changed == 0 ? "alike    " : "DIFFERENT") with eight million triangles out of sight: \(changed) pixels off")
+    return changed == 0
 }
 
 #if os(macOS)
@@ -65,6 +75,7 @@ import Foundation
     if let port {
         isAlike = try isPresented(port) && isAlike
         isAlike = try isKeptClean(port) && isAlike
+        isAlike = try isUnstrained(port) && isAlike
     }
     return isAlike
 }

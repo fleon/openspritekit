@@ -123,6 +123,19 @@ struct RealityFrameTests {
 
     /// Those before the last one that has any, or had, are hidden, and still
     /// cast if plain. Those after it are as without the component.
+    /// Which decides how its samples are resolved.
+    @Test func countsWhatItsCopiesDraw() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1), data = try LowLevelInstanceData(instanceCount: 5)
+        data.withMutableTransforms { for i in 0..<5 { $0[i] = matrix_identity_float4x4 } }
+        _ = add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer)
+        #expect(try frame(renderer).indexCount == 36)
+        add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer).components.set(try MeshInstancesComponent(mesh: box, instances: data))
+        #expect(try frame(renderer).indexCount == 36 * 6)
+        // The first is drawn even so.
+        data.instanceCount = 0
+        #expect(try frame(renderer).indexCount == 36 * 2)
+    }
+
     @Test func partsWithNoInstances() throws {
         let renderer = try renderer(), data = try LowLevelInstanceData(instanceCount: 1)
         data.withMutableTransforms { $0[0] = .identity }

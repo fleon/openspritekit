@@ -20,11 +20,13 @@ import SpriteKitShim
 /// say (`Shell.start(resourceFolder:)`): by default fonts in `fonts/` and
 /// audio where `AudioAssets` plays it from (`audio/SFX`, `audio/Music`), so
 /// a game that opens a sound file itself (to read its length, say) finds the
-/// same file, and everything else in `resources/`. The strings are always in
+/// same file, and everything else in `resources/`, in the folder it has in the
+/// bundle if it has one (`resources/Shaders/`). The strings are always in
 /// `lproj/<language>.lproj/`.
 public enum ResourceBundle {
     /// The APK folder a resource named `name` with extension `ext` is staged
-    /// in.
+    /// in. The name is empty where a whole folder is listed
+    /// (`Bundle.urls(forResourcesWithExtension:subdirectory:)`).
     public typealias FolderRule = @Sendable (_ name: String, _ ext: String) -> String
 
     /// Fonts in `fonts/`, sounds in `audio/SFX/`, music in `audio/Music/`,
@@ -58,6 +60,10 @@ public enum ResourceBundle {
         BundleResources.provider = { name, ext in
             unpack(folder(name, ext), "\(name).\(ext)")
         }
+        BundleResources.contentsProvider = { inner, ext in
+            let path = "\(folder("", ext))/\(inner)"
+            return names(in: path).filter { $0.hasSuffix(".\(ext)") }.compactMap { unpack(path, $0) }
+        }
         // `NSLocalizedString`'s languages: the APK's `lproj/` folders.
         let languages = localizations()
         LocalizedStrings.localizations = { languages }
@@ -72,14 +78,15 @@ public enum ResourceBundle {
 
     /// The languages the APK has strings for: `lproj/<language>.lproj`.
     private static func localizations() -> [String] {
+        names(in: "lproj").filter { $0.hasSuffix(".lproj") }.map { String($0.dropLast(".lproj".count)) }
+    }
+
+    /// What is in a folder of the APK's, not in those inside it.
+    private static func names(in folder: String) -> [String] {
         var count: Int32 = 0
-        guard let list = SDL_GlobDirectory("lproj", nil, 0, &count) else { return [] }
+        guard let list = SDL_GlobDirectory(folder, nil, 0, &count) else { return [] }
         defer { SDL_free(list) }
-        return (0..<Int(count)).compactMap { index in
-            guard let entry = list[index] else { return nil }
-            let name = String(cString: entry)
-            return name.hasSuffix(".lproj") && !name.contains("/") ? String(name.dropLast(".lproj".count)) : nil
-        }
+        return (0..<Int(count)).compactMap { list[$0].map { String(cString: $0) } }.filter { !$0.contains("/") }
     }
 
     /// The file, copied out of the APK if it is not out yet this run.

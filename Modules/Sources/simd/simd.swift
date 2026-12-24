@@ -35,7 +35,8 @@ import Foundation
     simd_dot(x, x).squareRoot()
 }
 
-/// Apple's returns a zero vector rather than NaNs for a zero-length input.
+/// A vector of no length stays zero. Apple's gives NaNs, as `normalize` here
+/// does; games that shipped on this one may count on it.
 @inlinable public func simd_normalize<T: SIMD>(_ x: T) -> T where T.Scalar == Float {
     let length = simd_length(x)
     guard length > 0 else { return T() }

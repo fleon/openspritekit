@@ -185,12 +185,32 @@ nonisolated extension Shaders {
         if let function = look.function {
             // The game's comes last, so that no macro of its own reaches the
             // port's, and with those of Metal's names that it doesn't give.
-            let names = metalNames.split(separator: "\n").filter { line in !function.ownNames.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
             text += "#define port_model \(look.isInstanced && !words.isDisjoint(with: instance.words) ? "(u_world * mat4(v_instance))" : "u_world")\n"
             text += accessors + "void \(function.name)();\n" + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
-            return text + "\n" + names.joined(separator: "\n") + "\n#line 1\n" + function.source + "\n"
+            return text + "\n" + own(function)
         }
         return text + texturedSurface(look) + surfaceMain(look, normalIsSet: words.contains("surface_set_normal"))
+    }
+
+    private static func own(_ function: SurfaceFunction) -> String {
+        let names = metalNames.split(separator: "\n").filter { line in !function.ownNames.contains { line.hasPrefix("#define \($0) ") || line.hasPrefix("#define \($0)(") } }
+        return names.joined(separator: "\n") + "\n#line 1\n" + function.source + "\n"
+    }
+
+    /// The game's way from the picture to the screen, in place of `present`.
+    static func post(_ function: SurfaceFunction) -> String {
+        header + place + """
+        uniform vec4 u_values[\(RealityPostEffect.valueCount)];
+        out vec4 o_color;
+        vec3 port_shown = vec3(0.0);
+        #define post_picture u_layer
+        vec2 post_uv() { return port_place(); }
+        vec4 post_value(int index) { return u_values[index]; }
+        void post_set_color(vec3 value) { port_shown = value; }
+        void \(function.name)();
+        void main() { \(function.name)(); o_color = vec4(port_shown, 1.0); }
+
+        """ + own(function)
     }
 
     private static let accessors = """

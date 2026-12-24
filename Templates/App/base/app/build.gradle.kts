@@ -19,7 +19,7 @@ val abis = (findProperty("game.abis") as String?)?.split(",")?.map { it.trim() }
 //   audio/      Assets/Music and Assets/SFX, the same bytes the Apple build
 //               bundles, where the shell's `AudioAssets` reads them
 //   resources/  the .json files at the top of Assets (and Play Games'
-//               mapping, when there is one), where `Bundle.main` finds them
+//               mapping, when there is one) and Assets/Shaders, where `Bundle.main` finds them
 //   lproj/      each language's Localizable.strings and .stringsdict
 //
 // fonts/ and resources/ are `ResourceBundle.defaultFolder`, the rule
@@ -59,7 +59,7 @@ val playGamesAppId: String = (findProperty("game.playGamesAppId") as String?)
 
 val resourceAssets = "build/generated/resourceAssets"
 val stageResources = tasks.register<Sync>("stageResources") {
-    from(rootProject.file("../../Assets")) { include("*.json") }
+    from(rootProject.file("../../Assets")) { include("*.json", "Shaders/*.glsl") }
     if (playGamesFile.exists()) from(playGamesFile)
     into(file("$resourceAssets/resources"))
 }

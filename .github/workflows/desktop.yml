@@ -147,8 +147,7 @@ jobs:
               -Xcc -I"$prefix/include" -Xswiftc -L"$prefix/lib"
           bin="$(swift build --package-path Reality/Demo --show-bin-path)"
           cp "$prefix"/bin/*.dll "$bin/"
-          mkdir -p "$bin/fonts"
-          cp Text/Tests/Fixtures/Fonts/Montserrat.ttf "$bin/fonts/"
+          Reality/Scripts/demo-files.sh "$bin"
           cd "$bin"
           status=0
           timeout 300 ./RealityDesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/reality.png" -QuitAfter 60 \

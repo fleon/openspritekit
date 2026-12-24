@@ -43,6 +43,15 @@ struct BundleResourcesTests {
         #expect(asked == ["star|png", "LICENSE|", "glow|plist"])
     }
 
+    @Test("All of a kind in a folder come from the provider, else from Foundation")
+    func contents() {
+        BundleResources.contentsProvider = { folder, ext in folder == "Shaders" ? [URL(fileURLWithPath: "/\(folder)/a.\(ext)")] : [] }
+        defer { BundleResources.contentsProvider = nil }
+
+        #expect(Bundle.main.urls(forResourcesWithExtension: "glsl", subdirectory: "Shaders")?.map(\.path) == ["/Shaders/a.glsl"])
+        #expect(Bundle.main.urls(forResourcesWithExtension: "qqq", subdirectory: "NoSuchFolder")?.isEmpty != false)
+    }
+
     @Test("With no provider, it answers as Foundation would")
     func fallsThrough() {
         BundleResources.provider = nil

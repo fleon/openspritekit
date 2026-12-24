@@ -28,6 +28,11 @@ import Testing
         #expect(try #require(Port()).outlivesContext(.instances))
     }
 
+    /// Not what a Mac's GPU gets wrong: `Scripts/on-device.sh` has a phone's.
+    @Test func aHeavyPassKeepsItsEdges() throws {
+        #expect(try #require(Port()).strained() == 0)
+    }
+
     /// A game's shader that doesn't compile stands out, and takes nothing else
     /// with it.
     @Test func aBrokenShaderIsMagenta() throws {

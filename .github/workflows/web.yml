@@ -143,7 +143,8 @@ jobs:
       - name: 3D under SpriteKit
         working-directory: openspritekit
         run: |
-          Web/Scripts/build.sh --release --package-path Reality/Demo --product RealityWebDemo --out "$RUNNER_TEMP/reality"
+          Reality/Scripts/demo-files.sh "$RUNNER_TEMP/reality-files"
+          Web/Scripts/build.sh --release --package-path Reality/Demo --product RealityWebDemo --files "$RUNNER_TEMP/reality-files" --out "$RUNNER_TEMP/reality"
           status=0
           node Web/Scripts/capture.mjs "$RUNNER_TEMP/reality" out/reality > out/reality.txt 2>&1 || status=$?
           cat out/reality.txt out/reality/console.log

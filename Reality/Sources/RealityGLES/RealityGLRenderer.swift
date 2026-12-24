@@ -83,6 +83,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         GLObject.deleteDropped()
         frames += 1
         defer { restoreState() }
+        dropUnused()
         let output = try GLTexture.behind(texture, abilities)
         let view = frame.viewport
         // The tone curve is for what is drawn and not the background, so then
@@ -92,9 +93,10 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.batches.contains { frame.draws[$0.lowerBound].surface.letsBackgroundThrough }
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
-        let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
-        var target = target(shape)
+        var shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         let layer = needsLayer ? layer(shape) : output
+        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount <= Self.mostIndicesInTiles
+        var target = target(shape)
 
         // First, as it binds what it sends.
         textures.send(frame)
@@ -107,6 +109,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             // Promised by the driver and not kept: the usual way, from now on.
             abilities.tileResolve = false
             targets = [:]
+            shape.resolvesInTiles = false
             target = self.target(shape)
             try target.begin(into: layer.object)
         }
@@ -372,14 +375,18 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     }
 
     /// Stretches what a texture holds over the whole of the viewport of
-    /// whatever is bound, encoded for a screen (`Shaders.present`), with its
-    /// first row at the top.
-    func present(_ texture: RuntimeTexture) throws {
+    /// whatever is bound, encoded for a screen (`Shaders.present`) or as the
+    /// game would have it, with its first row at the top.
+    func present(_ texture: RuntimeTexture, through effect: RealityPostEffect? = nil) throws {
         prepare()
         guard let picture = texture.backing as? GLTexture, !picture.object.isLost else { return }
-        let program = try programs.program(.present)
+        let program = try programs.program(effect.map { .post($0.function) } ?? .present)
         glDisable(gl(GL_BLEND))
         glUseProgram(program.object.name)
+        if let effect, case let place = program.place(of: "u_values"), place >= 0 {
+            let values = (0..<RealityPostEffect.valueCount).map { effect.values.indices.contains($0) ? effect.values[$0] : SIMD4() }
+            values.withUnsafeBytes { glUniform4fv(place, GLsizei(values.count), $0.bindMemory(to: Float.self).baseAddress) }
+        }
         bind(picture.object, to: Shaders.layerUnit)
         glBindVertexArray(emptyArray?.name ?? 0)
         glDrawArrays(gl(GL_TRIANGLES), 0, 3)
@@ -394,14 +401,27 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// How many frames a target that nothing draws into any more is kept.
     private static let keptFrames = 8
 
+    /// The most indices a pass draws with its samples resolved in tile memory.
+    /// A phone's GPU that has no room left for a pass's triangles draws what
+    /// it has and goes on, and there, as the extension allows, from the
+    /// resolved picture: edges drawn so far then show what was behind them,
+    /// whatever comes there later. A Mali-G72 does so somewhere between 3.2
+    /// and 3.5 million indices. Renderbuffers keep their samples, for 5 ms a frame
+    /// on it at 1600 × 720.
+    private static let mostIndicesInTiles = 1_500_000
+
+    /// Sizes change while a window does, and each target is large.
+    private func dropUnused() {
+        if targets.count > 1 { targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames } }
+        if layers.count > 1 { layers = layers.filter { $0.value.lastUsed + Self.keptFrames > frames } }
+    }
+
     private func target(_ shape: GLTarget.Shape) -> GLTarget {
         if let target = targets[shape], !target.isLost {
             target.lastUsed = frames
             return target
         }
-        // Sizes change while a window does, and each target is large.
-        targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames }
-        let target = GLTarget(shape, abilities)
+        let target = GLTarget(shape)
         target.lastUsed = frames
         targets[shape] = target
         return target
@@ -412,7 +432,6 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             layer.lastUsed = frames
             return layer
         }
-        layers = layers.filter { $0.value.lastUsed + Self.keptFrames > frames }
         let layer = GLTexture(width: shape.width, height: shape.height, format: shape.pixels)
         layer.lastUsed = frames
         layers[shape] = layer

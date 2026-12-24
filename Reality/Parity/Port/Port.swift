@@ -77,11 +77,17 @@ import SpriteKitShim
 
     /// How many of a scene's pixels a backdrop (`RealityBackdrop`) puts on a
     /// screen in another colour, or another place, than sRGB has for them.
-    func misplaced(_ scene: ParityScene) throws -> Int {
+    /// With `isTurned`, through a function of the scene's own that turns the
+    /// picture over both ways, halves its light and swaps red and blue.
+    func misplaced(_ scene: ParityScene, isTurned: Bool = false) throws -> Int {
         let picture = try draw(scene)
         let reality = try RealityRenderer()
         try scene.build(reality)
         let backdrop = RealityBackdrop(reality, gl: renderer)
+        if isTurned {
+            let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void turn() { post_set_color(texture(post_picture, 1.0 - post_uv()).bgr * post_value(3).w); }", options: nil)
+            backdrop.postEffect = try library.map { try RealityPostEffect(named: "turn", in: $0, values: [SIMD4(), SIMD4(), SIMD4(), SIMD4(0, 0, 0, 0.5)]) }
+        }
         backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
         // Off the view and back, for which all it draws into is made again.
         backdrop.wasTakenAway()
@@ -107,9 +113,10 @@ import SpriteKitShim
         var count = 0
         for y in 0..<scene.height {
             for x in 0..<scene.width {
-                let from = (y * scene.width + x) * 4, to = ((scene.height - 1 - y) * scene.width + x) * 4
+                let from = (isTurned ? (scene.height - y) * scene.width - 1 - x : y * scene.width + x) * 4, to = ((scene.height - 1 - y) * scene.width + x) * 4
                 let light = SIMD3(picture.values[from], picture.values[from + 1], picture.values[from + 2])
                 let isAlike = (0..<3).allSatisfy { channel in
+                    if isTurned { return abs(Double(min(max(light[2 - channel] / 2, 0), 1)) * 255 - Double(shown[to + channel])) <= 1 }
                     let value = Double(min(max((light * toSRGB[channel]).sum(), 0), 1))
                     let encoded = value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
                     return abs(encoded * 255 - Double(shown[to + channel])) <= 1
@@ -118,6 +125,32 @@ import SpriteKitShim
             }
         }
         return count
+    }
+
+    /// How many pixels change when eight million triangles are drawn out of
+    /// sight, in `hidden` balls between what has edges and what is behind
+    /// them.
+    func strained(hidden: Int = 1000) throws -> Int {
+        func picture(hidden: Int) throws -> Picture {
+            try draw(ParityScene(name: "strained", width: 512, height: 384) { renderer in
+                renderer.cameraSettings.colorBackground = .color(gray(0))
+                renderer.orthographic(from: V3(0, 0, 10), height: 4)
+                renderer.sun(from: V3(1, 2, 4), lux: 1000)
+                for i in 0..<24 {
+                    let bar = renderer.add(.generateBox(width: 0.1, height: 3.4, depth: 0.1), [surface(color(0.1, 0.1, 0.1), roughness: 1)], at: V3(Float(i) * 0.2 - 2.3, 0, 2))
+                    bar.orientation = Transform(roll: 0.15).rotation
+                }
+                if hidden > 0 {
+                    let ball = MeshResource.generateSphere(radius: 1.2)
+                    let places = try LowLevelInstanceData(instanceCount: hidden)
+                    places.withMutableTransforms { for i in 0..<hidden { $0[i] = Transform(translation: V3(Float(i % 16) * 0.1 - 0.75, 0, 0)).matrix } }
+                    renderer.add(ball, [surface(color(0.9, 0.1, 0.1), roughness: 1)], at: V3(0, 0, -4)).components.set(try MeshInstancesComponent(mesh: ball, instances: places))
+                }
+                renderer.add(.generatePlane(width: 8, height: 6), [UnlitMaterial(color: .white)], at: V3(0, 0, -1))
+            })
+        }
+        let light = try picture(hidden: 0).values, heavy = try picture(hidden: hidden).values
+        return stride(from: 0, to: light.count, by: 4).count { i in (0..<3).contains { abs(light[i + $0] - heavy[i + $0]) > 0.01 } }
     }
 
     /// How many buffers and textures stay behind once a scene and its backdrop

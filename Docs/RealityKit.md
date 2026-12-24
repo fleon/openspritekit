@@ -124,7 +124,7 @@ mean the same on both sides with no correction in a shader.
 | Wanted | Asked for | Without it |
 |---|---|---|
 | Linear, unclamped colour | `GL_EXT_color_buffer_half_float` or `_float` (RGBA16F) | SRGB8_ALPHA8, which keeps the dark end smooth; light over 1 clips |
-| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit, always so in WebGL 2 |
+| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit, always so in WebGL 2 and in a pass of over 500,000 triangles (`mostIndicesInTiles`), where a phone may run out of room, resolve halfway and spoil edges |
 | 4 samples in RGBA16F | `glGetInternalformativ` | 2, or none |
 | Anisotropic filtering | `GL_EXT_texture_filter_anisotropic` | Trilinear |
 | Float textures filtered | Half float: core in ES 3 | |
@@ -183,7 +183,8 @@ let brick = CustomMaterial.SurfaceShader(named: "brick", in: library)
 ```
 
 On Apple that is the app's compiled Metal library. Off Apple it is every
-`.glsl` file in the game's `Shaders` resource folder. A function named `brick`
+`.glsl` file in the game's `Shaders` resource folder. An APK, a web pack
+and a desktop game's folder have it as `resources/Shaders/`. A function named `brick`
 in one of them is the Metal one's twin. A name with no twin throws where Apple's
 throws for a missing function. `makeLibrary(source:options:)` takes GLSL off
 Apple, for shaders made at run time.
@@ -241,6 +242,35 @@ void brick() {
 - **Checking:** a tool will hold the two sets of names together and compile
   every GLSL function, so a missing or broken twin fails a build and not a
   player.
+
+### A post effect of the game's
+
+A game that turns Apple's tone mapping off draws `RealityRenderer`'s texture to
+the screen itself, with a Metal fragment function. Its GLSL twin takes nothing
+and returns nothing, as a surface's does, and is run for each of the screen's
+pixels:
+
+```glsl
+void grade() {
+    float3 color = texture(post_picture, post_uv()).rgb * post_value(0).x;
+    post_set_color(pow(saturate(color), float3(1.0 / 2.2)));
+}
+```
+
+```swift
+backdrop.postEffect = try RealityPostEffect(named: "grade", in: library, values: [SIMD4(1.2, 0, 0, 0)])
+```
+
+- **`post_picture`** holds the numbers Apple's texture does: linear light, in
+  Display P3's primaries, half floats where the GPU can draw into them. It is
+  read linearly and has a size of its own (`textureSize`), the render scale's.
+- **`post_uv()`** is 0, 0 at the top left, as Metal's is.
+- **`post_value(0)` to `post_value(3)`** are `values`, which can change every
+  frame.
+- **What is set goes to the screen as it is,** and the screen takes it for sRGB.
+  The function therefore encodes it, and turns P3 into sRGB if it is to.
+- One that doesn't compile is named once in the log, and the picture is shown as
+  without it.
 
 ## What Apple's renderer does
 
@@ -508,21 +538,26 @@ Measured by `Reality/Scripts/on-device.sh <serial> bench` on a Galaxy M31
 (Mali-G72 MP3, a mid-range phone of 2020): hills that fill the view under one
 sun, in milliseconds a frame with four samples. The phone runs its GPU at 1,053 MHz
 until it has been busy for a minute or two, and then at 764: **the second
-number is what a game gets for long.**
+number is what a game gets for long,** worked out here from the two clocks.
+Keep the phone awake meanwhile: with its screen off it slows its memory, and
+everything takes three times as long.
 
 | Triangles | 1600 × 720 | 2340 × 1080 | 1120 × 503 |
 |---|---|---|---|
-| 2,000 | 8.6, then 11.9 ms | 18.5 | 4.4, then 6.0 |
-| 100,000 | 12.6, then 17.3 | 24.0 | 7.3, then 10.0 |
-| 200,000 | 14.7, then 20.3 | 27.0 | 8.9, then 12.2 |
-| 400,000 | 18.0, then 24.8 | 31.4 | 11.4, then 15.7 |
-| 800,000 | 22.6, then 31.1 | 37.7 | 15.0, then 20.7 |
-| 1,600,000 | 30.7, then 42.1 | 48.1 | 22.1, then 30.3 |
+| 2,000 | 8.9, then 12.3 ms | 19.0 | 4.5, then 6.2 |
+| 100,000 | 12.8, then 17.6 | 24.5 | 7.4, then 10.2 |
+| 200,000 | 14.9, then 20.5 | 27.5 | 9.0, then 12.4 |
+| 400,000 | 18.2, then 25.1 | 31.8 | 11.5, then 15.8 |
+| 800,000 | 22.7, then 31.3 | 38.0 | 15.0, then 20.7 |
+| 1,600,000 | 36.2, then 49.9 | 60.1 | 24.5, then 33.8 |
 
 - **Pixels cost most:** at 1080p an empty scene already misses 60 frames a
   second. A 3D picture of about 1120 × 500, under an interface at the screen's
   own size, is what this phone holds at 60.
-- **Four samples** cost 1 to 2 ms with few triangles and 10 with 1.6 million.
+- **Four samples** cost 1 to 3 ms with up to 200,000 triangles, 5 with 400,000
+  and 16 with 1.6 million, where they no longer fit in tile memory: past
+  500,000 triangles in view they are kept in renderbuffers, for 5 ms more at
+  1600 × 720.
 - **A shadow** adds 10 to 15 ms at 1600 × 720: its filter takes nine looks a
   pixel. While nothing in it moves its map isn't drawn again, which saves 1 to
   4 ms.
@@ -595,7 +630,8 @@ Each step draws something, and has its parity scenes and its tests:
 5. Textures and custom shaders in pairs. *Built.*
 6. Instancing, and alike draws sent together. *Built.*
 7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
-8. A whole scene of over a million triangles, on every platform.
+8. A whole scene of over a million triangles, on every platform. *Drawn on
+   Android and the web.*
 9. Skeletons, clips and blending.
 10. Picking, perspective, point lights, transparency, the rest of the subset.
 11. `PlatformReality` and the shader pair checker.

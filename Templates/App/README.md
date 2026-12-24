@@ -135,6 +135,7 @@ itself.
    | `Assets/Fonts/*.ttf`, `*.otf` | `fonts/` | `Shell.start(fonts:)`, `Bundle.main` |
    | `Assets/Music`, `Assets/SFX` | `audio/Music`, `audio/SFX` | `AudioAssets` |
    | `Assets/*.json`, Play Games' mapping | `resources/` | `Bundle.main` |
+   | `Assets/Shaders/*.glsl` (a game in 3D) | `resources/Shaders/` | `makeDefaultLibrary()` |
    | `Assets/*.lproj/*.strings`, `*.stringsdict` | `lproj/` | `Bundle.main` |
 
    `fonts/` and `resources/` are `ResourceBundle.defaultFolder`, the rule

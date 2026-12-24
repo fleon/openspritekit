@@ -5,7 +5,8 @@ import PackageDescription
 // the 2D renderer's own context. Not for a Mac, whose shells there are none of
 // (`Scripts/parity.sh` is what draws there).
 //
-//   Web/Scripts/build.sh --package-path Reality/Demo --product RealityWebDemo
+//   Reality/Scripts/demo-files.sh /tmp/files                               # its font and shaders
+//   Web/Scripts/build.sh --package-path Reality/Demo --product RealityWebDemo --files /tmp/files
 //   swift build --package-path Reality/Demo --product RealityDesktopDemo   # Windows, as Desktop/ is built
 //   Reality/Scripts/demo-android.sh                                        # an APK
 let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM")

@@ -41,19 +41,22 @@ public extension SKColor {
 // MARK: - Colour spaces
 
 /// A placeholder: the shim does no colour management, so every space is the
-/// device's own and this only exists to be passed and ignored.
+/// device's own and this only exists to be passed and ignored. Only
+/// RealityKit's port heeds its name (`CGColor(colorSpace:components:)`).
 public final class CGColorSpace: @unchecked Sendable {
     public enum Model: Sendable { case rgb, monochrome }
     public let model: Model
+    /// The one it was asked for by, if it was.
+    public let name: String?
 
-    public init(model: Model) { self.model = model }
+    public init(model: Model, name: String? = nil) { (self.model, self.name) = (model, name) }
 
     public static let sRGB = "kCGColorSpaceSRGB"
     public static let extendedSRGB = "kCGColorSpaceExtendedSRGB"
     public static let genericGrayGamma2_2 = "kCGColorSpaceGenericGrayGamma2_2"
 
     public convenience init?(name: String) {
-        self.init(model: name == CGColorSpace.genericGrayGamma2_2 ? .monochrome : .rgb)
+        self.init(model: name == CGColorSpace.genericGrayGamma2_2 ? .monochrome : .rgb, name: name)
     }
 }
 
