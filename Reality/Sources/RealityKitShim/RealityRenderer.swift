@@ -189,7 +189,7 @@ public class RealityRenderer {
         onComplete?(self)
     }
 
-    private var hadShadowLights = false
+    private var expected = RealityFrame.Expected()
 
     /// The frame as it stands, for an output of this many pixels. Nil with
     /// nothing to see it by.
@@ -197,8 +197,8 @@ public class RealityRenderer {
         if let activeCamera, activeCamera.hasCamera { lastCamera = activeCamera }
         // A camera has to be somewhere in the renderer's own hierarchy.
         guard let camera = lastCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
-        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, time: Float(time), expectsShadows: hadShadowLights)
-        hadShadowLights = frame.hasShadowLights
+        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, time: Float(time), expected: expected)
+        expected = frame.wanted
         return frame
     }
 }

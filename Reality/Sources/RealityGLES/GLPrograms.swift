@@ -32,7 +32,7 @@ final class GLProgram {
         var linked: GLint = 0
         glGetProgramiv(object.name, gl(GL_LINK_STATUS), &linked)
         guard linked != 0 else { throw RealityGLError("a program doesn't link: \(Self.log { glGetProgramInfoLog(object.name, $0, $1, $2) })") }
-        for (block, binding) in [("Frame", Shaders.frameBinding), ("Draw", Shaders.drawBinding)] {
+        for (block, binding) in [("Frame", Shaders.frameBinding), ("Draw", Shaders.drawBinding), ("Local", Shaders.localBinding), ("Nearby", Shaders.nearbyBinding)] {
             let index = glGetUniformBlockIndex(object.name, block)
             if index != GLuint.max { glUniformBlockBinding(object.name, index, binding) }
         }
@@ -87,7 +87,7 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case let .lit(hasShadows, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(hasShadows: hasShadows))
+        case let .lit(hasShadows, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(hasShadows: hasShadows, way))
         case let .unlit(isToneMapped, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
@@ -118,7 +118,7 @@ final class GLPrograms {
         } catch {
             guard let function = look.function else { throw error }
             print("Shaders: \(function.name): \(error)")
-            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
+            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended, readsNear: look.way.readsNear))
         }
     }
 }

@@ -101,6 +101,40 @@ import RealityKitShim
         }
     }
 
+    /// Point lights over 1,000 models of 500 triangles: small ones, of which
+    /// about four reach any one place, then ones that reach everything; and spot
+    /// lights with a shadow each.
+    static func runLights(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: 1000 models of 500 triangles under a sun")
+        func measure(_ name: String, _ light: (RealityRenderer) -> Void) throws {
+            print("  \(name): \(format(try self.measure(port, width: width, height: height, samples: 4) { renderer in crowd(1000, .alike, shadow: false, renderer); light(renderer) }))")
+        }
+        func points(_ count: Int, radius: Float, _ renderer: RealityRenderer) {
+            let across = Int((Float(count) * 1.8).squareRoot().rounded(.up))
+            for index in 0..<count {
+                let light = PointLight()
+                light.light = PointLightComponent(color: color(1, 0.7, Double(index % 4) / 4), intensity: 6000, attenuationRadius: radius)
+                light.position = V3((Float(index % across) + 0.5) / Float(across) * 22 - 11, 0.8, (Float(index / across) + 0.5) / Float(across) * 26 - 7)
+                renderer.entities.append(light)
+            }
+        }
+        try measure("none") { _ in }
+        try measure("one out of view") { renderer in points(1, radius: 1, renderer); renderer.entities[renderer.entities.count - 1].position.x = 500 }
+        for count in [4, 16, 64, 200] { try measure("\(count) small points") { points(count, radius: 14 / Float(count).squareRoot() * 1.6, $0) } }
+        for count in [1, 2, 4, 8] { try measure("\(count) points that reach everything") { points(count, radius: 60, $0) } }
+        for (count, hasShadow) in [(1, false), (1, true), (4, false), (4, true)] {
+            try measure("\(count) spots\(hasShadow ? " with shadows" : "")") { renderer in
+                for index in 0..<count {
+                    let light = SpotLight()
+                    light.light = SpotLightComponent(intensity: 60000, innerAngleInDegrees: 50, outerAngleInDegrees: 80, attenuationRadius: 20)
+                    light.look(at: V3(Float(index) * 5 - 7, 0, 0), from: V3(Float(index) * 5 - 8, 7, 2), relativeTo: nil)
+                    light.shadow = hasShadow ? .init() : nil
+                    renderer.entities.append(light)
+                }
+            }
+        }
+    }
+
     /// All over a floor in view.
     private static func characters(_ count: Int, _ mesh: MeshResource, isCopied: Bool, shadow: Bool, _ renderer: RealityRenderer) throws -> [ModelEntity] {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)

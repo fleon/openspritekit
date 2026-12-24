@@ -299,6 +299,129 @@ struct RealityFrameTests {
         }
     }
 
+    private func point(_ radius: Float = 1, at place: SIMD3<Float>, in renderer: RealityRenderer) -> PointLight {
+        let light = PointLight()
+        light.light.attenuationRadius = radius
+        light.position = place
+        renderer.entities.append(light)
+        return light
+    }
+
+    @discardableResult
+    private func spot(_ shadow: SpotLightComponent.Shadow? = nil, _ outer: Float = 60, from: SIMD3<Float>, to: SIMD3<Float> = SIMD3(0, 0, 0), in renderer: RealityRenderer) -> SpotLight {
+        let light = SpotLight()
+        light.light.outerAngleInDegrees = outer
+        light.shadow = shadow
+        light.look(at: to, from: from, relativeTo: nil)
+        renderer.entities.append(light)
+        return light
+    }
+
+    /// The numbers of the lights that reach each draw, by where it is.
+    private func reaching(_ frame: RealityFrame) -> [Float: [UInt8]] {
+        Dictionary(uniqueKeysWithValues: frame.draws.map { draw in
+            let first = (draw.near >> 8) * 4
+            return (frame.placements[draw.placement].world.columns.3.x, Array(frame.nearby[first..<(first + (draw.near & 255))]))
+        })
+    }
+
+    @Test func givesEachDrawTheLightsThatReachIt() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        for x in [Float(-0.9), -0.4, 0, 0.4, 0.9] { _ = add(box, SimpleMaterial(), at: SIMD3(x, 0, 0), to: renderer) }
+        _ = add(box, UnlitMaterial(color: .red), at: SIMD3(0.1, 0, 0), to: renderer)
+        #expect(try !frame(renderer).hasLocalLights)
+        // Six over the left of it, one over all, and one out of view between.
+        for _ in 0..<3 { _ = point(0.6, at: SIMD3(-0.9, 0, 0), in: renderer) }
+        _ = point(at: SIMD3(-9, 0, 0), in: renderer)
+        for _ in 0..<3 { _ = point(0.6, at: SIMD3(-0.9, 0, 0), in: renderer) }
+        let wide = point(.infinity, at: SIMD3(0, 50, 0), in: renderer)
+        // As the first frame with them has it, and as the next.
+        for _ in 0..<2 {
+            let frame = try frame(renderer)
+            #expect(frame.localLights.count == 7 && frame.hasLocalLights && frame.nearby.count == 12)
+            #expect(reaching(frame) == [-0.9: [0, 1, 2, 3, 4, 5, 6], -0.4: [0, 1, 2, 3, 4, 5, 6], 0: [6], 0.4: [6], 0.9: [6], 0.1: []])
+        }
+        // Out of view they still count for which shaders are used.
+        renderer.entities.remove(at: try #require(renderer.entities.firstIndex { $0 === wide }))
+        for index in renderer.entities.indices.reversed() where renderer.entities[index] is PointLight && renderer.entities[index].position.x == -0.9 { renderer.entities.remove(at: index) }
+        let frame = try frame(renderer)
+        #expect(frame.hasLocalLights && frame.localLights.isEmpty && frame.nearby.isEmpty)
+    }
+
+    @Test func leavesOutLightsThatGiveNone() throws {
+        let renderer = try renderer()
+        for change: (inout PointLightComponent) -> Void in [
+            { $0.intensity = 0 }, { $0.intensity = -5 }, { $0.intensity = .nan }, { $0.color = .black }, { $0.attenuationRadius = 0 }, { $0.attenuationRadius = .nan }, { $0.attenuationFalloffExponent = .nan },
+        ] { change(&point(at: SIMD3(0, 0, 0), in: renderer).light) }
+        for outer in [Float(45), 20, 360, 400, .nan] { spot(nil, outer, from: SIMD3(0, 3, 0), in: renderer) }
+        #expect(try !frame(renderer).hasLocalLights)
+        _ = point(at: SIMD3(0, 0, 0), in: renderer).light.attenuationFalloffExponent = -3
+        spot(from: SIMD3(0, 3, 0), in: renderer)
+        #expect(try frame(renderer).localLights.map(\.exponent) == [0, 2])
+    }
+
+    @Test func leavesOutWhatASpotShinesPast() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        for x in [Float(-0.9), -0.4, 0, 0.4, 0.9] { _ = add(box, SimpleMaterial(), at: SIMD3(x, 0, 0), to: renderer) }
+        spot(nil, 50, from: SIMD3(-1.1, 1, 0), to: SIMD3(-1.1, 0, 0), in: renderer)
+        // Away from all of them, and wide enough for all.
+        spot(nil, 50, from: SIMD3(0, 1, 0), to: SIMD3(0, 2, 0), in: renderer)
+        spot(nil, 170, from: SIMD3(0, 0.3, 0), in: renderer)
+        #expect(try reaching(frame(renderer)) == [-0.9: [0, 2], -0.4: [2], 0: [2], 0.4: [2], 0.9: [2]])
+    }
+
+    /// Past as many as there can be, the brightest from here in their order.
+    @Test func keepsTheBrightestLights() throws {
+        let renderer = try renderer()
+        for index in 0..<300 { point(.infinity, at: SIMD3(0, 0, 0), in: renderer).light.intensity = index % 10 == 0 ? 1 : Float(1000 + index) }
+        _ = add(.generateBox(size: 0.1), SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer)
+        let frame = try frame(renderer), kept = frame.localLights.map(\.color.x)
+        #expect(kept.count == 255 && kept == kept.sorted() && kept[0] > 5 * kept[254] / 10)
+        #expect(frame.draws[0].near == 255)
+    }
+
+    /// Suns come first wherever they are, then spots, those nobody sees too.
+    @Test func sharesEightShadowsWithSpots() throws {
+        let renderer = try renderer()
+        for index in 0..<8 { spot(.init(), from: SIMD3(index == 1 ? 90 : 0, 3, 0), to: SIMD3(index == 1 ? 90 : 0, 0, 0), in: renderer) }
+        for _ in 0..<2 { sun(.init(shadowProjection: .fixed(), depthBias: 1), from: SIMD3(0, 5, 1), in: renderer) }
+        let frame = try frame(renderer)
+        #expect(frame.lights.map(\.shadow) == [0, 1])
+        // The one that isn't seen has a map's place and no map.
+        #expect(frame.localLights.map(\.shadow) == [2, 3, 4, 5, 6, nil, nil])
+        #expect(frame.shadows.map(\.layer) == [0, 1, 2, 2, 2, 2, 3] && frame.shadowLayers == 4)
+        #expect(frame.shadows.map(\.isQuarter) == [false, false, true, true, true, true, true])
+        #expect(frame.shadows.suffix(5).map(\.corner) == [SIMD2(0, 0), SIMD2(512, 0), SIMD2(0, 512), SIMD2(512, 512), SIMD2(0, 0)])
+    }
+
+    @Test func fitsAShadowToASpotsCone() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        let light = spot(.init(), 90, from: SIMD3(0, 4, 0), in: renderer)
+        // Under it, at its side, behind it, further than it goes.
+        for place in [SIMD3<Float>(0, 0, 0), SIMD3(3.9, 0, 0), SIMD3(5, 0, 0), SIMD3(0, 5, 0), SIMD3(0, -7, 0)] { _ = add(box, SimpleMaterial(), at: place, to: renderer) }
+        func shadow(_ change: (inout SpotLightComponent.Shadow) -> Void) throws -> RealityFrame.Shadow? {
+            var shadow = SpotLightComponent.Shadow()
+            change(&shadow)
+            light.shadow = shadow
+            return try frame(renderer).shadows.first
+        }
+        let plain = try #require(try shadow { _ in })
+        #expect(plain.casters.count == 2 && abs(plain.offset - 2 * 1.023 / 512) < 1e-6)
+        let side = plain.projection * SIMD4<Float>(1.023 * 4, 0, 0, 1)
+        #expect(abs(abs(side.x / side.w) - 1) < 1e-4 || abs(abs(side.y / side.w) - 1) < 1e-4)
+        #expect(try shadow { $0.zNear = .fixed(4.2) }?.casters.isEmpty == true)
+        #expect(try shadow { $0.zFar = .fixed(3.5) }?.casters.isEmpty == true)
+        #expect(try shadow { $0.cullModeOverride = .front }?.casters.allSatisfy { $0.culling == .front } == true)
+        for change: (inout SpotLightComponent.Shadow) -> Void in [{ $0.zNear = .fixed(0) }, { $0.zNear = .fixed(-1) }, { $0.zNear = .fixed(20) }, { $0.depthBias = .nan }, { $0.zFar = .fixed(.nan) }] {
+            #expect(try shadow(change) == nil)
+        }
+        // One that ends before what is seen begins.
+        light.position.y = 60
+        #expect(try shadow { _ in } == nil)
+        light.light.attenuationRadius = .infinity
+        #expect(try shadow { _ in }?.casters.count == 5)
+    }
+
     @Test func givesARendererBackItsRoots() throws {
         let entity = Entity()
         try {
