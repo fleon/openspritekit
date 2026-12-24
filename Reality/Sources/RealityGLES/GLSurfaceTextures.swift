@@ -94,14 +94,16 @@ final class GLSurfaceTextures {
     func send(_ frame: RealityFrame) {
         glActiveTexture(gl(GL_TEXTURE0))
         var last: SurfaceTextures?, sent = Set<ObjectIdentifier>()
-        func send(_ textures: SurfaceTextures?) {
-            guard let textures, textures !== last else { return }
+        func send(_ surface: SurfaceDescription?) {
+            guard let surface, let textures = surface.textures, textures !== last else { return }
             last = textures
             guard sent.insert(ObjectIdentifier(textures)).inserted else { return }
-            for entry in textures.entries where entry.texture.resource.isFlat { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
+            // Only an environment's light asks how much of it gets there.
+            let hasOcclusion = !frame.skies.isEmpty || surface.isOwn
+            for entry in textures.entries where entry.texture.resource.isFlat && (hasOcclusion || entry.slot != .ambientOcclusion) { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
         }
-        for batch in frame.batches { send(frame.draws[batch.lowerBound].surface.textures) }
-        for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].surface?.textures) } }
+        for batch in frame.batches { send(frame.draws[batch.lowerBound].surface) }
+        for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].surface) } }
         bound = nil
     }
 

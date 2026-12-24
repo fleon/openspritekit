@@ -139,7 +139,10 @@ extension ParityScene {
 
     /// Light past 1 from a cube, one whose mirror's picture is made small, and
     /// one the scene has filtered itself.
-    static let brightCube = ParityScene(name: "bright-cube", width: 288, height: 192) { renderer in
+    ///
+    /// Apple's blurs a small sun a little otherwise: rough metal that faces it at
+    /// a grazing angle is up to 5% darker there.
+    static let brightCube = ParityScene(name: "bright-cube", width: 288, height: 192, outliers: 0.2) { renderer in
         renderer.cameraSettings.isToneMappingEnabled = false
         renderer.cameraSettings.colorBackground = .color(gray(0.1))
         renderer.orthographic(from: V3(0, 2, 10), height: 6)

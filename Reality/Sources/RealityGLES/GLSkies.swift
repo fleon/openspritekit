@@ -4,13 +4,14 @@ import RealityKitShim
 import SpriteKitShim
 
 /// An environment on the GPU: what a mirror shows, a level for each step of
-/// roughness, and the light that falls on a surface each way.
+/// roughness, and the light that falls on a surface each way. Black if there is
+/// none.
 private final class GLSky {
-    let specular: GLObject
-    let diffuse: GLObject
+    let specular: GLObject?
+    let diffuse: GLObject?
     let levels: Int
 
-    init(specular: GLObject, diffuse: GLObject, levels: Int) { (self.specular, self.diffuse, self.levels) = (specular, diffuse, levels) }
+    init(specular: GLObject?, diffuse: GLObject?, levels: Int) { (self.specular, self.diffuse, self.levels) = (specular, diffuse, levels) }
 }
 
 /// The environments of what is drawn, made ahead of it and bound for each.
@@ -60,11 +61,13 @@ final class GLSkies {
     private func current(_ resource: EnvironmentResource, _ programs: GLPrograms, _ abilities: GLAbilities, _ emptyArray: GLObject?) throws -> GLSky {
         // The game may change its own at any time.
         if case let .filtered(specular, diffuse) = resource.source {
-            let sky = GLSky(specular: GLImage.current(specular.storage).object, diffuse: GLImage.current(diffuse.storage).object, levels: specular.mipmapLevelCount)
+            // Either may be flat by now.
+            func cube(_ texture: TextureResource) -> GLObject? { texture.isFlat ? nil : GLImage.current(texture.storage).object }
+            let sky = GLSky(specular: cube(specular), diffuse: cube(diffuse), levels: specular.mipmapLevelCount)
             resource.backing = sky
             return sky
         }
-        if let sky = held(resource), !sky.specular.isLost { return sky }
+        if let sky = held(resource), let specular = sky.specular, !specular.isLost { return sky }
         for state in [GL_DEPTH_TEST, GL_STENCIL_TEST, GL_CULL_FACE, GL_BLEND, GL_SCISSOR_TEST] { glDisable(gl(state)) }
         glColorMask(1, 1, 1, 1)
         glBindVertexArray(emptyArray?.name ?? 0)
@@ -138,6 +141,8 @@ final class GLSkies {
         try draw(fall, into: diffuse, size: Self.diffuseSize)
         let sky = GLSky(specular: specular, diffuse: diffuse, levels: count)
         resource.backing = sky
+        // The whole of it is only needed once.
+        if case let .cube(storage) = resource.source { storage.backing = nil }
         return sky
     }
 

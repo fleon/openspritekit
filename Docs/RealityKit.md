@@ -171,7 +171,9 @@ its own, which `Scripts/demo-apple.sh` puts right.
 
 **Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
 iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
-all of it needs tvOS 26. The toolkit's other modules keep their lower floor:
+all of it needs tvOS 26. Of `EnvironmentResource`, `init(equirectangular:options:)`
+and `init(skybox:specular:diffuse:)` came with the 27 systems, the others with
+18. The toolkit's other modules keep their lower floor:
 `PlatformReality` marks its own.
 
 ## Metal's types off Apple
@@ -480,13 +482,14 @@ table.components.set(ImageBasedLightReceiverComponent(imageBasedLight: room))
   `Parity/Probes/sky.swift` and `sky.py`.
 - **How it is made:** the port draws the blurred copies on the GPU, before the
   first frame that shows one. Apple's has its own ways there and the two differ
-  by less than 1% in smooth skies. Off Apple there is one `samplingQuality`,
+  by less than 1% in smooth skies. Round a small sun in the picture, rough metal
+  is up to 5% brighter here at a grazing angle. Off Apple there is one `samplingQuality`,
   `compression` does nothing, and a GPU that can't draw into half floats (few
   can't) loses whatever is over 1.
 - **Its size:** a quarter of the picture's width, down to a power of two, for each
   of six faces, 8 bytes a texel and a third more for its levels: 1 MB from 512 ×
   256, 67 MB from 4096 × 2048. Only smooth metal shows more than 128 across
-  (1 MB), so give `specularCubeDimension` for large pictures.
+  (1 MB), so make large pictures smaller, or give a `specularCubeDimension`.
 
 ### Order
 
@@ -1173,6 +1176,9 @@ Each step draws something, and has its parity scenes and its tests:
   `EnvironmentLightingConfigurationComponent` (which changed nothing on Apple as
   we measured it) and a `VirtualEnvironmentProbeComponent` aren't there. A game
   that shows its sky draws it itself, on a ball round the camera.
+- **An `ImageBasedLightReceiverComponent`** holds its light on Apple. Here it
+  doesn't, as it is often the entity itself or one above it: keep it in the
+  scene, where it has to be to light anything.
 - **A plain normal** leans by some 0.003 on Apple, towards −u and −v of the mesh,
   as if from a normal map of bytes whose middle isn't quite 0. A light that
   falls aslant is up to 1% brighter or dimmer by it, and more where it only
@@ -1205,8 +1211,9 @@ Each step draws something, and has its parity scenes and its tests:
   both show what they should.
 - **`jointTransforms` and `jointNames`** answer for the last mesh on Apple until
   the next frame, and a pose set while the model is nil is kept for the next one.
-- **A ball flattened to exactly nothing** is black here and lit by half on
-  Apple, and so is a flattened box that is turned. Such a model has no normals.
+- **A ball flattened to exactly nothing** is black here under a sun and lit by
+  half on Apple, and so is a flattened box that is turned. Such a model has no
+  normals. An environment lights it on both, not quite alike.
 - **Not in a `CustomMaterial`:** clearcoat, `textureCoordinateTransform`, choosing
   the uvs of a plain material and swizzles on its slots, and in its shaders `uv3`
   to `uv7`, the hover state and a surface's `instance_id`. None of it compiles.
