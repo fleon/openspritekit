@@ -102,7 +102,7 @@ private typealias Shadow = DirectionalLightComponent.Shadow
 }
 
 extension ParityScene {
-    static let skeletons = [posed, posedAnew, posedLooks, posedAlike, contents]
+    static let skeletons = [posed, posedAnew, posedLooks, posedAlike, played, contents]
 
     @MainActor private static func stage(_ renderer: RealityRenderer, height: Float) {
         renderer.cameraSettings.isToneMappingEnabled = false
@@ -179,6 +179,43 @@ extension ParityScene {
         }
         return scene
     }()
+
+    /// Reeds held in the middle of clips: between two frames, two clips
+    /// mixed, one added to another, one for some joints only, in a sequence,
+    /// and a clip that moves the reed itself while another bends it.
+    static let played = ParityScene(name: "played", width: 320, height: 192) { renderer in
+        stage(renderer, height: 5)
+        let clay = surface(color(0.85, 0.5, 0.3), roughness: 0.4), reed = Reed(), mesh = try reed.mesh(), names = reed.skeleton.joints.map(\.name)
+        @MainActor func clip(_ poses: [[Transform]], _ names: [String] = names, isAdditive: Bool = false) throws -> AnimationResource {
+            try .generate(with: SampledAnimation<JointTransforms>(jointNames: names, frames: poses.map { JointTransforms($0) }, frameInterval: 0.5, isAdditive: isAdditive, bindTarget: .jointTransforms))
+        }
+        let left = try clip([reed.bend(0, 0.1), reed.bend(0.1, 0.4)]), right = try clip([reed.bend(0, -0.1), reed.bend(0.2, -0.5, scale: V3(1.1, 1, 1.1))])
+        let curl = try clip([[Transform]](repeating: (0..<4).map { _ in Transform(pitch: 0.3) }, count: 2), isAdditive: true), tip = try clip([Array(reed.bend(0.7).suffix(2)), Array(reed.bend(0.9).suffix(2))], Array(names.suffix(2)))
+        @MainActor func hold(_ model: ModelEntity, _ clip: AnimationResource, at time: TimeInterval, layer: Int = 0, _ blend: Float = 1) {
+            let playing = model.playAnimation(clip, blendLayerOffset: layer, startsPaused: true)
+            playing.time = time
+            playing.blendFactor = blend
+        }
+        @MainActor func stand(_ x: Float, _ z: Float) -> ModelEntity { renderer.add(mesh, [clay], at: V3(x, 0, z)) }
+        for (index, time) in [0, 0.2, 0.35, 0.5].enumerated() { hold(stand(Float(index) * 1.1 - 3.6, -1), left, at: time) }
+        for (index, blend) in [Float(0.25), 0.5, 0.75].enumerated() {
+            let model = stand(Float(index) * 1.1 + 0.9, -1)
+            hold(model, left, at: 0.4)
+            hold(model, right, at: 0.3, layer: 1, blend)
+        }
+        for (index, blend) in [Float(0.5), 1].enumerated() {
+            let model = stand(Float(index) * 1.1 - 3.6, 1)
+            hold(model, left, at: 0.4)
+            hold(model, curl, at: 0.1, layer: 1, blend)
+        }
+        let topped = stand(-1.2, 1)
+        hold(topped, left, at: 0.4)
+        hold(topped, tip, at: 0.25, layer: 1)
+        hold(stand(0, 1), try .sequence(with: [left, right]), at: 1.3)
+        let walker = stand(1, 1)
+        hold(walker, right, at: 0.4)
+        hold(walker, try .generate(with: SampledAnimation<Transform>(frames: [Transform(translation: V3(1, 0, 1)), Transform(scale: V3(1, 1.2, 1), rotation: Transform(yaw: 1.5).rotation, translation: V3(3.4, 0, 1))], frameInterval: 0.5, bindTarget: .transform)), at: 0.35)
+    }
 
     /// Poses that don't fit: named otherwise, or fewer than there are joints or
     /// skeletons; skeletons that are none; and what stays of a pose once it is

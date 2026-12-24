@@ -47,6 +47,9 @@ final class Stage {
     private let middle = Entity()
     private let ring = Entity()
     private let reeds: [ModelEntity]
+    private let lean: AnimationResource
+    /// What leans in the wind, by the reed.
+    private var leaning: [Int: AnimationPlaybackController] = [:]
 
     init() throws {
         renderer = try RealityRenderer()
@@ -94,7 +97,8 @@ final class Stage {
         }
         renderer.entities.append(ring)
 
-        // Some that sway, each on joints of its own.
+        // Some that sway, each on joints of its own: one clip, that each is
+        // somewhere else in.
         let mesh = try Self.reed(), green = Self.plain(SKColor(red: 0.55, green: 0.85, blue: 0.4, alpha: 1), roughness: 0.6)
         reeds = (0..<14).map { index in
             let reed = ModelEntity(mesh: mesh, materials: [green]), angle = (Float(index) + 0.5) * .pi / 7
@@ -102,6 +106,9 @@ final class Stage {
             return reed
         }
         renderer.entities.append(contentsOf: reeds)
+        let sway = try Self.clip((0...24).map { 0.2 * sin(Float($0) * .pi / 12) }, over: 3.9).repeat()
+        lean = try Self.clip([0.34, 0.4, 0.34], over: 0.5).repeat()
+        for (index, reed) in reeds.enumerated() { reed.playAnimation(sway).time = (Double(index) * 0.55).truncatingRemainder(dividingBy: 3.9) }
 
         // A field of posts: one entity, sent once. Under a shader of the
         // game's own, for only then does each copy cast a shadow.
@@ -124,10 +131,25 @@ final class Stage {
     func move(to time: TimeInterval) {
         ring.orientation = simd_quatf(angle: Float(time) * 0.5, axis: SIMD3(0, 1, 0))
         middle.orientation = simd_quatf(angle: Float(time) * -0.35, axis: SIMD3(0, 1, 0))
+        // A gust goes round every five seconds: each reed fades into another
+        // clip, over the one it plays, and out of it again.
         for (index, reed) in reeds.enumerated() {
-            let sway = Float(sin(time * 1.6 + Double(index) * 0.9)) * 0.2, turn = simd_quatf(angle: sway, axis: SIMD3(0, 0, 1))
-            reed.jointTransforms = (0..<Self.joints).map { Transform(rotation: turn, translation: SIMD3(0, $0 == 0 ? 0 : Self.step, 0)) }
+            let since = (time - Double(index) * 0.15).truncatingRemainder(dividingBy: 5), isInGust = since > 3 && since < 3.8
+            if isInGust, leaning[index] == nil {
+                leaning[index] = reed.playAnimation(lean, transitionDuration: 0.5, blendLayerOffset: 1)
+            } else if !isInGust, let gone = leaning.removeValue(forKey: index) {
+                gone.stop(blendOutDuration: 0.9)
+            }
         }
+    }
+
+    /// Every joint turned by as much, frame by frame.
+    private static func clip(_ turns: [Float], over duration: Float) throws -> AnimationResource {
+        try .generate(with: SampledAnimation<JointTransforms>(
+            jointNames: (0..<joints).map { "joint \($0)" },
+            frames: turns.map { turn in JointTransforms((0..<joints).map { Transform(rotation: simd_quatf(angle: turn, axis: SIMD3(0, 0, 1)), translation: SIMD3(0, $0 == 0 ? 0 : step, 0)) }) },
+            frameInterval: duration / Float(turns.count - 1), bindTarget: .jointTransforms
+        ))
     }
 
     private static let joints = 5, step: Float = 0.32

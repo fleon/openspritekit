@@ -137,7 +137,13 @@ public class RealityRenderer {
     /// All the time it was told has gone by.
     private var time: TimeInterval = 0
 
-    @MainActor public func update(_ deltaTime: TimeInterval) throws { time += deltaTime }
+    var subscribers = EventSubscribers()
+
+    /// Moves everything that is animated on.
+    @MainActor public func update(_ deltaTime: TimeInterval) throws {
+        time += deltaTime
+        AnimationPlayer.update(self, by: deltaTime)
+    }
 
     /// What a queue waits for, or tells others, round a frame. Off Apple there
     /// is one queue, where all that came before is done.
