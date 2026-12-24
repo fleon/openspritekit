@@ -21,7 +21,10 @@ import SpriteKitShim
     /// Those another has just started from.
     fileprivate var taken: Targets = []
     fileprivate var state = State.waiting
-    fileprivate var isHeld: Bool
+    fileprivate var isHeld: Bool { didSet { isHeldOutside = isHeld && isOutside } }
+    /// Whether it was told to wait while its entity was in no scene. As
+    /// Apple's, it goes on once there.
+    fileprivate var isHeldOutside = false
     /// How fast the next frame moves it on, and nil for not at all: what it
     /// was told by the frame before.
     fileprivate var pace: Float?
@@ -37,6 +40,9 @@ import SpriteKitShim
     fileprivate var isNew = true
     fileprivate var isSet = false
     fileprivate var hasBeenSeen = false
+    /// Whether it was played while its entity was in no scene: it hasn't left
+    /// one, then.
+    fileprivate var isFromOutside = false
     /// What it comes in and fades by: `now`, but a frame late when that is
     /// set.
     fileprivate var clock: TimeInterval = 0
@@ -88,7 +94,11 @@ import SpriteKitShim
         isBare = handoff.composes(at: layer) || handoff.kind == .replace
         moved = [clip.movesTransform ? .transform : [], clip.movesJoints ? .joints : []]
         targets = moved
+        isFromOutside = isOutside
+        isHeldOutside = isHeld && isOutside
     }
+
+    private var isOutside: Bool { entity?.root.renderer == nil }
 
     fileprivate var isOver: Bool {
         switch state {
@@ -96,6 +106,8 @@ import SpriteKitShim
         case .stopped, .takenOver, .told, .gone: true
         }
     }
+    /// Whether its end is still to be told.
+    fileprivate var hadStarted: Bool { state == .started || hasBeenSeen && (state == .stopped || state == .takenOver) }
     private var hasLeft: Bool { state == .left || state == .started && entity?.root.renderer == nil }
 
     public var isPaused: Bool { !isOver && !hasLeft && fade == nil && (isHeld || entity?.isActive != true) }
@@ -246,7 +258,7 @@ extension Entity {
 
     func play(_ new: AnimationPlaybackController) {
         // Out of a scene no frame comes to drop those that are over.
-        if clips.count >= 16, renderer == nil, entity?.root.renderer == nil {
+        if clips.count >= 16, renderer == nil, new.isFromOutside {
             begin()
             for clip in clips where clip.isOver && !clip.hasBeenSeen { forget(clip) }
             clips.removeAll { $0.state == .gone }
@@ -301,13 +313,14 @@ extension Entity {
             return
         }
         // One that is no more counts too.
-        if self.renderer !== renderer, self.renderer != nil || clips.contains(where: \.hasBeenSeen) { leave(self.renderer) }
+        if self.renderer !== renderer, self.renderer != nil || clips.contains(where: { $0.hasBeenSeen && $0.state != .told }) { leave(self.renderer) }
         self.renderer = renderer
         begin()
         let isEnabled = entity.isEnabledInHierarchy
         for clip in clips {
             if clip.state == .told { forget(clip) }
             guard let content = clip.clip else { continue }
+            if clip.isHeldOutside { clip.isHeld = false }
             if clip.state == .left { clip.state = .waiting }
             // One that fades goes on with it. The others start again when it
             // is back.
@@ -389,7 +402,7 @@ extension Entity {
     /// Its entity is no more.
     private func endAll() {
         for clip in clips {
-            let hadStarted = clip.state == .started
+            let hadStarted = clip.hadStarted
             forget(clip)
             if hadStarted { renderer?.tell(AnimationEvents.PlaybackTerminated(playbackController: clip), ofGone: entityID) }
         }
@@ -400,7 +413,8 @@ extension Entity {
         self.renderer = nil
         (baseTransform, baseJoints) = (nil, nil)
         for clip in clips {
-            let hadStarted = clip.state == .started || clip.hasBeenSeen && (clip.state == .stopped || clip.state == .takenOver)
+            if clip.isFromOutside, !clip.hasBeenSeen, !clip.isOver { continue }
+            let hadStarted = clip.hadStarted
             if clip.isOver, !hadStarted { forget(clip) } else if clip.isOver || clip.isHeld || clip.fade != nil { (clip.state, clip.now) = (.told, 0) } else {
                 clip.state = .left
                 clip.rewind()

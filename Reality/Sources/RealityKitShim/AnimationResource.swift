@@ -357,9 +357,10 @@ struct Track {
     /// The frames on both sides of `time`, and how far it is from the first to
     /// the second.
     func place(at time: TimeInterval) -> (from: Int, to: Int, part: Float) {
+        guard interval > 0 else { return (0, 0, 0) }
         let last = count - 1
         if time >= end { return (last, last, 0) }
-        let at = interval > 0 ? max(0, (time - start) / interval) : 0
+        let at = max(0, (time - start) / interval)
         guard at < TimeInterval(last) else { return (last, last, 0) }
         let from = Int(at)
         return isHeld ? (from + (at > TimeInterval(from) ? 1 : 0), from, 0) : (from, from + 1, Float(at - TimeInterval(from)))

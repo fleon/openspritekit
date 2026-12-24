@@ -242,6 +242,78 @@ import simd
                 if step == 6 { stage.renderer.entities.append(stage.entity) }
             }
         },
+        "stopped, freed": { stage in
+            var other: Entity? = Entity()
+            if let other {
+                stage.renderer.entities.append(other)
+                stage.played.append(other.playAnimation(try walk()))
+            }
+            try stage.steps(3)
+            stage.played[0].stop()
+            if let other { stage.renderer.entities.remove(other) }
+            other = nil
+            try stage.steps(2)
+        },
+        "played while away": { stage in
+            stage.play(try walk())
+            try stage.steps(14) { step in
+                if step == 3 {
+                    stage.played[0].stop()
+                    stage.renderer.entities.remove(stage.entity)
+                }
+                if step == 5 {
+                    stage.play(try walk(20))
+                    stage.played[1].time = 0.5
+                    stage.played.append(stage.entity.playAnimation(try bend(), blendLayerOffset: 1, startsPaused: true))
+                }
+                if step == 7 { stage.renderer.entities.append(stage.entity) }
+                if step == 9 { stage.played[2].resume() }
+            }
+        },
+        "waiting before its scene": { stage in
+            stage.renderer.entities.remove(stage.entity)
+            stage.play(try walk())
+            stage.played[0].pause()
+            stage.played.append(stage.entity.playAnimation(try bend(), blendLayerOffset: 1, startsPaused: true))
+            stage.played[1].time = 0.25
+            try stage.steps(10) { step in
+                if step == 2 { stage.renderer.entities.append(stage.entity) }
+                if step == 6 { for each in stage.played { each.resume() } }
+            }
+        },
+        "waiting before the first frame": { stage in
+            stage.renderer.entities.remove(stage.entity)
+            stage.play(try walk())
+            stage.played.append(stage.entity.playAnimation(try bend(), blendLayerOffset: 1, startsPaused: true))
+            stage.renderer.entities.append(stage.entity)
+            stage.played[0].pause()
+            try stage.steps(8) { if $0 == 4 { for each in stage.played { each.resume() } } }
+        },
+        "paused while away": { stage in
+            stage.play(try walk())
+            try stage.steps(10) { step in
+                if step == 3 { stage.renderer.entities.remove(stage.entity) }
+                if step == 5 { stage.played[0].pause() }
+                if step == 6 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "played while leaving": { stage in
+            stage.play(try walk())
+            try stage.steps(12) { step in
+                if step == 3 {
+                    stage.renderer.entities.remove(stage.entity)
+                    stage.play(try walk(20))
+                    stage.played[1].time = 0.5
+                }
+                if step == 6 { stage.renderer.entities.append(stage.entity) }
+            }
+        },
+        "frames of no time": { stage in
+            stage.play(try walk(count: 3) { $0.frameInterval = 0 })
+            try stage.steps(3)
+            stage.play(try walk(20, count: 3) { $0.frameInterval = 0 }.repeat())
+            try stage.steps(3)
+        },
         "two before a frame": { stage in
             stage.play(try walk())
             stage.play(try walk(20))

@@ -564,7 +564,8 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   one to the other over the time they share.
 - **Disabling an entity,** or taking it out of the scene, starts its clips again
   from 0 when it is back. A paused one is lost when its entity is taken out.
-  One that fades out goes on doing so while its entity is disabled. Another
+  One paused while its entity is in no scene, `startsPaused` too, plays once it is
+  in one: pause it after that. One that fades out goes on doing so while its entity is disabled. Another
   parent changes nothing, and a clone has no clips.
 - **No time isn't none:** a `trimDuration` of 0, or `repeat(count: 0)`, plays as
   if it wasn't there, so the latter never ends, though `duration` says 0. Within
