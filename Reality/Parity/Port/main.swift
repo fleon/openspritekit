@@ -31,7 +31,9 @@ import Foundation
 @MainActor func isPresented(_ port: Port) throws -> Bool {
     let misplaced = try port.misplaced(.shapes)
     print("\(misplaced == 0 ? "alike    " : "DIFFERENT") on the screen, behind an SKView: \(misplaced) pixels off")
-    return misplaced == 0
+    let turned = try port.misplaced(.shapes, isTurned: true)
+    print("\(turned == 0 ? "alike    " : "DIFFERENT") on the screen, through a function of the game's: \(turned) pixels off")
+    return misplaced == 0 && turned == 0
 }
 
 /// Whether what a scene made goes with it, and is made again in a new context.

@@ -77,11 +77,17 @@ import SpriteKitShim
 
     /// How many of a scene's pixels a backdrop (`RealityBackdrop`) puts on a
     /// screen in another colour, or another place, than sRGB has for them.
-    func misplaced(_ scene: ParityScene) throws -> Int {
+    /// With `isTurned`, through a function of the scene's own that turns the
+    /// picture over both ways, halves its light and swaps red and blue.
+    func misplaced(_ scene: ParityScene, isTurned: Bool = false) throws -> Int {
         let picture = try draw(scene)
         let reality = try RealityRenderer()
         try scene.build(reality)
         let backdrop = RealityBackdrop(reality, gl: renderer)
+        if isTurned {
+            let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void turn() { post_set_color(texture(post_picture, 1.0 - post_uv()).bgr * post_value(3).w); }", options: nil)
+            backdrop.postEffect = try library.map { try RealityPostEffect(named: "turn", in: $0, values: [SIMD4(), SIMD4(), SIMD4(), SIMD4(0, 0, 0, 0.5)]) }
+        }
         backdrop.render(width: scene.width, height: scene.height, elapsed: 1 / 60)
         // Off the view and back, for which all it draws into is made again.
         backdrop.wasTakenAway()
@@ -107,9 +113,10 @@ import SpriteKitShim
         var count = 0
         for y in 0..<scene.height {
             for x in 0..<scene.width {
-                let from = (y * scene.width + x) * 4, to = ((scene.height - 1 - y) * scene.width + x) * 4
+                let from = (isTurned ? (scene.height - y) * scene.width - 1 - x : y * scene.width + x) * 4, to = ((scene.height - 1 - y) * scene.width + x) * 4
                 let light = SIMD3(picture.values[from], picture.values[from + 1], picture.values[from + 2])
                 let isAlike = (0..<3).allSatisfy { channel in
+                    if isTurned { return abs(Double(min(max(light[2 - channel] / 2, 0), 1)) * 255 - Double(shown[to + channel])) <= 1 }
                     let value = Double(min(max((light * toSRGB[channel]).sum(), 0), 1))
                     let encoded = value <= 0.0031308 ? value * 12.92 : 1.055 * pow(value, 1 / 2.4) - 0.055
                     return abs(encoded * 255 - Double(shown[to + channel])) <= 1

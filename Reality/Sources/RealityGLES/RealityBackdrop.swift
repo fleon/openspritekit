@@ -8,9 +8,11 @@ import SpriteKitShim
 /// context: set it as the view's `backdrop`.
 ///
 /// Each frame is drawn at the size the render scale asks for, with half-float
-/// colour where the GPU draws into that, and stretched over the screen as sRGB.
+/// colour where the GPU draws into that, and stretched over the screen as sRGB
+/// or through the game's own `postEffect`.
 public final class RealityBackdrop: SKViewBackdrop {
     public let renderer: RealityRenderer
+    public var postEffect: RealityPostEffect?
     private let gl: RealityGLRenderer
     private var texture: RuntimeTexture?
     /// Whether what went wrong has been said.
@@ -35,7 +37,7 @@ public final class RealityBackdrop: SKViewBackdrop {
     public func present() {
         guard let texture, unseenIn != GLObject.context else { return }
         do {
-            try gl.present(texture)
+            try gl.present(texture, through: postEffect)
         } catch {
             unseenIn = GLObject.context
             say(error)

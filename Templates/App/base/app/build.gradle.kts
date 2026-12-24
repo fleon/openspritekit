@@ -59,7 +59,7 @@ val playGamesAppId: String = (findProperty("game.playGamesAppId") as String?)
 
 val resourceAssets = "build/generated/resourceAssets"
 val stageResources = tasks.register<Sync>("stageResources") {
-    from(rootProject.file("../../Assets")) { include("*.json") }
+    from(rootProject.file("../../Assets")) { include("*.json", "Shaders/*.glsl") }
     if (playGamesFile.exists()) from(playGamesFile)
     into(file("$resourceAssets/resources"))
 }

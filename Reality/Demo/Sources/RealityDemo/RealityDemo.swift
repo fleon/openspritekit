@@ -22,7 +22,11 @@ public enum RealityDemo {
                 // what is behind it stays.
                 let stage = try stage ?? Stage()
                 Self.stage = stage
-                if view.backdrop == nil { view.backdrop = RealityBackdrop(stage.renderer, gl: gl) }
+                if view.backdrop == nil {
+                    let backdrop = RealityBackdrop(stage.renderer, gl: gl)
+                    backdrop.postEffect = stage.grade
+                    view.backdrop = backdrop
+                }
                 view.allowsTransparency = true
                 return InterfaceScene(size: size, stage: stage)
             } catch {
@@ -33,9 +37,13 @@ public enum RealityDemo {
     }
 }
 
+/// `Shaders/demo.glsl` isn't where the shell looks for it.
+private struct MissingShaders: Error {}
+
 /// What is in 3D.
 final class Stage {
     let renderer: RealityRenderer
+    let grade: RealityPostEffect
     private let middle = Entity()
     private let ring = Entity()
 
@@ -64,7 +72,8 @@ final class Stage {
         renderer.entities.append(floor)
 
         // One with a shader of the game's own, which moves with the time.
-        guard let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: Self.shaders, options: nil) else { return }
+        guard let library = MTLCreateSystemDefaultDevice()?.makeDefaultLibrary() else { throw MissingShaders() }
+        grade = try RealityPostEffect(named: "grade", in: library, values: [SIMD4(1.15, 0.45, 0, 0)])
         let bands = ModelEntity(mesh: .generateSphere(radius: 1), materials: [try CustomMaterial(surfaceShader: .init(named: "bands", in: library), lightingModel: .lit)])
         bands.position = SIMD3(0, 1, 0)
         middle.addChild(bands)
@@ -114,20 +123,6 @@ final class Stage {
         material.metallic = .init(scale: 0)
         return material
     }
-
-    private static let shaders = """
-    void bands() {
-        vec3 place = geometry_model_position();
-        float band = smoothstep(-0.08, 0.08, sin(place.y * 9.0 + sin(place.x * 4.0 + uniforms_time()) * 1.4));
-        surface_set_base_color(mix(vec3(0.05, 0.12, 0.3), vec3(0.95, 0.8, 0.55), band));
-        surface_set_roughness(mix(0.18, 0.7, band));
-    }
-
-    void post() {
-        surface_set_base_color(vec3(0.6, 0.64, 0.79));
-        surface_set_roughness(0.7);
-    }
-    """
 }
 
 /// What is in 2D, over it.

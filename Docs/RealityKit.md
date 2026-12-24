@@ -183,7 +183,8 @@ let brick = CustomMaterial.SurfaceShader(named: "brick", in: library)
 ```
 
 On Apple that is the app's compiled Metal library. Off Apple it is every
-`.glsl` file in the game's `Shaders` resource folder. A function named `brick`
+`.glsl` file in the game's `Shaders` resource folder. An APK, a web pack
+and a desktop game's folder have it as `resources/Shaders/`. A function named `brick`
 in one of them is the Metal one's twin. A name with no twin throws where Apple's
 throws for a missing function. `makeLibrary(source:options:)` takes GLSL off
 Apple, for shaders made at run time.
@@ -241,6 +242,35 @@ void brick() {
 - **Checking:** a tool will hold the two sets of names together and compile
   every GLSL function, so a missing or broken twin fails a build and not a
   player.
+
+### A post effect of the game's
+
+A game that turns Apple's tone mapping off draws `RealityRenderer`'s texture to
+the screen itself, with a Metal fragment function. Its GLSL twin takes nothing
+and returns nothing, as a surface's does, and is run for each of the screen's
+pixels:
+
+```glsl
+void grade() {
+    float3 color = texture(post_picture, post_uv()).rgb * post_value(0).x;
+    post_set_color(pow(saturate(color), float3(1.0 / 2.2)));
+}
+```
+
+```swift
+backdrop.postEffect = try RealityPostEffect(named: "grade", in: library, values: [SIMD4(1.2, 0, 0, 0)])
+```
+
+- **`post_picture`** holds the numbers Apple's texture does: linear light, in
+  Display P3's primaries, half floats where the GPU can draw into them. It is
+  read linearly and has a size of its own (`textureSize`), the render scale's.
+- **`post_uv()`** is 0, 0 at the top left, as Metal's is.
+- **`post_value(0)` to `post_value(3)`** are `values`, which can change every
+  frame.
+- **What is set goes to the screen as it is,** and the screen takes it for sRGB.
+  The function therefore encodes it, and turns P3 into sRGB if it is to.
+- One that doesn't compile is named once in the log, and the picture is shown as
+  without it.
 
 ## What Apple's renderer does
 

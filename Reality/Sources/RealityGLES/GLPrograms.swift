@@ -74,6 +74,8 @@ final class GLPrograms {
         case composite(isToneMapped: Bool)
         /// From a picture to the screen.
         case present
+        /// The same by the game's own function.
+        case post(SurfaceFunction)
         /// How far from a light things are.
         case shadow(isInstanced: Bool)
     }
@@ -88,10 +90,20 @@ final class GLPrograms {
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))
         case .present: try GLProgram(vertex: Shaders.presentVertex, fragment: Shaders.present)
+        case let .post(function): try post(function)
         case let .shadow(isInstanced): try GLProgram(vertex: Shaders.shadowVertex(isInstanced: isInstanced), fragment: Shaders.shadowFragment)
         }
         built[kind] = program
         return program
+    }
+
+    private func post(_ function: SurfaceFunction) throws -> GLProgram {
+        do {
+            return try GLProgram(vertex: Shaders.presentVertex, fragment: Shaders.post(function))
+        } catch {
+            print("Shaders: \(function.name): \(error)")
+            return try program(.present)
+        }
     }
 
     /// One of the game's own that doesn't compile, as only one phone's driver

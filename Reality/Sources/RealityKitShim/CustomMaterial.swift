@@ -187,7 +187,7 @@ public struct CustomMaterial: Material {
     private var textures: SurfaceTextures?
 
     public init(surfaceShader: CustomMaterial.SurfaceShader, lightingModel: CustomMaterial.LightingModel) throws {
-        guard let function = (surfaceShader.library as? RuntimeLibrary)?.function(named: surfaceShader.name) else { throw CustomMaterialError.surfaceShaderFunctionNotFound }
+        guard let function = SurfaceFunction.named(surfaceShader.name, in: surfaceShader.library) else { throw CustomMaterialError.surfaceShaderFunctionNotFound }
         self.function = function
         self.lightingModel = lightingModel
     }

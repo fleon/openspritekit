@@ -372,14 +372,18 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     }
 
     /// Stretches what a texture holds over the whole of the viewport of
-    /// whatever is bound, encoded for a screen (`Shaders.present`), with its
-    /// first row at the top.
-    func present(_ texture: RuntimeTexture) throws {
+    /// whatever is bound, encoded for a screen (`Shaders.present`) or as the
+    /// game would have it, with its first row at the top.
+    func present(_ texture: RuntimeTexture, through effect: RealityPostEffect? = nil) throws {
         prepare()
         guard let picture = texture.backing as? GLTexture, !picture.object.isLost else { return }
-        let program = try programs.program(.present)
+        let program = try programs.program(effect.map { .post($0.function) } ?? .present)
         glDisable(gl(GL_BLEND))
         glUseProgram(program.object.name)
+        if let effect, case let place = program.place(of: "u_values"), place >= 0 {
+            let values = (0..<RealityPostEffect.valueCount).map { effect.values.indices.contains($0) ? effect.values[$0] : SIMD4() }
+            values.withUnsafeBytes { glUniform4fv(place, GLsizei(values.count), $0.bindMemory(to: Float.self).baseAddress) }
+        }
         bind(picture.object, to: Shaders.layerUnit)
         glBindVertexArray(emptyArray?.name ?? 0)
         glDrawArrays(gl(GL_TRIANGLES), 0, 3)

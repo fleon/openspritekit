@@ -16,24 +16,17 @@ public final class MTLCompileOptions {
 
 public struct MTLLibraryError: Error, CustomStringConvertible {
     public let description: String
-    init(_ description: String) { self.description = description }
+    package init(_ description: String) { self.description = description }
 }
 
-/// Where the game's `.glsl` files are.
-public enum ShaderFiles {
-    /// Answers with the text of each. The shell installs it where the files
-    /// aren't on disk (inside an APK, on the web); without it they are looked
-    /// for in the main bundle's `Shaders` folder.
-    public nonisolated(unsafe) static var provider: (() -> [String])?
-
+/// The game's `.glsl` files: those in the main bundle's `Shaders` folder.
+enum ShaderFiles {
     static func all() throws -> [String] {
-        if let provider { return provider() }
-        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("Shaders"),
-              let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
-        return try names.sorted().filter { $0.hasSuffix(".glsl") }.map { name in
+        let files = Bundle.main.urls(forResourcesWithExtension: "glsl", subdirectory: "Shaders") ?? []
+        return try files.sorted { $0.lastPathComponent < $1.lastPathComponent }.map { file in
             do {
-                return try String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8)
-            } catch { throw MTLLibraryError("\(name) can't be read: \(error)") }
+                return try String(contentsOf: file, encoding: .utf8)
+            } catch { throw MTLLibraryError("\(file.lastPathComponent) can't be read: \(error)") }
         }
     }
 }
@@ -73,7 +66,7 @@ final class RuntimeLibrary: MTLLibrary, @unchecked Sendable {
 }
 
 /// A function in a GLSL file that takes nothing and returns nothing: what a
-/// material can be drawn with.
+/// material can be drawn with, or a whole picture.
 public final class SurfaceFunction: Hashable, Sendable {
     public let name: String
     /// Its file, without the functions it never comes to. What is left is on
@@ -111,6 +104,8 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// One for each name in each source, so that a library made again shares
     /// its programs with the first.
     private static let known = Locked<[String: [SurfaceFunction]]>([:])
+
+    package static func named(_ name: String, in library: any MTLLibrary) -> SurfaceFunction? { (library as? RuntimeLibrary)?.function(named: name) }
 
     static func all(in source: String) throws -> [SurfaceFunction] {
         if let functions = known.withLock({ $0[source] }) { return functions }

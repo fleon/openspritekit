@@ -30,9 +30,10 @@ done
 package="com.example.realitydemo"
 path="${package//.//}"
 
-mkdir -p "$game/Android/App" "$game/Assets/Fonts"
+mkdir -p "$game/Android/App" "$game/Assets/Fonts" "$game/Assets/Shaders"
 ln -sfn "$root" "$game/openspritekit"
 cp "$root/Text/Tests/Fixtures/Fonts/Montserrat.ttf" "$game/Assets/Fonts/"
+cp "$root"/Reality/Demo/Shaders/*.glsl "$game/Assets/Shaders/"
 # Gradle's own state and what the shell stages survive between runs.
 rsync -a --delete --exclude /.gradle --exclude build --exclude jniLibs \
     "$root/Templates/App/base/" "$game/Android/App/"
