@@ -2,7 +2,8 @@
 #
 # Builds the parity run's program for Android and runs it from the device's
 # shell: no app, no window, a GLES context of its own. For a phone, wrap it in
-# Scripts/device-lock.sh; an emulator says only whether the pictures match.
+# Scripts/device-lock.sh, and keep its screen on for a benchmark, or it is three
+# times as slow; an emulator says only whether the pictures match.
 #
 #   Reality/Scripts/on-device.sh <serial> parity    # draw there, compare here
 #   Reality/Scripts/on-device.sh <serial> bench [width height]

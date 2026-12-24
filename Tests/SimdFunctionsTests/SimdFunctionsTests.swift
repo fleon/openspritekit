@@ -52,6 +52,13 @@ import Testing
         expect(simd.ceil(b), SimdFunctions.ceil(b), "ceil")
         expect(simd.trunc(b), SimdFunctions.trunc(b), "trunc")
         expect(simd.fract(b), SimdFunctions.fract(b), "fract")
+        for odd in [V3(-1e-9, -0.0, .nan), V3(.infinity, -.infinity, 1)] {
+            expect(simd.fract(odd), SimdFunctions.fract(odd), "fract of \(odd)")
+            expect(1 / simd.abs(odd), 1 / SimdFunctions.abs(odd), "abs of \(odd)")
+            expect(simd.step(odd, edge: V3()), SimdFunctions.step(odd, edge: V3()), "step of \(odd)")
+            expect(simd.step(V3(), edge: odd), SimdFunctions.step(V3(), edge: odd), "step from \(odd)")
+        }
+        #expect(simd.fract(SIMD2<Double>(-1e-17, 0.5)) == SimdFunctions.fract(SIMD2<Double>(-1e-17, 0.5)))
         expect(simd.recip(a), SimdFunctions.recip(a), "recip")
         expect(simd.rsqrt(a), SimdFunctions.rsqrt(a), "rsqrt")
         expect(simd.min(a, b), SimdFunctions.min(a, b), "min")

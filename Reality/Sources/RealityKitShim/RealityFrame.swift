@@ -40,7 +40,7 @@ import SpriteKitShim
     }
 
     /// How many indices its draws read, copies counted.
-    public var indexCount: Int { draws.reduce(0) { $0 + $1.part.indexCount * ($1.instances?.instanceCount ?? 1) } }
+    public var indexCount: Int { draws.reduce(0) { $0 + $1.part.indexCount * ($1.instances?.drawnCount ?? 1) } }
 
     /// What one light sees: where its light ends, everything else is shaded.
     public struct Shadow {

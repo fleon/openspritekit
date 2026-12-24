@@ -21,6 +21,10 @@ struct ColorSpaceTests {
         for gray in [0, 0.05, 0.5, 1] as [CGFloat] {
             let apple = try #require(CGColor(gray: gray, alpha: 1).converted(to: srgb, intent: .relativeColorimetric, options: nil)?.components)
             #expect(abs(apple[0] - encoded(gray: gray)) < 0.001, "\(gray): \(apple)")
+            for (space, name) in [(CGColorSpaceCreateDeviceGray(), nil), (try #require(CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)), CGColorSpace.genericGrayGamma2_2 as String)] {
+                let apple = try #require(CGColor(colorSpace: space, components: [gray, 1])?.converted(to: srgb, intent: .relativeColorimetric, options: nil)?.components)
+                #expect(abs(apple[0] - encoded(gray: gray, in: name)) < 0.001, "\(name ?? "device") \(gray): \(apple)")
+            }
         }
     }
 }

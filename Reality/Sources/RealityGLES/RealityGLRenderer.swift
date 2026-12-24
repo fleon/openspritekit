@@ -83,6 +83,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         GLObject.deleteDropped()
         frames += 1
         defer { restoreState() }
+        dropUnused()
         let output = try GLTexture.behind(texture, abilities)
         let view = frame.viewport
         // The tone curve is for what is drawn and not the background, so then
@@ -405,17 +406,21 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// it has and goes on, and there, as the extension allows, from the
     /// resolved picture: edges drawn so far then show what was behind them,
     /// whatever comes there later. A Mali-G72 does so somewhere between 3.2
-    /// and 3.5 million. Renderbuffers keep their samples, for about 3 ms a
-    /// frame on it.
-    private static let mostIndicesInTiles = 900_000
+    /// and 3.5 million indices. Renderbuffers keep their samples, for 5 ms a frame
+    /// on it at 1600 × 720.
+    private static let mostIndicesInTiles = 1_500_000
+
+    /// Sizes change while a window does, and each target is large.
+    private func dropUnused() {
+        if targets.count > 1 { targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames } }
+        if layers.count > 1 { layers = layers.filter { $0.value.lastUsed + Self.keptFrames > frames } }
+    }
 
     private func target(_ shape: GLTarget.Shape) -> GLTarget {
         if let target = targets[shape], !target.isLost {
             target.lastUsed = frames
             return target
         }
-        // Sizes change while a window does, and each target is large.
-        targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames }
         let target = GLTarget(shape)
         target.lastUsed = frames
         targets[shape] = target
@@ -427,7 +432,6 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             layer.lastUsed = frames
             return layer
         }
-        layers = layers.filter { $0.value.lastUsed + Self.keptFrames > frames }
         let layer = GLTexture(width: shape.width, height: shape.height, format: shape.pixels)
         layer.lastUsed = frames
         layers[shape] = layer

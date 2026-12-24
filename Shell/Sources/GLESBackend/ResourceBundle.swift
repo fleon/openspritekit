@@ -25,7 +25,8 @@ import SpriteKitShim
 /// `lproj/<language>.lproj/`.
 public enum ResourceBundle {
     /// The APK folder a resource named `name` with extension `ext` is staged
-    /// in.
+    /// in. The name is empty where a whole folder is listed
+    /// (`Bundle.urls(forResourcesWithExtension:subdirectory:)`).
     public typealias FolderRule = @Sendable (_ name: String, _ ext: String) -> String
 
     /// Fonts in `fonts/`, sounds in `audio/SFX/`, music in `audio/Music/`,
