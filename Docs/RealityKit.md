@@ -130,7 +130,9 @@ backdrop.show(behind: view)         // And `hide()`, which frees what it draws i
 The renderer runs with the view: at its frame rate, still while it is paused.
 The game moves its entities in the scene's `update` and draws nothing itself.
 `Reality/Demo` is all of this at its smallest, one source for Android, the web,
-Windows and an iPhone.
+Windows and an iPhone. `-HoldAt 2.6` stops it at a moment, for a picture beside
+another platform's, and `-Stones 4000` gives it a field of twelve million
+triangles, over three million of them in view on a wide screen.
 
 ### The first picture
 
@@ -1187,8 +1189,8 @@ Each step draws something, and has its parity scenes and its tests:
 5. Textures and custom shaders in pairs. *Built.*
 6. Instancing, and alike draws sent together. *Built.*
 7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
-8. A whole scene of over a million triangles, on every platform. *Drawn on
-   Android and the web, its programs built beside the frames.*
+8. A whole scene of over a million triangles, on every platform. *Built:
+   `Reality/Demo` with `-Stones 4000`.*
 9. Skeletons, clips and blending. *Built.*
 10. Point and spot lights, picking, geometry modifiers, light from an
     environment. *Built.*
