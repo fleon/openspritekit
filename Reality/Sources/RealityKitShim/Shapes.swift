@@ -281,12 +281,13 @@ struct TriangleTree: Sendable {
     /// The nearest triangle, or with `everywhere` each one, that a ray meets
     /// from the front.
     func hits(from origin: SIMD3<Float>, along direction: SIMD3<Float>, within limit: Float, everywhere: Bool, _ found: (ShapeHit) -> Void) {
+        let end = limit
         var best: ShapeHit?, limit = limit, all: [ShapeHit] = [], beside: [ShapeHit] = []
         let far = [origin, bounds.min, bounds.max].map { max(abs($0.x), abs($0.y), abs($0.z)) }.max() ?? 0
         visit(0, Line(origin: origin, direction: direction, inverse: 1 / direction, size: length(direction), slack: far * 1e-6), &limit) { hit, isBeside, limit in
             if !everywhere {
                 best = hit
-                limit = isBeside ? Self.about(hit.distance) : hit.distance
+                limit = isBeside ? min(Self.about(hit.distance), end) : hit.distance
             } else if isBeside {
                 beside.append(hit)
             } else {
@@ -294,7 +295,7 @@ struct TriangleTree: Sendable {
             }
         }
         // One met only by what rounding is allowed counts where none is met in
-        // earnest, or an edge would be met twice.
+        // earnest.
         for hit in beside where !all.contains(where: { $0.distance <= Self.about(hit.distance) && hit.distance <= Self.about($0.distance) }) { all.append(hit) }
         all.forEach(found)
         best.map(found)

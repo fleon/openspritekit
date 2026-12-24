@@ -82,7 +82,7 @@ import simd
     }
 
     /// How many of 2,000 rays meet a mesh right at the edges its triangles share.
-    static func edges(from distances: [Float]) async throws -> [Int] {
+    static func edges(from distances: [Float], reach: Float = 100, query: CollisionCastQueryType = .nearest) async throws -> [Int] {
         let stage = try Stage()
         var met: [Int] = []
         var chance = Clips.Chance(state: 3)
@@ -99,7 +99,7 @@ import simd
                 let from = V3(number(1), number(1), 1) * distance, x = chance.whole(1...6), y = chance.whole(1...6), at = y * side + x
                 let other = chance.pick([at + 1, at + side, at + side - 1]), part = Float(chance.whole(0...1000)) / 1000
                 let towards = positions[at] + (positions[other] - positions[at]) * part
-                return !stage.scene.raycast(origin: from, direction: towards - from, query: .nearest).isEmpty
+                return !stage.scene.raycast(origin: from, direction: towards - from, length: reach, query: query).isEmpty
             }.count)
         }
         return met
@@ -213,8 +213,9 @@ import simd
                 stage.hits(stage.scene.raycast(from: origin, to: origin + direction * 9, relativeTo: base))
             }
             stage.cast(V3(0, 0, 5), down, relativeTo: elsewhere)
-            // From a flat one nothing is met.
-            for scale in [V3(1, 0, 1), V3(0, 0, 0), V3(1, 1, 0)] {
+            // From a flat one nothing is met, nor from a disabled one.
+            base.orientation = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            for scale in [V3(1, 1, 1), V3(1, 0, 1), V3(0, 0, 0), V3(1, 1, 0)] {
                 base.scale = scale
                 stage.cast(V3(0, 0, 3), down, relativeTo: base)
             }

@@ -78,6 +78,28 @@ struct PickingTests {
         #expect(round.planes.count == sides + 2)
     }
 
+    /// The two faces of a thin one meet at so sharp an edge that where they do
+    /// is anyone's guess: nothing is met beside it all the same.
+    @Test func aThinHullEndsAtItsRim() throws {
+        var chance = Clips.Chance(state: 23)
+        func number() -> Float { Float(chance.next() % 20001) / 10000 - 1 }
+        var made = 0
+        for _ in 0..<4000 {
+            let turn = simd_quatf(vector: SIMD4(number(), number(), number(), number() + 1.5)).normalized, thick = (number() + 2) * 1e-4
+            let points = (0..<4 + Int(chance.next() % 9)).map { _ in turn.act(SIMD3(number(), number() * thick, number())) }
+            guard let hull = ConvexHull(points) else { continue }
+            made += 1
+            let box = points.reduce(into: BoundingBox.empty) { $0.formUnion($1) }, out = turn.act(SIMD3(0, 1, 0))
+            for _ in 0..<60 {
+                let place = box.center + SIMD3(number(), number(), number()) * 3
+                guard let hit = hull.hit(from: place + out * 5, along: -out, within: 10) else { continue }
+                let met = place + out * (5 - hit.distance), beside = pointwiseMax(box.min - met, met - box.max)
+                #expect(max(beside.x, beside.y, beside.z) < 0.02)
+            }
+        }
+        #expect(made > 3900)
+    }
+
     /// Points in one plane across the axes, the least of which there is a solid
     /// for.
     @Test func whatIsFlatIsBarelyThick() throws {
@@ -93,7 +115,11 @@ struct PickingTests {
 
     /// Not one ray gets through a mesh between two of its triangles, however
     /// far off it begins.
-    @Test func aMeshHasNoGaps() async throws { #expect(try await Picking.edges(from: [3, 30, 300, 3000]) == [2000, 2000, 2000, 2000]) }
+    @Test func aMeshHasNoGaps() async throws {
+        #expect(try await Picking.edges(from: [3, 30, 300, 3000]) == [2000, 2000, 2000, 2000])
+        // One that ends right there meets it or doesn't, whoever asks.
+        #expect(try await Picking.edges(from: [3, 30, 300], reach: 1) == Picking.edges(from: [3, 30, 300], reach: 1, query: .all))
+    }
 
     /// Numbers of the game's that make no sense are no triangles.
     @MainActor @Test func aMeshOfNonsenseHasNoTriangles() throws {

@@ -965,7 +965,9 @@ Each step draws something, and has its parity scenes and its tests:
 - **Picking:** of 1,500 random scenes with 24 rays each, 19 had one that came out
   otherwise: a triangle given twice is met once on Apple, and a hull's faces that
   are almost in one plane differ by a millimetre or two. In two of them
-  Apple's met something it shouldn't have, or missed it. Here no ray gets through
+  Apple's met something it shouldn't have, or missed it. Asked for all, a ray
+  through an edge that two triangles share mostly meets both on Apple, and here
+  as often one of them. Here no ray gets through
   a mesh between two triangles; on Apple 3% of those aimed at such an edge from
   30 m do, and more from farther off.
 - **Thin hulls:** Apple's of points almost in one plane, or a millimetre across,
@@ -973,8 +975,11 @@ Each step draws something, and has its parity scenes and its tests:
   all their points.
 - **An entity scaled to nothing** along all three axes can still be met on Apple.
 - **A static mesh of a `LowLevelMesh`** is made on Apple as if each part began at
-  the first index, and it stops the game if a part's numbers reach past the
-  buffer. Here a part is its own triangles, and what is past the end is left out.
+  the first index and a strip never began again, is empty if its positions have
+  four floats, and stops the game if a part's numbers reach past the index
+  buffer. Here a part is the triangles it draws, as far as there are indices. An
+  index past the vertices is an error here, and on Apple only that triangle is
+  lost.
 - **`Scene.convexCast`,** `ModelEntity`'s initializers with a `collisionShape`
   and `mass`, and a `LowLevelMesh`'s shapes from positions other than floats
   aren't there.
