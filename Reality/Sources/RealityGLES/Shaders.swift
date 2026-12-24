@@ -260,6 +260,30 @@ nonisolated enum Shaders {
     }
     """
 
+    /// The same, and how far across and down the picture each pixel is.
+    static let presentVertex = header + """
+    out vec2 v_place;
+    void main() {
+        vec2 corner = vec2(float((gl_VertexID & 1) << 2), float((gl_VertexID & 2) << 1));
+        v_place = vec2(corner.x, 2.0 - corner.y) * 0.5;
+        gl_Position = vec4(corner - 1.0, 0.0, 1.0);
+    }
+    """
+
+    /// A picture for the screen: from linear Display P3, which Apple's light is
+    /// worked out in, to sRGB, which the 2D renderer and the display take the
+    /// window for.
+    static let present = header + """
+    uniform sampler2D u_layer;
+    in vec2 v_place;
+    out vec4 o_color;
+    void main() {
+        vec3 p3 = texture(u_layer, v_place).rgb;
+        vec3 color = clamp(mat3(1.224940, -0.0420569, -0.0196376, -0.224940, 1.0420569, -0.0786361, 0.0, 0.0, 1.0982735) * p3, 0.0, 1.0);
+        o_color = vec4(mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color)), 1.0);
+    }
+    """
+
     /// Puts the drawn layer over the background, tone-mapped or not: the
     /// curve is for what was drawn, never the background. The layer's alpha is
     /// how much shows through it.

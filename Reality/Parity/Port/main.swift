@@ -21,8 +21,25 @@ import Foundation
     } else if let folder = folders.first {
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
+        let isShown = try isPresented(port)
+        return try isKeptClean(port) && isShown
     }
     return true
+}
+
+/// Whether a picture reaches the screen as it was drawn.
+@MainActor func isPresented(_ port: Port) throws -> Bool {
+    let misplaced = try port.misplaced(.shapes)
+    print("\(misplaced == 0 ? "alike    " : "DIFFERENT") on the screen, behind an SKView: \(misplaced) pixels off")
+    return misplaced == 0
+}
+
+/// Whether what a scene made goes with it, and is made again in a new context.
+@MainActor func isKeptClean(_ port: Port) throws -> Bool {
+    let left = try port.leftBehind(.instances), outlives = try port.outlivesContext(.instances)
+    print("\(left == 0 ? "alike    " : "DIFFERENT") once a scene has gone: \(left) buffers and textures left")
+    print("\(outlives ? "alike    " : "DIFFERENT") in the next context")
+    return left == 0 && outlives
 }
 
 #if os(macOS)
@@ -44,6 +61,10 @@ import Foundation
         print("\(isFine ? "alike    " : "DIFFERENT") \(scene.name): \(String(format: "%.2f", result.outliers))% of pixels off by over \(percent(scene.tolerance)); half within \(percent(result.median)), 99 in 100 within \(percent(result.most))")
         if result.outliers > 0 { print("          worst at \(result.worst.x),\(result.worst.y): Apple \(result.worst.apple), port \(result.worst.port)") }
         if let sheet = Picture.sheet(apple: apple, port: mine) { writePNG(sheet, to: sheets.appendingPathComponent("\(scene.name).png")) }
+    }
+    if let port {
+        isAlike = try isPresented(port) && isAlike
+        isAlike = try isKeptClean(port) && isAlike
     }
     return isAlike
 }

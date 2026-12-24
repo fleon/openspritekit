@@ -74,6 +74,16 @@ struct GLStateCache {
         return held
     }
 
+    /// What is bound, after another renderer has had the context: programs
+    /// keep their uniforms through that.
+    mutating func forgetBindings() {
+        program = Self.unknown
+        vertexArray = Self.unknown
+        activeUnit = -1
+        blend = nil
+        forgetTextures()
+    }
+
     mutating func forgetAll() {
         self = GLStateCache()
     }

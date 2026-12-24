@@ -57,7 +57,8 @@ Reality/               A package of its own, which only a 3D game depends on
   Parity/              Neutral scenes, drawn by both sides and compared;
                        Apple's pictures; the probes that measured Apple's
                        light; the benchmark.
-  Scripts/             parity.sh, on-device.sh, angle.sh.
+  Demo/                A SpriteKit scene over a 3D one, for each shell.
+  Scripts/             parity.sh, on-device.sh, demo-android.sh, angle.sh.
   RealityModules/      A package that owns the module name `RealityKit` off
                        Apple, as Modules/ does SpriteKit's.
 ```
@@ -80,7 +81,7 @@ to draw its passes before the frame's target is bound, and to put its picture
 down once that target is cleared, colour and stencil, as it is now. The 2D
 renderer forgets its cached GL state after each: the 3D one puts the modes it
 set back to GL's defaults, and leaves what it bound. With no backdrop set it
-costs one `nil` check a frame.
+costs two `nil` checks a frame.
 
 A frame with 3D goes:
 
@@ -96,11 +97,25 @@ A frame with 3D goes:
    view needs `allowsTransparency` and the scene a clear `backgroundColor`,
    which is opaque by default.
 
+Taking the backdrop away frees what it draws into. Meshes and textures go once
+the game holds them no more, with the next frame, 3D or not. Turning
+`allowsTransparency` off only hides it, and frees nothing.
+
 The 3D pass never draws straight into the window. It needs depth, four samples
 a pixel and a linear, floating-point colour, and the window has none of these,
 nor should a 2D game pay for them. It also has a size of its own. Where there
-is a backdrop, `RenderScaleGovernor` drives that size and leaves the window at
-the screen's, so slow 3D never blurs the interface.
+is a backdrop the render scale is that picture's and leaves the window at the
+screen's, so slow 3D never blurs the interface. `RenderScaleGovernor` still
+chooses it once for a device: a game with 3D has it measure those scenes
+(`GameHost.isMeasured`), and one that adds 3D later has it choose again.
+
+`Reality/Demo` is all of this at its smallest, for Android, the web and
+Windows. Until `PlatformReality` is there, a game sets it up as the demo does:
+
+```swift
+view.allowsTransparency = true
+view.backdrop = RealityBackdrop(renderer, gl: RealityGLRenderer())
+```
 
 The pass is drawn upside down, so its first row is the top of the picture, as
 Metal's is. `screen_position`, `dfdy` and `CameraOutput.colorTextures` then
@@ -395,10 +410,12 @@ All measured through `DirectionalLightComponent.Shadow`:
 - **Only what is lit by a game's own shader casts from each copy.** Every plain
   material, cut out or not, casts once instead, from where the entity itself
   stands: a forest of `PhysicallyBasedMaterial` trees has one tree's shadow, at
-  its entity's place. The port does the same. Use a `CustomMaterial` for copies
-  that cast. Apple's isn't steady here: now and then, from one run to the next,
-  plain copies cast torn wedges instead. After recording Apple's pictures again,
-  look at `instances` and `instanced-parts` before keeping them.
+  its entity's place, and none while the box round its copies is outside the
+  shadow map, even with the entity in it. The port does the same. Use a
+  `CustomMaterial` for copies that cast. Apple's isn't steady here: now and
+  then, from one run to the next, plain copies cast torn wedges instead. After
+  recording Apple's pictures again, look at `instances` and `instanced-parts`
+  before keeping them.
 - **A copy stands** at its transform within its entity's, whatever that is:
   turned, stretched, or mirrored, when it shows its insides like any mirrored
   model. A shader's `model_to_world` and the rest are its own.
@@ -546,6 +563,15 @@ so its share of a frame the GPU holds up says nothing):
   alike, and 23 with a shadow; instances 2 to 3. What stands still in hundreds
   belongs in instances.
 
+Behind an `SKView`, whose interface stays at the screen's 1080 × 2340
+(`Reality/Demo`, five shapes and 140 posts, shadows all over the screen):
+
+| Render scale | The 3D picture | A frame | Frames a second |
+|---|---|---|---|
+| 1 | 1080 × 2340 | 37.3 ms | 27 |
+| 0.7 | 756 × 1638 | 20.9 | 48 |
+| 0.5 | 540 × 1170 | 16.7 | 60 |
+
 Skinned characters join with their slice.
 
 What the design already leans on:
@@ -568,7 +594,7 @@ Each step draws something, and has its parity scenes and its tests:
 4. Shadows. *Built.*
 5. Textures and custom shaders in pairs. *Built.*
 6. Instancing, and alike draws sent together. *Built.*
-7. The backdrop under an `SKView`, on Android, the web and Windows.
+7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
 8. A whole scene of over a million triangles, on every platform.
 9. Skeletons, clips and blending.
 10. Picking, perspective, point lights, transparency, the rest of the subset.

@@ -29,7 +29,7 @@ private func at(_ x: Float, _ y: Float, _ z: Float, scale: V3 = V3(1, 1, 1), pit
 }
 
 extension ParityScene {
-    static let instancing = [instances, instancedLooks, instancedParts, alike]
+    static let instancing = [instances, instancedLooks, instancedParts, instancesAway, alike]
 
     /// Boxes of six parts with nothing set, one or another part, one no longer,
     /// and one the mesh doesn't have: with a plain material and a shader of
@@ -49,6 +49,26 @@ extension ParityScene {
                 for index in set { component[partIndex: abs(index)] = .init(data: data) }
                 if set == [-1] { component[partIndex: 1] = nil }
                 renderer.add(split, Array(repeating: material, count: 6), at: V3(Float(column) * 1.5 - 3.8, 0.8, Float(row) * 2.5 - 1.8)).components.set(component)
+            }
+        }
+    }
+
+    /// Entities in the shadow map whose copies are out of it, or are said to
+    /// be: plain ones, then a game's own shader's. One of each has its copy at
+    /// home, one far off, one at home with a box far off, and one far off with
+    /// a box at home.
+    static let instancesAway = ParityScene(name: "instances-away", width: 256, height: 160) { renderer in
+        renderer.cameraSettings.isToneMappingEnabled = false
+        renderer.cameraSettings.colorBackground = .color(gray(0.1))
+        renderer.orthographic(from: V3(2, 8, 6), height: 5)
+        renderer.sun(from: V3(-4, 7, 3), lux: 1500, shadow: Shadow(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
+        renderer.add(.generatePlane(width: 8, depth: 5), [surface(color(0.8, 0.8, 0.75), roughness: 0.9)])
+        let ball = MeshResource.generateSphere(radius: 0.35)
+        let own = try ShaderPairs.material("passed") { $0.baseColor.tint = color(0.4, 0.8, 0.9); $0.roughness = 0.5 }
+        let home = BoundingBox(min: V3(-0.4, -0.4, -0.4), max: V3(0.4, 0.4, 0.4)), away = BoundingBox(min: V3(99, -0.4, -0.4), max: V3(100, 0.4, 0.4))
+        for (row, material) in ([surface(color(0.85, 0.5, 0.3), roughness: 0.4), own] as [any Material]).enumerated() {
+            for (column, (x, box)) in [(Float(0), BoundingBox?.none), (100, .none), (0, away), (100, home)].enumerated() {
+                renderer.add(ball, [material], at: V3(Float(column) * 1.7 - 2.5, 0.8, Float(row) * 2 - 1)).components.set(try MeshInstancesComponent(mesh: ball, instances: try placed([at(x, 0, 0)]), bounds: box))
             }
         }
     }

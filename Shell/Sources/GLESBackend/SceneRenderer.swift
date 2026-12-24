@@ -577,6 +577,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
     }
 
     public func rendererWillStop() {
+        SKView.backdropDevice?.contextWillGo()
         SKView.snapshot = nil
         SKTexture.readBack = nil
         SKTexture.pageDecoder = nil
@@ -695,12 +696,21 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         // and says little about a phone, while this number carries across.
         let flattened = MediaTime.source()
 
+        let screenWidth = Int(frame.size.width)
+        let screenHeight = Int(frame.size.height)
+        let backdrop = backdrop
+        SKView.backdropDevice?.sweep()
+        if let backdrop {
+            let scale = min(max(renderScale, 0.25), 1)
+            let pixels = SurfaceGeometry.pixels(of: CGSize(width: screenWidth, height: screenHeight), scale: scale)
+            backdrop.render(width: Int(pixels.width), height: Int(pixels.height), elapsed: frame.delta / max(slowdown, 1))
+            state.forgetBindings()
+        }
+
         let projection = viewport.projection
         deviceScale = max(viewport.scale.x, viewport.scale.y)
         glyphSource.deviceScale = deviceScale
 
-        let screenWidth = Int(frame.size.width)
-        let screenHeight = Int(frame.size.height)
         // The window's buffer: the screen's size, or smaller once the shell
         // has the display stretch it (`surfaceScale`).
         let surfaceWidth = Int(frame.surfaceSize.width)
@@ -734,6 +744,10 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         // A clear writes only the stencil bits the mask lets through.
         glStencilMask(0xFF)
         glClear(GLbitfield(GL_COLOR_BUFFER_BIT) | GLbitfield(GL_STENCIL_BUFFER_BIT))
+        if let backdrop {
+            backdrop.present()
+            state.forgetBindings()
+        }
 
         drawCalls = 0
         targetBinds = 1
@@ -1633,7 +1647,13 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         return RasterImage(width: size.width, height: size.height, pixels: flipped)
     }
 
-    public var surfaceScale: CGFloat { renderScale }
+    public var surfaceScale: CGFloat { backdrop == nil ? renderScale : 1 }
+
+    /// What the view shows its scene over. While there is one the render scale
+    /// is its own, and the scene is drawn at the screen's: a slow 3D picture
+    /// blurs no interface.
+    private var backdrop: (any SKViewBackdrop)? { view.allowsTransparency ? view.backdrop : nil }
+
     public var preferredFrameRate: Int { view.preferredFramesPerSecond }
 
     /// How much of the screen's resolution the scene is drawn at, as
@@ -1645,7 +1665,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         if surface.width < screen.width || surface.height < screen.height {
             return max(surface.width / screen.width, surface.height / screen.height)
         }
-        return min(max(renderScale, 0.25), 1)
+        return backdrop == nil ? min(max(renderScale, 0.25), 1) : 1
     }
 
     /// Where the frame draws: `.none` for the window's buffer, else a target
@@ -1654,7 +1674,7 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
     /// still the screen's size: once the display stretches it, the frame
     /// draws straight into it, whatever size it is.
     private func sceneDrawTarget(screenWidth: Int, screenHeight: Int, surfaceScaled: Bool) -> RenderTargetHandle {
-        let scale = min(max(renderScale, 0.25), 1)
+        let scale = backdrop == nil ? min(max(renderScale, 0.25), 1) : 1
         guard scale < 1, !surfaceScaled else {
             if sceneTarget.isValid {
                 device.deleteRenderTarget(sceneTarget)

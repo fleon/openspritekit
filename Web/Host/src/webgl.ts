@@ -76,6 +76,7 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
     // A uniform's location is an integer to GL: one per program and name.
     const locations: (WebGLUniformLocation | null)[] = [null];
     const locationIDs = new Map<WebGLProgram, Map<string, number>>();
+    const syncs = new Names<WebGLSync>();
     const mappings = new Map<number, Mapping>();
     let error = 0;
 
@@ -83,6 +84,9 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
     // the renderer takes ASTC pages then and decodes them itself otherwise.
     const extensions: string[] = [];
     if (gl.getExtension("WEBGL_compressed_texture_astc")) extensions.push("GL_KHR_texture_compression_astc_ldr");
+    // What 3D draws into and reads (`Reality/`): GLES has these on once it
+    // reports them, WebGL once a page asks.
+    for (const name of ["EXT_color_buffer_float", "EXT_color_buffer_half_float", "EXT_texture_filter_anisotropic"]) gl.getExtension(name);
     for (const name of gl.getSupportedExtensions() ?? []) {
         if (name !== "WEBGL_compressed_texture_astc") extensions.push(`GL_${name}`);
     }
@@ -140,6 +144,9 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             if (p) gl.bindAttribLocation(p, index, memory.string(name));
         },
         glBindBuffer: (target: number, buffer: number) => gl.bindBuffer(target, buffers.get(buffer)),
+        glBindBufferBase: (target: number, index: number, buffer: number) => gl.bindBufferBase(target, index, buffers.get(buffer)),
+        glBindBufferRange: (target: number, index: number, buffer: number, offset: number, size: number) =>
+            gl.bindBufferRange(target, index, buffers.get(buffer), offset, size),
         glBindFramebuffer: (target: number, framebuffer: number) => gl.bindFramebuffer(target, framebuffers.get(framebuffer)),
         glBindRenderbuffer: (target: number, renderbuffer: number) => gl.bindRenderbuffer(target, renderbuffers.get(renderbuffer)),
         glBindSampler: (unit: number, sampler: number) => gl.bindSampler(unit, samplers.get(sampler)),
@@ -147,6 +154,8 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glBindVertexArray: (array: number) => gl.bindVertexArray(vertexArrays.get(array)),
         glBlendEquation: (mode: number) => gl.blendEquation(mode),
         glBlendFunc: (source: number, destination: number) => gl.blendFunc(source, destination),
+        glBlendFuncSeparate: (source: number, destination: number, sourceAlpha: number, destinationAlpha: number) =>
+            gl.blendFuncSeparate(source, destination, sourceAlpha, destinationAlpha),
         glBlitFramebuffer: (sx0: number, sy0: number, sx1: number, sy1: number, dx0: number, dy0: number, dx1: number, dy1: number, mask: number, filter: number) =>
             gl.blitFramebuffer(sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter),
         glBufferData: (target: number, size: number, data: number, usage: number) => {
@@ -159,6 +168,11 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glClear: (mask: number) => gl.clear(mask),
         glClearColor: (r: number, g: number, b: number, a: number) => gl.clearColor(r, g, b, a),
         glClearStencil: (s: number) => gl.clearStencil(s),
+        // No use waits here: a page can't block. What isn't done isn't.
+        glClientWaitSync: (sync: number, flags: number) => {
+            const object = syncs.get(sync);
+            return object ? gl.clientWaitSync(object, flags, 0) : gl.WAIT_FAILED;
+        },
         glColorMask: (r: number, g: number, b: number, a: number) => gl.colorMask(!!r, !!g, !!b, !!a),
         glCompileShader: (shader: number) => {
             const s = shaders.get(shader);
@@ -174,6 +188,7 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             const s = gl.createShader(type);
             return s ? shaders.add(s) : 0;
         },
+        glCullFace: (mode: number) => gl.cullFace(mode),
         glDeleteBuffers: deleteNames(buffers, (b) => gl.deleteBuffer(b)),
         glDeleteFramebuffers: deleteNames(framebuffers, (f) => gl.deleteFramebuffer(f)),
         glDeleteProgram: (program: number) => {
@@ -189,19 +204,38 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             const s = shaders.remove(shader);
             if (s) gl.deleteShader(s);
         },
+        glDeleteSync: (sync: number) => {
+            const object = syncs.remove(sync);
+            if (object) gl.deleteSync(object);
+        },
         glDeleteTextures: deleteNames(textures, (t) => gl.deleteTexture(t)),
         glDeleteVertexArrays: deleteNames(vertexArrays, (v) => gl.deleteVertexArray(v)),
+        glDepthFunc: (func: number) => gl.depthFunc(func),
+        glDepthMask: (flag: number) => gl.depthMask(!!flag),
         glDisable: (cap: number) => gl.disable(cap),
+        glDrawArrays: (mode: number, first: number, count: number) => gl.drawArrays(mode, first, count),
+        glDrawBuffers: (count: number, attachments: number) =>
+            gl.drawBuffers(Array.from(memory.i32().subarray(attachments >> 2, (attachments >> 2) + count))),
         glDrawElements: (mode: number, count: number, type: number, offset: number) => gl.drawElements(mode, count, type, offset),
+        glDrawElementsInstanced: (mode: number, count: number, type: number, offset: number, instances: number) =>
+            gl.drawElementsInstanced(mode, count, type, offset, instances),
         glDrawRangeElements: (mode: number, start: number, end: number, count: number, type: number, offset: number) =>
             gl.drawRangeElements(mode, start, end, count, type, offset),
         glEnable: (cap: number) => gl.enable(cap),
         glEnableVertexAttribArray: (index: number) => gl.enableVertexAttribArray(index),
+        glFenceSync: (condition: number, flags: number) => {
+            const object = gl.fenceSync(condition, flags);
+            return object ? syncs.add(object) : 0;
+        },
         glFinish: () => gl.finish(),
+        glFlush: () => gl.flush(),
         glFramebufferRenderbuffer: (target: number, attachment: number, renderbufferTarget: number, renderbuffer: number) =>
             gl.framebufferRenderbuffer(target, attachment, renderbufferTarget, renderbuffers.get(renderbuffer)),
         glFramebufferTexture2D: (target: number, attachment: number, textureTarget: number, texture: number, level: number) =>
             gl.framebufferTexture2D(target, attachment, textureTarget, textures.get(texture), level),
+        glFramebufferTextureLayer: (target: number, attachment: number, texture: number, level: number, layer: number) =>
+            gl.framebufferTextureLayer(target, attachment, textures.get(texture), level, layer),
+        glFrontFace: (mode: number) => gl.frontFace(mode),
         glGenBuffers: genNames(buffers, () => gl.createBuffer()),
         glGenFramebuffers: genNames(framebuffers, () => gl.createFramebuffer()),
         glGenRenderbuffers: genNames(renderbuffers, () => gl.createRenderbuffer()),
@@ -213,6 +247,12 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             const own = error;
             error = 0;
             return own || gl.getError();
+        },
+        glGetFloatv: (name: number, out: number) => {
+            const value = gl.getParameter(name) as unknown;
+            const view = memory.f32();
+            if (typeof value === "number") view[out >> 2] = value;
+            else if (value instanceof Float32Array) view.set(value, out >> 2);
         },
         glGetIntegerv: (name: number, out: number) => {
             const view = memory.i32();
@@ -246,6 +286,11 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             } else {
                 view[out >> 2] = 0;
             }
+        },
+        glGetInternalformativ: (target: number, format: number, name: number, count: number, out: number) => {
+            const values = gl.getInternalformatParameter(target, format, name) as Int32Array | null;
+            const view = memory.i32();
+            for (let index = 0; index < Math.min(count, values?.length ?? 0); index++) view[(out >> 2) + index] = values![index];
         },
         glGetProgramBinary: (_program: number, _size: number, lengthOut: number) => {
             if (lengthOut) memory.i32()[lengthOut >> 2] = 0;
@@ -293,6 +338,10 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         },
         glGetStringi: (name: number, index: number) =>
             name === GL_EXTENSIONS && index < extensions.length ? cString(extensions[index]) : 0,
+        glGetUniformBlockIndex: (program: number, name: number) => {
+            const p = programs.get(program);
+            return p ? gl.getUniformBlockIndex(p, memory.string(name)) : gl.INVALID_INDEX;
+        },
         glGetUniformLocation: (program: number, name: number) => {
             const p = programs.get(program);
             if (!p) return -1;
@@ -335,12 +384,19 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glPixelStorei: (name: number, value: number) => gl.pixelStorei(name, value),
         glProgramBinary: () => { error = GL_INVALID_OPERATION; },
         glProgramParameteri: () => {},
+        glReadBuffer: (source: number) => gl.readBuffer(source),
         glReadPixels: (x: number, y: number, width: number, height: number, format: number, type: number, out: number) => {
             const view = memory.view(type);
             gl.readPixels(x, y, width, height, format, type, view, out / view.BYTES_PER_ELEMENT);
         },
         glRenderbufferStorage: (target: number, format: number, width: number, height: number) =>
             gl.renderbufferStorage(target, format, width, height),
+        glRenderbufferStorageMultisample: (target: number, samples: number, format: number, width: number, height: number) =>
+            gl.renderbufferStorageMultisample(target, samples, format, width, height),
+        glSamplerParameterf: (sampler: number, name: number, value: number) => {
+            const s = samplers.get(sampler);
+            if (s) gl.samplerParameterf(s, name, value);
+        },
         glSamplerParameteri: (sampler: number, name: number, value: number) => {
             const s = samplers.get(sampler);
             if (s) gl.samplerParameteri(s, name, value);
@@ -370,6 +426,10 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             }
         },
         glTexParameteri: (target: number, name: number, value: number) => gl.texParameteri(target, name, value),
+        glTexStorage2D: (target: number, levels: number, format: number, width: number, height: number) =>
+            gl.texStorage2D(target, levels, format, width, height),
+        glTexStorage3D: (target: number, levels: number, format: number, width: number, height: number, depth: number) =>
+            gl.texStorage3D(target, levels, format, width, height, depth),
         glTexSubImage2D: (target: number, level: number, x: number, y: number, width: number, height: number, format: number, type: number, pixels: number) => {
             const view = memory.view(type);
             gl.texSubImage2D(target, level, x, y, width, height, format, type, view, pixels / view.BYTES_PER_ELEMENT);
@@ -377,9 +437,14 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glUniform1f: (at: number, x: number) => gl.uniform1f(location(at), x),
         glUniform1i: (at: number, x: number) => gl.uniform1i(location(at), x),
         glUniform2f: (at: number, x: number, y: number) => gl.uniform2f(location(at), x, y),
+        glUniform2i: (at: number, x: number, y: number) => gl.uniform2i(location(at), x, y),
         glUniform3f: (at: number, x: number, y: number, z: number) => gl.uniform3f(location(at), x, y, z),
         glUniform4f: (at: number, x: number, y: number, z: number, w: number) => gl.uniform4f(location(at), x, y, z, w),
         glUniform4fv: (at: number, count: number, values: number) => gl.uniform4fv(location(at), memory.f32(), values >> 2, count * 4),
+        glUniformBlockBinding: (program: number, index: number, binding: number) => {
+            const p = programs.get(program);
+            if (p) gl.uniformBlockBinding(p, index, binding);
+        },
         glUniformMatrix2fv: (at: number, count: number, transpose: number, values: number) =>
             gl.uniformMatrix2fv(location(at), !!transpose, memory.f32(), values >> 2, count * 4),
         glUniformMatrix3fv: (at: number, count: number, transpose: number, values: number) =>
@@ -395,6 +460,7 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
             return 1;
         },
         glUseProgram: (program: number) => gl.useProgram(programs.get(program)),
+        glVertexAttribDivisor: (index: number, divisor: number) => gl.vertexAttribDivisor(index, divisor),
         glVertexAttribPointer: (index: number, size: number, type: number, normalized: number, stride: number, offset: number) =>
             gl.vertexAttribPointer(index, size, type, !!normalized, stride, offset),
         glViewport: (x: number, y: number, width: number, height: number) => gl.viewport(x, y, width, height),

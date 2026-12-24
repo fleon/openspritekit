@@ -9,7 +9,7 @@ import SpriteKitShim
 
 /// A game with one scene and nothing else, for a shell with no game of its
 /// own to draw (`Desktop/`'s and `Web/`'s demos): each names the scene and
-/// says how to end the run.
+/// says how to end the run, and may bring a scene of its own.
 public final class DemoController: GameHost {
     /// The scene's heading and the line under it, set by the demo's `main`
     /// before it starts the shell.
@@ -17,7 +17,8 @@ public final class DemoController: GameHost {
     nonisolated(unsafe) public static var subtitle = ""
     /// Ends the run: after a capture, or on Back.
     nonisolated(unsafe) public static var quit: @MainActor () -> Void = {}
-
+    /// The scene for a view this many points across.
+    nonisolated(unsafe) public static var makeScene: @MainActor (SKView, CGSize) -> SKScene = { DemoScene(size: $1) }
 
     public let view: SKView
     public var captureFrame: ((@escaping (RasterImage?) -> Void) -> Void)?
@@ -40,8 +41,8 @@ public final class DemoController: GameHost {
     public static func noteAutoChosen(rate: Int, scale: Double) {}
 
     public func layout(size: CGSize, safeArea: UIEdgeInsets, orientation: UIInterfaceOrientation, idiom: UIUserInterfaceIdiom, maximumFramesPerSecond: Int) {
-        if let scene = view.scene as? DemoScene, scene.size == size { return }
-        let scene = DemoScene(size: size)
+        if let scene = view.scene, scene.size == size { return }
+        let scene = Self.makeScene(view, size)
         scene.scaleMode = .aspectFill
         view.presentScene(scene)
         Log.info("demo: presented a \(Int(size.width))x\(Int(size.height)) pt scene")
