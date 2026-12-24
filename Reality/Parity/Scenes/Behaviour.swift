@@ -31,6 +31,9 @@ import simd
         let sheared = placed.matrix * Transform(scale: V3(2, 0.5, 1), rotation: simd_quatf(angle: 1, axis: V3(0, 0, 1)), translation: V3(1, 0, -1)).matrix
         record("sheared", transform(Transform(matrix: sheared)))
         record("mirrored", transform(Transform(matrix: Transform(scale: V3(-1, 1, 1), rotation: tilt, translation: V3(4, 5, 6)).matrix)))
+        for (index, (from, to)) in [(V3(0, 1, 0), V3(0, 1, 0)), (V3(0, 1, 0), V3(0.6, 0, 0.8)), (V3(0.6, 0, 0.8), V3(-0.8, 0, -0.6)), (V3(1, 0, 0), V3(-0.999, 0.0447, 0))].enumerated() {
+            record("a turn from one to another \(index)", turn(simd_quatf(from: from, to: to)))
+        }
         record("pitch yaw roll", turn(Transform(pitch: 0.3, yaw: 0.4, roll: 0.5).rotation))
 
         // A child under two parents, the outer one stretched and turned.

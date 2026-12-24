@@ -39,7 +39,7 @@ extension HasModel {
     }
 }
 
-@preconcurrency @MainActor public class ModelEntity: Entity, HasModel {
+@preconcurrency @MainActor public class ModelEntity: Entity, HasModel, HasCollision {
     public required init() { super.init() }
 
     public convenience init(mesh: MeshResource, materials: [any Material] = []) {

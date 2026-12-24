@@ -44,6 +44,9 @@ private struct MissingShaders: Error {}
 final class Stage {
     let renderer: RealityRenderer
     let grade: RealityPostEffect
+    private let camera = PerspectiveCamera()
+    /// Left where a tap met something, for a moment.
+    private let mark = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.16), materials: [UnlitMaterial(color: SKColor(red: 1, green: 0.85, blue: 0.3, alpha: 1))])
     private let middle = Entity()
     private let ring = Entity()
     private let reeds: [ModelEntity]
@@ -61,7 +64,6 @@ final class Stage {
         renderer.cameraSettings.colorBackground = .color(SKColor(red: 0.13, green: 0.16, blue: 0.24, alpha: 1).cgColor)
         renderer.cameraSettings.isToneMappingEnabled = false
 
-        let camera = PerspectiveCamera()
         camera.camera = PerspectiveCameraComponent(near: 0.1, far: 60, fieldOfViewInDegrees: 38)
         camera.look(at: SIMD3(0, 0.4, 0), from: SIMD3(0, 4.6, 9), relativeTo: nil)
         renderer.entities.append(camera)
@@ -78,6 +80,7 @@ final class Stage {
         renderer.entities.append(sky)
 
         let floor = ModelEntity(mesh: .generatePlane(width: 40, depth: 40), materials: [Self.plain(SKColor(red: 0.42, green: 0.47, blue: 0.55, alpha: 1), roughness: 0.9)])
+        floor.generateCollisionShapes(recursive: false)
         renderer.entities.append(floor)
 
         // One with a shader of the game's own, which moves with the time.
@@ -85,6 +88,7 @@ final class Stage {
         grade = try RealityPostEffect(named: "grade", in: library, values: [SIMD4(1.15, 0.45, 0, 0)])
         let bands = ModelEntity(mesh: .generateSphere(radius: 1), materials: [try CustomMaterial(surfaceShader: .init(named: "bands", in: library), lightingModel: .lit)])
         bands.position = SIMD3(0, 1, 0)
+        bands.collision = CollisionComponent(shapes: [.generateSphere(radius: 1)])
         middle.addChild(bands)
         renderer.entities.append(middle)
 
@@ -98,6 +102,9 @@ final class Stage {
             let solid = ModelEntity(mesh: mesh, materials: [Self.plain(tint, roughness: roughness)])
             let angle = Float(index) * .pi / 2
             solid.position = SIMD3(cos(angle) * 2.7, 0.65, sin(angle) * 2.7)
+            // The mesh's own shape, so that a tap beside the cone's tip is one
+            // beside it.
+            solid.collision = CollisionComponent(shapes: [.generateConvex(from: mesh)])
             ring.addChild(solid)
             // One after another they fade, nearly away and back.
             solid.playAnimation(try .generate(with: FromToByAnimation<Float>(
@@ -148,6 +155,35 @@ final class Stage {
         spot.light = SpotLightComponent(color: SKColor(red: 1, green: 0.95, blue: 0.8, alpha: 1), intensity: 260000, innerAngleInDegrees: 16, outerAngleInDegrees: 26, attenuationRadius: 16)
         spot.shadow = .init()
         renderer.entities.append(spot)
+        mark.components.set(OpacityComponent(opacity: 0))
+        renderer.entities.append(mark)
+    }
+
+    /// A tap at a place in the view, from -1 to 1 each way: what it met jumps,
+    /// and is marked there.
+    func tap(at place: CGPoint, aspect: CGFloat) {
+        // The way from the camera through that place, in the camera's space.
+        let reach = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
+        let direction = SIMD3(Float(place.x * aspect) * reach, Float(place.y) * reach, -1)
+        guard let hit = camera.scene?.raycast(origin: .zero, direction: direction, query: .nearest, relativeTo: camera).first else { return }
+        let normal = camera.convert(normal: hit.normal, to: nil), up = SIMD3<Float>(0, 1, 0)
+        mark.position = camera.convert(position: hit.position, to: nil)
+        mark.orientation = normal.y > 0.999 ? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1) : simd_quatf(from: up, to: normal)
+        do {
+            mark.playAnimation(try .generate(with: FromToByAnimation<Float>(from: 1, to: 0, duration: 1.2, timing: .easeIn, bindTarget: .opacity)))
+            guard hit.entity.parent === ring else { return }
+            let still = hit.entity.transform
+            hit.entity.playAnimation(try .generate(with: SampledAnimation<Transform>(
+                frames: (0...20).map { step in
+                    var place = still
+                    place.translation.y = 0.65 + 0.9 * sin(Float(step) * .pi / 20)
+                    return place
+                },
+                frameInterval: 0.03, bindTarget: .transform
+            )))
+        } catch {
+            print("RealityKit: \(error)")
+        }
     }
 
     /// Where everything is, `time` seconds in.
@@ -272,6 +308,13 @@ final class InterfaceScene: SKScene {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let place = touch.location(in: self)
+            stage.tap(at: CGPoint(x: place.x / size.width * 2, y: place.y / size.height * 2), aspect: size.width / size.height)
+        }
+    }
 
     override func update(_ currentTime: TimeInterval) {
         let begun = start ?? currentTime

@@ -4,7 +4,7 @@ import AppKit
 import Metal
 import RealityKit
 
-@MainActor func run() throws {
+@MainActor func run(picked: [String: [Float]]) throws {
     let folder = URL(fileURLWithPath: CommandLine.arguments[1])
     func write(_ value: some Encodable, _ name: String) throws {
         let encoder = JSONEncoder()
@@ -16,6 +16,7 @@ import RealityKit
         try write(generatedMeshes(), "meshes.json")
         // To the thousandth: no more are asked for, and they come to a lot.
         try write(try Clips.measure().mapValues { $0.map { ($0 * 1000).rounded() / 1000 } }, "clips.json")
+        try write(picked.mapValues { $0.map { ($0 * 10000).rounded() / 10000 } }, "picking.json")
     }
     guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let event = device.makeEvent() else { fatalError("no Metal device") }
     var frame: UInt64 = 0
@@ -55,4 +56,6 @@ import RealityKit
     }
 }
 
-try MainActor.assumeIsolated { try run() }
+// Some shapes are only made without blocking.
+let picked = CommandLine.arguments.count < 3 ? try await Picking.measure() : [:]
+try run(picked: picked)
