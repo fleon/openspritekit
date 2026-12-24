@@ -239,11 +239,13 @@ nonisolated extension Shaders {
         out vec4 o_color;
         vec3 port_shown = vec3(0.0);
         #define post_picture u_layer
-        vec2 post_uv() { return port_place(); }
+        vec2 port_uv;
+        vec2 post_uv() { return port_uv; }
         vec4 post_value(int index) { return u_values[index]; }
         void post_set_color(vec3 value) { port_shown = value; }
         void \(function.name)();
-        void main() { \(function.name)(); o_color = vec4(port_shown, 1.0); }
+        // Worked out before any branch: a slope read inside one is undefined.
+        void main() { port_uv = port_place(); \(function.name)(); o_color = vec4(port_shown, 1.0); }
 
         """ + own(function)
     }

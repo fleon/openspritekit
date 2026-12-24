@@ -216,8 +216,12 @@ void brick() {
   differ (`float2`, `half3`, `float4x4`, `saturate`, `dfdx`, `dfdy`), so most
   arithmetic pastes across. Not all: GLSL ES never turns an integer into a
   float, so `uv * 2` is `uv * 2.0`.
-- **Precision:** `half` names the type at high precision. A `mediump` variable
-  is the shader's own to declare, where a phone's GPU gains by it.
+- **Precision:** what is declared `half` is in 16 bits, as in Metal: a variable,
+  a parameter, what a function returns. A phone's GPU works that out up to
+  twice as fast, so colours belong in `half` and places in `float`. Built in an
+  expression, as in `half3(1.0)`, it has no precision of its own and takes its
+  neighbours'. Textures are read in 16 bits. A Mac rounds nothing here, so look
+  at a phone before trusting it.
 - **Samplers:** Metal's are in the shader; GLSL ES has them outside. A line
   `#pragma sampler <slot> <words>` says how the functions after it read a slot,
   in Metal's words and any order: `clamp_to_edge`, `repeat` or
@@ -617,7 +621,32 @@ What the design already leans on:
 - Draws are sorted by the state they need, by mesh, and front to back; those
   that ignore depth keep their place among the rest.
 - A shadow map is drawn again only when a caster or its light moved, and a
-  scene with no shadows pays nothing for them.
+  scene with no shadows pays nothing for them. Once 50,000 triangles of it have
+  stood still for a few frames, they are kept in a map of their own, and only
+  the rest is drawn over a copy.
+- For a shadow a mesh's places are joined, whatever normals and colours keep
+  them apart, and nothing else of it is read (`GLOutline`).
+
+Where a rich scene's time goes, measured on one of 1.5 million triangles at
+1120 × 700, twice as many as it has pixels, with the sun still:
+
+| | The frame |
+|---|---|
+| Every triangle in one flat colour | 47 ms |
+| Lit and shaded by the port | 91 |
+| With a surface shader of the game's: five textures, noise and 14 lamps | 199 |
+| The same, `drawsDepthFirst` | 151 |
+
+- **Shading costs, not vertices.** A GPU shades at least four pixels for each
+  triangle, however small it is, and those behind others too. Triangles much
+  smaller than a pixel are shaded many times over for one pixel that shows:
+  simpler models from afar save the most, and then a shorter shader, with what
+  doesn't move baked into textures.
+- **`RealityGLRenderer.drawsDepthFirst`** draws the depth of everything first
+  and shades only what shows. It costs 15 to 20 ms here, and saves 48 with the
+  long shader; with the port's lighting alone it loses 14. Try it both ways.
+  What has holes is left out of it, and a scene in which something solid ignores
+  depth is drawn as without it.
 
 ## Order of work
 
