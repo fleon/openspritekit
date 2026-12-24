@@ -275,8 +275,7 @@ import SpriteKitShim
             let given = surfaces.indices.contains(part.materialIndex) ? surfaces[part.materialIndex] : nil
             let surface = given ?? .missing
             var bounds = part.bounds, data: LowLevelInstanceData?, isHidden = false
-            if let hung = detail?.skin, let skin = mesh.skin {
-                let now = posed ?? entity.posed(skin)
+            if let hung = detail?.skin, let now = posed ?? entity.posed() {
                 posed = now
                 bounds = now.bounds(of: hung, at: index)
             }

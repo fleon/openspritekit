@@ -134,7 +134,7 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
             var skeleton: Int
             /// As `VertexInfluences` has them.
             var boxes: [(joint: Int, box: BoundingBox)]
-            var isWhole: Bool
+            var sums: ClosedRange<Float>?
             var lacks: LackingValues
         }
     }

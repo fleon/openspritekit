@@ -55,14 +55,18 @@ import SpriteKitShim
         let mesh = try MeshResource(parts.flatMap { $0 }, details: details)
         mesh.made = zip(descriptors, parts).reduce(into: []) { models, made in
             let (descriptor, parts) = made
-            let isOne = if case .allFaces = descriptor.materials { true } else { false }
             let name = descriptor.name.isEmpty ? "MeshModel" : descriptor.name
             models.append(Named(
                 id: unique(name, among: models.map(\.id)),
-                parts: isOne && !descriptor.name.isEmpty ? [name] : partNames(parts.count)
+                parts: partNames(of: descriptor, count: parts.count)
             ))
         }
         return mesh
+    }
+
+    static func partNames(of descriptor: MeshDescriptor, count: Int) -> [String] {
+        if case .allFaces = descriptor.materials, !descriptor.name.isEmpty { return [descriptor.name] }
+        return partNames(count)
     }
 
     private static func partNames(_ count: Int) -> [String] {

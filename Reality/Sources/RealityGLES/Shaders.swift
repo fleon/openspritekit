@@ -75,6 +75,9 @@ nonisolated enum Shaders {
         var joints = 0
         /// What a posed vertex's place is read for.
         var lacks: LackingValues = []
+
+        /// For a pass that reads nothing but places.
+        var placesOnly: Way { Way(isInstanced: isInstanced, joints: joints) }
     }
 
     /// Three rows of four numbers a joint, 256 joints a row of texels.

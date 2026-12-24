@@ -39,7 +39,7 @@ struct SkeletonTests {
 
     @Test func aPoseIsWorkedOutOnce() throws {
         let model = ModelEntity(mesh: try reed.mesh(), materials: [SimpleMaterial()]), renderer = try renderer([model])
-        func version() throws -> UInt64 { _ = try frame(renderer); return try #require(model.posedSkin).version }
+        func version() throws -> UInt64 { _ = try frame(renderer); return try #require(model.pose?.skin).version }
         let first = try version()
         model.position.x = 0.1
         #expect(try version() == first)
@@ -60,10 +60,26 @@ struct SkeletonTests {
         let frame = try frame(renderer)
         #expect(frame.draws.map { frame.placements[$0.placement].world.columns.3.x } == [50])
         #expect(frame.joints.count == 6)
-        // One whose weights don't come to one may be anywhere.
-        let loose = ModelEntity(mesh: try Reed(joints: 2, height: 1, whole: 0.5).mesh(), materials: [SimpleMaterial()])
-        loose.position.x = 50
-        #expect(try self.frame(self.renderer([loose])).draws.count == 1)
+        // Weights of a half go half the way, and less than none, anywhere.
+        for (whole, x, count) in [(Float(0.5), Float(-50), 0), (0.5, -100, 1), (-1, -50, 1)] {
+            let loose = ModelEntity(mesh: try Reed(joints: 2, height: 1, whole: whole).mesh(), materials: [SimpleMaterial()])
+            loose.position.x = 50
+            loose.jointTransforms = [Transform(translation: SIMD3(x, 0, 0))]
+            #expect(try self.frame(self.renderer([loose])).draws.count == count)
+        }
+    }
+
+    /// A mesh no longer shown goes, though its pose is kept.
+    @Test func aPoseHoldsNoMesh() throws {
+        let model = ModelEntity(mesh: try reed.mesh(), materials: [SimpleMaterial()]), renderer = try renderer([model])
+        model.jointTransforms = reed.bend(0.2)
+        _ = try frame(renderer)
+        weak var skin = model.model?.mesh.storage.skin
+        #expect(skin != nil)
+        model.model = nil
+        #expect(skin == nil && !model.components.has(SkeletalPosesComponent.self))
+        model.model = ModelComponent(mesh: try reed.mesh(), materials: [])
+        #expect(model.jointTransforms == reed.bend(0.2))
     }
 
     @Test func aCrowdIsOneBatch() throws {
@@ -83,12 +99,12 @@ struct SkeletonTests {
             VertexInfluences(.init(influences: .init(given.map { MeshJointInfluence(jointIndex: $0.0, weight: $0.1) }), influencesPerVertex: given.count), count: 1, joints: joints, positions: [SIMD3(1, 2, 3)])
         }
         let twice = hung([(3, 0.25), (1, 0), (3, 0.25), (5, 0.5)])
-        #expect(twice.joints == [3, 5, 0, 0] && twice.weights == [0.5, 0.5, 0, 0] && twice.isWhole)
+        #expect(twice.joints == [3, 5, 0, 0] && twice.weights == [0.5, 0.5, 0, 0] && twice.sums == 1...1)
         #expect(twice.boxes.map(\.joint) == [3, 5])
         let many = hung((0..<10).map { ($0, $0 < 2 ? 0.02 : 0.12) })
         #expect(many.perVertex == 8 && Set(many.joints) == Set(2..<10))
         #expect(abs(many.weights.reduce(0, +) - 1) < 1e-5)
-        #expect(!hung([(20, 0.5), (0, 0.5)]).isWhole && !hung([(0, 1.5), (1, -0.5)]).isWhole)
+        #expect(hung([(20, 0.5), (0, 0.5)]).sums == 0.5...0.5 && hung([(0, 1.5), (1, -0.5)]).sums == nil)
     }
 
     @Test func refusesPartsThatDoNotAddUp() throws {

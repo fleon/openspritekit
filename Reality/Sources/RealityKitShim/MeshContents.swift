@@ -39,7 +39,7 @@ extension MeshBuffers {
 
 /// Things in order, each found by its name. Of two by one name the last is
 /// kept, in the first's place.
-public struct MeshCollection<Element: Identifiable>: RandomAccessCollection, ExpressibleByArrayLiteral where Element.ID == String {
+public struct MeshCollection<Element: Identifiable>: Collection, ExpressibleByArrayLiteral where Element.ID == String {
     private var elements: [Element] = []
 
     public init() {}
@@ -48,6 +48,7 @@ public struct MeshCollection<Element: Identifiable>: RandomAccessCollection, Exp
 
     public var startIndex: Int { 0 }
     public var endIndex: Int { elements.count }
+    public func index(after i: Int) -> Int { i + 1 }
     public subscript(position: Int) -> Element { elements[position] }
     public subscript(id: String) -> Element? { elements.first { $0.id == id } }
 
@@ -134,6 +135,14 @@ extension MeshResource {
             self.id = id
             self.parts = MeshPartCollection(parts)
         }
+
+        /// The first descriptor's parts. Apple's leaves the others out.
+        @MainActor public init(id: String, descriptors: [MeshDescriptor]) throws {
+            guard let first = descriptors.first else { throw LowLevelMeshError("the mesh model \(id) has no descriptors") }
+            guard first.positions.count > 0 else { throw LowLevelMeshError("the mesh descriptor \(first.name) has no positions") }
+            let parts = try MeshData.parts(of: first)
+            self.init(id: id, parts: zip(MeshResource.partNames(of: first, count: parts.count), parts).map { Part(id: $0, $1) })
+        }
     }
 
     /// Where one of the models stands.
@@ -188,9 +197,11 @@ extension MeshResource {
             guard isInOrder else { return nil }
         }
 
-        /// Whether every parent comes before its children. Apple's leaves a
-        /// skeleton out where one doesn't.
-        var isInOrder: Bool { joints.enumerated().allSatisfy { index, joint in joint.parentIndex.map { (0..<index).contains($0) } ?? true } }
+        /// Apple's leaves a skeleton out that has no joints, two by one name,
+        /// or a child before its parent.
+        var isUsable: Bool { !joints.isEmpty && isInOrder && Set(joints.map(\.name)).count == joints.count }
+
+        private var isInOrder: Bool { joints.enumerated().allSatisfy { index, joint in joint.parentIndex.map { (0..<index).contains($0) } ?? true } }
     }
 
     public struct JointInfluences {
@@ -217,6 +228,18 @@ extension MeshResource {
     public static func generate(from content: Contents) throws -> MeshResource { try MeshResource(content) }
 
     public nonisolated convenience init(from content: Contents) async throws { try await self.init(content) }
+}
+
+extension MeshResource.Part {
+    init(id: String, _ data: MeshData) {
+        self.init(id: id, materialIndex: data.material)
+        positions = .init(data.positions)
+        if !data.normals.isEmpty { normals = .init(data.normals) }
+        if !data.tangents.isEmpty { tangents = .init(data.tangents) }
+        if !data.bitangents.isEmpty { bitangents = .init(data.bitangents) }
+        if !data.coordinates.isEmpty { textureCoordinates = .init(data.coordinates) }
+        triangleIndices = .init(data.indices)
+    }
 }
 
 extension MeshData {
@@ -250,7 +273,7 @@ extension MeshData {
 
 extension MeshResource {
     convenience init(_ content: Contents) throws {
-        let skeletons = content.skeletons.filter(\.isInOrder)
+        let skeletons = content.skeletons.filter(\.isUsable)
         var instances = content.instances.filter { content.models[$0.model] != nil }
         if instances.isEmpty { instances = content.models.map { Instance(id: "\($0.id)_instance", model: $0.id) } }
         var data: [MeshData] = [], models: [Named] = [], details: [LowLevelMesh.Detail] = [], first = 0
@@ -264,7 +287,7 @@ extension MeshResource {
                 for (index, part) in parts.enumerated() {
                     details.append(.init(
                         data: data.count + index, index: first + index, local: index, isRepeat: number > 0, place: place,
-                        skin: part.data.influences.map { .init(skeleton: part.data.skeleton, boxes: $0.boxes, isWhole: $0.isWhole, lacks: part.data.lacks) }
+                        skin: part.data.influences.map { .init(skeleton: part.data.skeleton, boxes: $0.boxes, sums: $0.sums, lacks: part.data.lacks) }
                     ))
                 }
             }

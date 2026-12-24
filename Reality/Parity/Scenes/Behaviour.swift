@@ -218,8 +218,22 @@ extension Behaviour {
         record("joints, too many set", height(model.jointTransforms))
         record("a box round what is posed", box(mesh.bounds) + box(model.visualBounds(relativeTo: nil)))
         record("a copy's joints", height(model.clone(recursive: true).jointTransforms))
-        model.model = ModelComponent(mesh: try Reed(joints: 2).mesh(), materials: [])
-        record("joints, another mesh set", height(model.jointTransforms))
+        func held(_ entity: Entity) -> [Float] {
+            (entity.components[SkeletalPosesComponent.self]?.poses).map { $0.flatMap { [Float($0.jointNames.count), $0.id == "/noSkeleton" ? 1 : 0] + height($0.jointTransforms) } } ?? [-1]
+        }
+        func set(_ poses: [SkeletalPose]) -> [Float] {
+            model.components.set(SkeletalPosesComponent(poses: poses))
+            return held(model)
+        }
+        let pair = SkeletalPose(id: "chain", joints: [("joint 2", up(1)), ("joint 9", up(2))]), many = SkeletalPose(id: "other", joints: (0..<4).map { ("\($0)", up(Float($0))) })
+        record("poses, as they are kept", held(model) + set([pair]) + set([]) + set([many, pair]))
+        func swapped(_ joints: Int) throws -> [Float] {
+            let model = ModelEntity(mesh: mesh, materials: [])
+            model.jointTransforms = [up(7), up(8), up(9)]
+            model.model?.mesh = try Reed(joints: joints, height: 3).mesh()
+            return held(model)
+        }
+        record("poses, another mesh set", try swapped(3) + swapped(2) + swapped(5))
         let plain = Entity()
         record("poses, before a model", [plain.components.has(SkeletalPosesComponent.self) ? 1 : 0])
         plain.components.set(ModelComponent(mesh: mesh, materials: []))
@@ -230,11 +244,37 @@ extension Behaviour {
         without.jointTransforms = [up(1)]
         record("a model without joints", [Float(without.jointNames.count), Float(without.jointTransforms.count)])
 
-        // One whose child comes before its parent.
+        // Those that are none: a child before its parent, two by one name, and
+        // no joints.
         var contents = MeshResource.Contents()
         contents.models = [.init(id: "reed", parts: [reed.part()])]
         contents.skeletons = [.init(id: "chain", joints: reed.skeleton.joints.reversed().enumerated().map { index, joint in .init(name: joint.name, parentIndex: index == 2 ? nil : index + 1, inverseBindPoseMatrix: joint.inverseBindPoseMatrix, restPoseTransform: joint.restPoseTransform) })]
         record("joints, children first", [Float(ModelEntity(mesh: try .generate(from: contents), materials: []).jointNames.count)])
+        for change in [{ $0.joints[2].name = $0.joints[0].name }, { $0.joints = [] }] as [(inout Skeleton) -> Void] {
+            var skeleton = reed.skeleton
+            change(&skeleton)
+            contents.skeletons = [skeleton]
+            record("joints of none \(skeleton.joints.count)", held(ModelEntity(mesh: try .generate(from: contents), materials: [])))
+        }
+
+        func described(_ name: String, _ materials: MeshDescriptor.Materials) -> MeshDescriptor {
+            var one = MeshDescriptor(name: name)
+            one.positions = .init([V3(0, 0, 0), V3(1, 0, 0), V3(0, 1, 0), V3(1, 1, 0)])
+            one.primitives = .triangles([0, 1, 2, 1, 3, 2])
+            one.materials = materials
+            return one
+        }
+        let ids: [String: Float] = ["a": 1, "b": 2, "MeshPart": 3, "MeshPart[1]": 4]
+        func parts(_ descriptors: [MeshDescriptor]) throws -> [Float] {
+            var all: [Float] = []
+            for part in try MeshResource.Model(id: "m", descriptors: descriptors).parts {
+                let indices = part.triangleIndices?.count ?? -1, normal = (part.normals.map { Array($0) } ?? []).first?.z ?? -1
+                all += [ids[part.id] ?? 0, Float(part.materialIndex), Float(part.positions.count), Float(indices), normal]
+            }
+            return all
+        }
+        let halves = MeshDescriptor.Materials.perFace([3, 1])
+        record("parts of descriptors", try parts([described("a", .allFaces(2))]) + parts([described("", halves), described("b", .allFaces(0))]) + parts([described("a", halves)]))
 
         let bind = [Transform(translation: V3(0, -1, 0)).matrix, Transform(scale: V3(2, 2, 2), translation: V3(0, -3, 0)).matrix]
         func isMade(_ rest: [Transform]?, _ parents: [Int?]?) -> Float { Skeleton(id: "s", jointNames: ["a", "b"], inverseBindPoseMatrices: bind, restPoseTransforms: rest, parentIndices: parents) == nil ? 0 : 1 }

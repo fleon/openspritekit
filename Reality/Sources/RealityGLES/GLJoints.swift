@@ -11,8 +11,6 @@ final class GLJoints {
     private var turn = 0
     private static let count = 3
 
-    var isLost: Bool { textures.contains { $0.object.isLost } }
-
     /// Sends a frame's joints and leaves them bound to be read.
     func send(_ joints: [SIMD4<Float>]) {
         let across = Shaders.jointsAcross * 3, whole = joints.count / across, left = joints.count % across, rows = whole + (left > 0 ? 1 : 0)

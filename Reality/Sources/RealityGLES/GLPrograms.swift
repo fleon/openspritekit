@@ -118,7 +118,7 @@ final class GLPrograms {
         } catch {
             guard let function = look.function else { throw error }
             print("Shaders: \(function.name): \(error)")
-            return look.isCaster ? try program(.shadow(look.way)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
+            return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }
 }

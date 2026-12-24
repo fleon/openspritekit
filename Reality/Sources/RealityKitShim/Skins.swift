@@ -14,20 +14,21 @@ struct VertexInfluences {
     private(set) var weights: [Float] = []
     /// Round all that each joint moves, in the mesh as it was made.
     private(set) var boxes: [(joint: Int, box: BoundingBox)] = []
-    /// Whether every vertex's weights come to one and none is less than none:
-    /// then it is within its joints' boxes, however they are posed.
-    private(set) var isWhole = true
+    /// The least and the most a vertex's weights come to. Nil if any is less
+    /// than none, for then nothing says where its joints may take it.
+    private(set) var sums: ClosedRange<Float>?
 
     init(_ given: MeshResource.JointInfluences, count: Int, joints jointCount: Int, positions: [SIMD3<Float>]) {
         let all = given.influences.elements
         var kept: [(joint: Int, weight: Float)] = [], rows: [[(joint: Int, weight: Float)]] = []
         rows.reserveCapacity(count)
+        var least = Float.infinity, most = -Float.infinity, isBounded = true
         var reach = [BoundingBox](repeating: .empty, count: jointCount)
         for vertex in 0..<count {
             kept.removeAll(keepingCapacity: true)
             for each in all[vertex * given.perVertex..<(vertex + 1) * given.perVertex] where each.weight != 0 {
                 // A joint there isn't draws its share to the middle.
-                guard (0..<jointCount).contains(each.jointIndex) else { isWhole = false; continue }
+                guard (0..<jointCount).contains(each.jointIndex) else { continue }
                 if let index = kept.firstIndex(where: { $0.joint == each.jointIndex }) { kept[index].weight += each.weight } else { kept.append((each.jointIndex, each.weight)) }
             }
             kept.sort { abs($0.weight) != abs($1.weight) ? abs($0.weight) > abs($1.weight) : $0.joint < $1.joint }
@@ -37,7 +38,9 @@ struct VertexInfluences {
                 let left = kept.reduce(0) { $0 + $1.weight }
                 if left != 0 { for index in kept.indices { kept[index].weight *= sum / left } }
             }
-            if abs(kept.reduce(0) { $0 + $1.weight } - 1) > 1e-3 || kept.contains(where: { $0.weight < 0 }) { isWhole = false }
+            let sum = kept.reduce(0) { $0 + $1.weight }
+            if !sum.isFinite || kept.contains(where: { $0.weight < 0 }) { isBounded = false }
+            (least, most) = (min(least, sum), max(most, sum))
             for each in kept { reach[each.joint].formUnion(positions[vertex]) }
             if kept.count > perVertex { perVertex = Self.most }
             rows.append(kept)
@@ -50,6 +53,7 @@ struct VertexInfluences {
                 weights.append(index < row.count ? row[index].weight : 0)
             }
         }
+        if isBounded, least <= most { sums = least...most }
         boxes = reach.enumerated().filter { !$1.isEmpty }.map { ($0, $1) }
     }
 }
@@ -70,6 +74,7 @@ package final class MeshSkin {
 
     let skeletons: [MeshResource.Skeleton]
     let names: [[String]]
+    let rest: [[Transform]]
     /// Where each one's joints begin among all of them.
     let firstJoints: [Int]
     let jointCount: Int
@@ -78,6 +83,7 @@ package final class MeshSkin {
     init(_ parts: [MeshData], skeletons: [MeshResource.Skeleton]) {
         self.skeletons = skeletons
         names = skeletons.map { $0.joints.map(\.name) }
+        rest = skeletons.map { $0.joints.map(\.restPoseTransform) }
         var starts: [Int] = [], count = 0
         for skeleton in skeletons {
             starts.append(count)
@@ -120,7 +126,6 @@ package final class MeshSkin {
     /// Another each time it changes, and no other's.
     private(set) var version: UInt64 = 0
     private var matrices: [float4x4]
-    private var poses: [SkeletalPose]?
     private var boxes: [Int: BoundingBox] = [:]
     private static var versions: UInt64 = 0
 
@@ -130,40 +135,26 @@ package final class MeshSkin {
         matrices = [float4x4](repeating: .identity, count: skin.jointCount)
     }
 
-    /// Takes the poses, the first for the first skeleton. Those it has are
-    /// told by where they are in memory: holding on to them makes any change
-    /// be made elsewhere.
-    func take(_ new: [SkeletalPose]) {
-        if let poses, poses.count == new.count, zip(poses, new).allSatisfy({ $0.isSame(as: $1) }) { return }
-        poses = new
+    /// From where each skeleton's joints are, each from its parent on.
+    func work(out transforms: [[Transform]]) {
         Self.versions += 1
         version = Self.versions
         boxes.removeAll(keepingCapacity: true)
-        for (index, skeleton) in skin.skeletons.enumerated() { work(out: skeleton, index, new.indices.contains(index) ? new[index] : nil) }
-    }
-
-    private func work(out skeleton: MeshResource.Skeleton, _ index: Int, _ pose: SkeletalPose?) {
-        let first = skin.firstJoints[index], names = skin.names[index]
-        // By name only where the names aren't the skeleton's own.
-        var places: [Int?]?
-        if let pose, !isSameArray(pose.names, names), pose.names != names {
-            let known = Dictionary(zip(pose.names, pose.names.indices), uniquingKeysWith: { first, _ in first })
-            places = names.map { known[$0] }
-        }
-        let given = pose?.jointTransforms.all ?? []
-        for (number, joint) in skeleton.joints.enumerated() {
-            let place = places.map { $0[number] } ?? number
-            let local = (place.flatMap { $0 < given.count ? given[$0] : nil } ?? joint.restPoseTransform).matrix
-            let whole = joint.parentIndex.map { matrices[first + $0] * local } ?? local
-            matrices[first + number] = whole
-            let rows = (whole * joint.inverseBindPoseMatrix).transpose.columns
-            (joints[(first + number) * 3], joints[(first + number) * 3 + 1], joints[(first + number) * 3 + 2]) = (rows.0, rows.1, rows.2)
+        for (index, skeleton) in skin.skeletons.enumerated() {
+            let first = skin.firstJoints[index]
+            for (number, joint) in skeleton.joints.enumerated() {
+                let local = transforms[index][number].matrix
+                let whole = joint.parentIndex.map { matrices[first + $0] * local } ?? local
+                matrices[first + number] = whole
+                let rows = (whole * joint.inverseBindPoseMatrix).transpose.columns
+                (joints[(first + number) * 3], joints[(first + number) * 3 + 1], joints[(first + number) * 3 + 2]) = (rows.0, rows.1, rows.2)
+            }
         }
     }
 
     /// Round a part as it is posed. Empty for one that may be anywhere.
     func bounds(of part: LowLevelMesh.Detail.Skin, at index: Int) -> BoundingBox {
-        guard part.isWhole else { return .empty }
+        guard let sums = part.sums else { return .empty }
         if let box = boxes[index] { return box }
         var bounds = BoundingBox.empty
         let first = skin.firstJoints[part.skeleton]
@@ -173,6 +164,13 @@ package final class MeshSkin {
             let centre = SIMD3((x * middle).sum(), (y * middle).sum(), (z * middle).sum())
             let reach = SIMD3((magnitude(x) * half).sum(), (magnitude(y) * half).sum(), (magnitude(z) * half).sum())
             bounds.formUnion(BoundingBox(min: centre - reach, max: centre + reach))
+        }
+        // Weights that come to less than one draw a vertex to the middle, and
+        // to more, away from it.
+        if !bounds.isEmpty, sums != 1...1 {
+            let box = bounds
+            bounds = .empty
+            for sum in [sums.lowerBound, sums.upperBound] { for corner in [box.min, box.max] { bounds.formUnion(corner * sum) } }
         }
         boxes[index] = bounds
         return bounds
@@ -184,22 +182,5 @@ package final class MeshSkin {
 /// Whether both are one array, never whether two hold the same.
 func isSameArray<T>(_ a: [T], _ b: [T]) -> Bool {
     a.count == b.count && a.withUnsafeBufferPointer { a in b.withUnsafeBufferPointer { b in a.baseAddress == b.baseAddress } }
-}
-
-extension SkeletalPose {
-    func isSame(as other: Self) -> Bool { isSameArray(jointTransforms.all, other.jointTransforms.all) && isSameArray(names, other.names) }
-}
-
-extension Entity {
-    /// Its mesh's skeletons as they are posed now.
-    func posed(_ skin: MeshSkin) -> PosedSkin {
-        let posed: PosedSkin
-        if let held = posedSkin, held.skin === skin { posed = held } else {
-            posed = PosedSkin(skin)
-            posedSkin = posed
-        }
-        posed.take(components[SkeletalPosesComponent.self]?.poses.all ?? [])
-        return posed
-    }
 }
 #endif

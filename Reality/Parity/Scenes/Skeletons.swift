@@ -102,7 +102,7 @@ private typealias Shadow = DirectionalLightComponent.Shadow
 }
 
 extension ParityScene {
-    static let skeletons = [posed, posedLooks, posedAlike, contents]
+    static let skeletons = [posed, posedAnew, posedLooks, posedAlike, contents]
 
     @MainActor private static func stage(_ renderer: RealityRenderer, height: Float) {
         renderer.cameraSettings.isToneMappingEnabled = false
@@ -176,6 +176,79 @@ extension ParityScene {
             let reed = Reed()
             late[0].jointTransforms = reed.bend(0.4)
             late[1].jointTransforms = Array(reed.bend(-0.3).prefix(3))
+        }
+        return scene
+    }()
+
+    /// Poses that don't fit: named otherwise, or fewer than there are joints or
+    /// skeletons; skeletons that are none; and what stays of a pose once it is
+    /// taken away, or the mesh or the whole model is another.
+    static let posedAnew: ParityScene = {
+        var shown: [ModelEntity] = []
+        let two = Reed(joints: 2, sides: 12, rings: 12), four = Reed(sides: 12, rings: 12), six = Reed(joints: 6, sides: 12, rings: 12), short = Reed(height: 1, sides: 12, rings: 12)
+        @MainActor func clay(_ index: Int = 0) -> any Material { surface([color(0.85, 0.5, 0.3), color(0.3, 0.5, 0.8)][index], roughness: 0.4) }
+        @MainActor func pose(_ reed: Reed, _ roll: Float, _ name: String = "joint") -> SkeletalPose { .init(id: "chain", joints: reed.bend(0, roll).enumerated().map { ("\(name) \($0)", $1) }) }
+        /// A tall one, and a wide one that hangs on a skeleton of its own.
+        @MainActor func both(_ change: (inout MeshResource.Skeleton) -> Void = { _ in }) throws -> MeshResource {
+            var contents = MeshResource.Contents(), wide = Reed(height: 1, radius: 0.24, sides: 12, rings: 12).part("wide", material: 1), other = four.skeleton
+            other.id = "other"
+            wide.skeletonID = "other"
+            change(&other)
+            contents.models = [.init(id: "both", parts: [four.part(), wide])]
+            contents.skeletons = [four.skeleton, other]
+            return try .generate(from: contents)
+        }
+        var scene = ParityScene(name: "posed-anew", width: 320, height: 224) { renderer in
+            renderer.cameraSettings.isToneMappingEnabled = false
+            renderer.cameraSettings.colorBackground = .color(gray(0.1))
+            renderer.orthographic(from: V3(0, 1, 10), to: V3(0, 0, 0), height: 6.4)
+            renderer.sun(from: V3(-3, 5, 6), lux: 1000)
+            var count = 0
+            /// One more in the rows of seven, bent from the start.
+            @MainActor func stand(_ mesh: MeshResource, _ reed: Reed? = nil) -> ModelEntity {
+                let model = renderer.add(mesh, [clay(), clay(1)], at: V3(Float(count % 7) * 1.3 - 3.6, 1.3 - Float(count / 7) * 2.1, 0))
+                count += 1
+                if let reed { model.jointTransforms = reed.bend(0, 0.25) }
+                return model
+            }
+            let mesh = try four.mesh()
+            stand(mesh).components.set(SkeletalPosesComponent(poses: [pose(four, 0.25, "bone")]))
+            stand(mesh).components.set(SkeletalPosesComponent(poses: [SkeletalPose(id: "chain", joints: zip(["joint 3", "joint 2", "joint 1", "joint 0"], four.bend(0, 0.25).reversed()).map { ($0, $1) })]))
+            stand(mesh, four).components.set(SkeletalPosesComponent(poses: [.init(id: "chain", joints: [("joint 0", Transform())])]))
+            stand(mesh, four).components.set(SkeletalPosesComponent(poses: []))
+            stand(mesh, four).components.remove(SkeletalPosesComponent.self)
+            stand(try two.mesh(), two).model?.mesh = try six.mesh()
+            stand(try both()).components.set(SkeletalPosesComponent(poses: [pose(four, 0.25)]))
+            for change in [{ $0.joints[2].name = $0.joints[1].name }, { $0.joints = [] }] as [(inout MeshResource.Skeleton) -> Void] {
+                stand(try both(change)).components.set(SkeletalPosesComponent(poses: [pose(four, 0.25), pose(four, -0.25)]))
+            }
+            shown = [
+                stand(mesh, four), stand(try two.mesh(), two), stand(try two.mesh(), two), stand(mesh, four), stand(mesh, four),
+                stand(mesh, four), stand(try both(), four), stand(mesh, four), stand(mesh, four), stand(try two.mesh(), two),
+            ]
+        }
+        scene.change = { renderer in
+            shown[0].components.remove(SkeletalPosesComponent.self)
+            // The pose comes too soon, but for one that was taken away first.
+            shown[1].model?.mesh = try six.mesh()
+            shown[1].jointTransforms = six.bend(0, 0.25)
+            shown[2].components.remove(SkeletalPosesComponent.self)
+            shown[2].model?.mesh = try six.mesh()
+            shown[2].jointTransforms = six.bend(0, 0.25)
+            shown[3].model?.mesh = try short.mesh()
+            shown[4].model?.mesh = try both()
+            shown[5].model = nil
+            shown[5].model = ModelComponent(mesh: try four.mesh(), materials: [clay(1)])
+            shown[6].model?.mesh = try four.mesh()
+            shown[7].components.remove(SkeletalPosesComponent.self)
+            shown[7].model?.materials = [clay(1)]
+            shown[8].components.remove(SkeletalPosesComponent.self)
+            shown[8].components.set(SkeletalPosesComponent(poses: [.init(id: "chain", joints: [("joint 0", four.bend(0, 0.25)[0])])]))
+            shown[9].model?.mesh = try six.mesh()
+            let copy = shown[9].clone(recursive: true)
+            renderer.entities.removeAll { $0 === shown[9] }
+            renderer.entities.append(copy)
+            copy.jointTransforms = six.bend(0, 0.25)
         }
         return scene
     }()

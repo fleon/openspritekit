@@ -506,14 +506,26 @@ All measured through `DirectionalLightComponent.Shadow`:
   transposed, and are then made 1 long: a joint that is stretched unevenly
   leans its light. The tangent is squared up to the normal and the bitangent
   worked out from both, whatever the mesh has.
-- **At rest until posed.** A `ModelEntity` whose mesh has skeletons has a
-  `SkeletalPosesComponent`, a pose for each in their order. Fewer
-  transforms than joints leave the others at rest. New `jointNames` pick
-  joints by name, and one the skeleton doesn't have gets a transform of zeros.
+- **At rest until posed.** An entity whose mesh has skeletons has a
+  `SkeletalPosesComponent`, a pose for each, and without such a mesh it takes
+  none. All are named `/noSkeleton`, whatever the skeleton is: use
+  `poses.default` or an index.
+- **By order, not by name:** a pose's first transform is the first joint's,
+  whatever `jointNames` says, and the first pose the first skeleton's. Given
+  fewer transforms, the other joints stay as they are; given fewer poses, the
+  other skeletons go to rest; given no poses, nothing changes. (Setting
+  `jointNames` does reorder a pose's transforms by name, and one it didn't have
+  gets a transform of zeros.)
+- **Another mesh** keeps the pose if its skeletons have as many joints, and
+  otherwise begins at rest. An entity that was already drawn then takes no pose
+  before the next frame, so set it a frame later, or take the component away
+  before setting the mesh.
+- **Taking the component away** leaves the last pose on screen, until the
+  next one is set or the model changes.
 - **One part with no skeleton or influences keeps its whole model at rest.** Put
   what isn't to move in a model of its own.
-- **`Skeleton(...)` is nil** if a joint comes before its parent, or has one there
-  isn't.
+- **A skeleton counts as none** if it has no joints, two joints by one name, or a
+  child before its parent. `Skeleton(...)` is nil only for the last of these.
 - **What is in view** is asked of the pose, not of the mesh at rest: a joint may
   carry a model far from its entity.
 - **Copies take the entity's one pose.** A crowd is a few posed entities with
@@ -643,7 +655,8 @@ so its share of a frame the GPU holds up says nothing):
   belongs in instances.
 
 Behind an `SKView`, whose interface stays at the screen's 1080 × 2340
-(`Reality/Demo`, five shapes and 140 posts, shadows all over the screen):
+(`Reality/Demo` before it had reeds: five shapes and 140 posts, shadows all over
+the screen):
 
 | Render scale | The 3D picture | A frame | Frames a second |
 |---|---|---|---|
@@ -651,11 +664,40 @@ Behind an `SKView`, whose interface stays at the screen's 1080 × 2340
 | 0.7 | 756 × 1638 | 20.9 | 48 |
 | 0.5 | 540 × 1170 | 16.7 | 60 |
 
-Characters of 30 joints with up to four to a vertex, on a lit floor that fills the view, every
-joint moving in every frame (`on-device.sh <serial> characters`), at
-1600 × 720 on the faster clock:
+Characters of 30 joints, up to four to a vertex, on a lit floor that fills the
+view, every joint moving in every frame (`on-device.sh <serial> characters`),
+in milliseconds a frame at 1600 × 720:
 
-@@TABLE@@
+| Characters | 1,000 triangles | In shadow | 3,000 triangles | In shadow |
+|---|---|---|---|---|
+| 1 | 7.9, then 10.9 | 13.0, then 17.9 | 7.9, then 10.9 | 13.1, then 18.1 |
+| 25 | 8.9, then 12.3 | 14.6, then 20.1 | 9.8, then 13.5 | 16.2, then 22.3 |
+| 50 | 9.9, then 13.6 | 16.3, then 22.5 | 11.7, then 16.1 | 19.4, then 26.7 |
+| 100 | 12.0, then 16.5 | 19.7, then 27.2 | 15.7, then 21.6 | 25.8, then 35.6 |
+| 200 | 15.3, then 21.1 | 26.8, then 36.9 | 27.6, then 38.0 | 44.1, then 60.8 |
+| 400 | 22.9, then 31.6 | 39.7, then 54.7 | 42.4, then 58.4 | 67.3, then 92.8 |
+
+And at 1120 × 503:
+
+| Characters | 1,000 triangles | In shadow | 3,000 triangles | In shadow |
+|---|---|---|---|---|
+| 1 | 3.9, then 5.4 | 6.6, then 9.1 | 3.9, then 5.4 | 6.6, then 9.1 |
+| 25 | 4.7, then 6.5 | 7.9, then 10.9 | 5.5, then 7.6 | 9.2, then 12.7 |
+| 50 | 5.3, then 7.3 | 9.2, then 12.7 | 6.8, then 9.4 | 11.7, then 16.1 |
+| 100 | 6.8, then 9.4 | 11.8, then 16.3 | 9.9, then 13.6 | 16.1, then 22.2 |
+| 200 | 10.4, then 14.3 | 16.3, then 22.5 | 17.2, then 23.7 | 23.5, then 32.4 |
+| 400 | 16.7, then 23.0 | 26.3, then 36.2 | 29.6, then 40.8 | 46.0, then 63.4 |
+
+- **On the GPU** a character in view costs 0.04 ms for 1,000 triangles and 0.08
+  for 3,000, and some 1.6 times that with a shadow. The floor and its shadow
+  are most of the frame until there are a hundred or so.
+- **On the CPU** each pose that changes costs some 40 to 50 µs, with what
+  sends its entity. Copies of eight poses (`MeshInstancesComponent`) take the
+  GPU as long and the CPU next to nothing: 2 ms for 400, where a pose each
+  takes 12 to 25. What a game does to come by the poses isn't in it.
+- **Past 500,000 triangles in view,** here with 200 of 3,000, the frame is drawn
+  another way (above) and jumps by some 4 ms.
+
 What the design already leans on:
 
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
@@ -717,6 +759,12 @@ Each step draws something, and has its parity scenes and its tests:
 ## Not matched
 
 - **`MeshResource.contents`** can't be read back, nor its contents be replaced.
+- **From joints to none:** an entity whose mesh had a skeleton and is given one
+  without goes on showing the old mesh on Apple. A second change of mesh to
+  other joints keeps the first one's poses there, and draws them wrong. Here
+  both show what they should.
+- **`jointTransforms` and `jointNames`** answer for the last mesh on Apple until
+  the next frame, and a pose set while the model is nil is kept for the next one.
 - **A ball flattened to exactly nothing** is black here and lit by half on
   Apple, and so is a flattened box that is turned. Such a model has no normals.
 - **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,

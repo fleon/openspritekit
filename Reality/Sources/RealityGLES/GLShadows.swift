@@ -143,7 +143,7 @@ final class GLShadows {
             let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.holes == nil, way = caster.mesh.way(isInstanced: isInstanced, pose: caster.pose, caster.lacks)
             defer { if !isWhole { block += 1 } }
             guard !some.isEmpty else { continue }
-            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way))
+            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way.placesOnly))
             if wanted !== current {
                 current = wanted
                 placement = -1

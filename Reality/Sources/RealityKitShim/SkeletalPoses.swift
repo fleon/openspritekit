@@ -64,7 +64,7 @@ public struct SkeletalPose: Identifiable {
 }
 
 /// A pose for each of a mesh's skeletons, in their order.
-public struct SkeletalPoseSet: RandomAccessCollection, MutableCollection {
+public struct SkeletalPoseSet: Collection {
     var all: [SkeletalPose]
 
     public init() { all = [] }
@@ -78,6 +78,8 @@ public struct SkeletalPoseSet: RandomAccessCollection, MutableCollection {
 
     public var startIndex: Int { 0 }
     public var endIndex: Int { all.count }
+
+    public func index(after i: Int) -> Int { i + 1 }
 
     public subscript(index: Int) -> SkeletalPose {
         get { all[index] }
@@ -103,12 +105,121 @@ public struct SkeletalPoseSet: RandomAccessCollection, MutableCollection {
     }
 }
 
-/// How an entity's mesh is posed. An entity gets one, at rest, with a mesh
-/// that has skeletons, and keeps it when its mesh changes.
+/// How an entity's mesh is posed: joint by joint in the skeletons' order,
+/// whatever the names say. An entity gets one, at rest, with a mesh that has
+/// skeletons, and has none without.
 public struct SkeletalPosesComponent: Component {
     public var poses: SkeletalPoseSet
 
     public init(poses: [SkeletalPose]) { self.poses = SkeletalPoseSet(poses) }
+}
+
+/// Where an entity's joints are, from one frame to the next and one mesh to
+/// the next.
+@MainActor struct EntityPose {
+    /// Of each skeleton, every joint's.
+    var transforms: [[Transform]]
+    /// Nil while its mesh has no skeletons.
+    var skin: PosedSkin?
+    /// Whether `skin` is still to be worked out.
+    var isStale = true
+    /// Whether a frame has had it.
+    var isShown = false
+    /// Whether the component was taken away. What a frame had of it stays, and
+    /// the next one begins at rest.
+    var isLeft = false
+    /// Whether it takes no poses until the next frame.
+    var isHeld = false
+}
+
+extension Entity {
+    /// What Apple's calls each pose an entity holds.
+    private static let poseID = "/noSkeleton"
+
+    /// Its model was set. The joints stay where they are if the new mesh has
+    /// as many, and otherwise go to rest. As on Apple, one that was shown then
+    /// takes no pose before the next frame.
+    func fitPose() {
+        guard let skin = modelComponent?.mesh.storage.skin else {
+            guard pose != nil else { return }
+            pose?.skin = nil
+            heldPoses = nil
+            return
+        }
+        if heldPoses != nil, pose?.skin?.skin === skin { return }
+        var new = pose ?? EntityPose(transforms: skin.rest)
+        if new.isLeft {
+            (new.transforms, new.isLeft) = (skin.rest, false)
+        } else if zip(new.transforms, skin.rest).allSatisfy({ $0.count == $1.count }) {
+            // One skeleton more is at rest, and one fewer is gone.
+            new.transforms = Array(new.transforms.prefix(skin.rest.count)) + skin.rest.dropFirst(new.transforms.count)
+        } else {
+            new.transforms = skin.rest
+            new.isHeld = new.isHeld || new.isShown
+            heldPoses = nil
+        }
+        if new.skin?.skin !== skin { new.skin = PosedSkin(skin) }
+        new.isStale = true
+        if heldPoses?.poses.count != skin.names.count { heldPoses = Self.poses(skin.names, new.transforms) }
+        pose = new
+    }
+
+    private static func poses(_ names: [[String]], _ transforms: [[Transform]]) -> SkeletalPosesComponent {
+        SkeletalPosesComponent(poses: zip(names, transforms).map { SkeletalPose(id: poseID, names: $0, transforms: $1) })
+    }
+
+    /// Poses the joints: the first pose the first skeleton's. Those given no
+    /// transform stay, a skeleton given no pose goes to rest, and no poses at
+    /// all change nothing.
+    func take(_ component: SkeletalPosesComponent) {
+        guard var new = pose, let skin = new.skin?.skin else { return }
+        // The arrays in it are then its own to change.
+        pose = nil
+        defer { pose = new }
+        if new.isLeft { (new.transforms, new.isLeft, new.isStale) = (skin.rest, false, true) }
+        if heldPoses == nil { heldPoses = Self.poses(skin.names, new.transforms) }
+        guard !new.isHeld, !component.poses.isEmpty else { return }
+        var poses = component.poses.all
+        for (index, rest) in skin.rest.enumerated() {
+            let old = new.transforms[index]
+            var taken = rest
+            if index < poses.count {
+                poses[index].id = Self.poseID
+                let given = poses[index].jointTransforms.all
+                taken = given.count == rest.count ? given : given.count > rest.count ? Array(given.prefix(rest.count)) : given + old.dropFirst(given.count)
+            } else {
+                poses.append(SkeletalPose(id: Self.poseID, names: skin.names[index], transforms: rest))
+            }
+            // Told by where they are in memory: holding on to them has any
+            // change made elsewhere.
+            guard !isSameArray(taken, old) else { continue }
+            new.transforms[index] = taken
+            new.isStale = true
+        }
+        poses.removeLast(poses.count - skin.rest.count)
+        heldPoses = SkeletalPosesComponent(poses: poses)
+    }
+
+    /// Its component goes.
+    func leavePose() {
+        guard heldPoses != nil else { return }
+        heldPoses = nil
+        guard var new = pose else { return }
+        if !new.isShown, let skin = new.skin?.skin { (new.transforms, new.isStale) = (skin.rest, true) }
+        (new.isLeft, new.isHeld) = (true, false)
+        pose = new
+    }
+
+    /// Its joints as they are posed now, for a frame.
+    func posed() -> PosedSkin? {
+        guard let now = pose, let skin = now.skin else { return nil }
+        guard now.isStale || now.isHeld || !now.isShown else { return skin }
+        if now.isStale { skin.work(out: now.transforms) }
+        pose?.isStale = false
+        pose?.isHeld = false
+        pose?.isShown = true
+        return skin
+    }
 }
 
 extension HasModel {

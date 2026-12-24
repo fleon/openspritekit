@@ -180,11 +180,15 @@ import SpriteKitShim
             let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void copy() { surface_set_base_color(vec3(0.5)); }", options: nil)
             let own = try library.map { try CustomMaterial(surfaceShader: .init(named: "copy", in: $0), lightingModel: .lit) }
             reality.add(box, [own ?? clay], at: V3(0, 2, 2)).components.set(try MeshInstancesComponent(mesh: box, instances: copies))
+            let reed = Reed(joints: 3, height: 1.4, sides: 8, rings: 8), hung = try reed.mesh()
+            let reeds = (0..<4).map { reality.add(hung, [clay], at: V3(Float($0) * 1.6 - 2.4, 0, 3)) }
+            reeds[3].jointTransforms = reed.bend(0.3)
             let isLate = frame != nil
             func step(_ frame: Int) {
                 // One moves all along, one stops, one sets off, one goes and
                 // comes back, and one is there late. So is a light, for a
-                // while, and copies move for a few frames.
+                // while, and copies move for a few frames. Of what has joints
+                // one bends all along, one stops, and two stand.
                 second.isEnabled = (14..<34).contains(frame)
                 if frame == 0 || (8...13).contains(frame) || isLate {
                     copies.withMutableTransforms { places in
@@ -192,6 +196,8 @@ import SpriteKitShim
                     }
                 }
                 boxes[0].position.z = Float(frame) * 0.05
+                reeds[0].jointTransforms = reed.bend(Float(frame) * 0.02)
+                reeds[1].jointTransforms = reed.bend(Float(min(frame, 12)) * 0.03)
                 boxes[1].position.z = Float(min(frame, 12)) * 0.1
                 balls[7].position.y = 0.5 + Float(max(0, frame - 16)) * 0.1
                 balls[9].isEnabled = !(20..<30).contains(frame)
