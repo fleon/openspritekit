@@ -250,6 +250,50 @@ import RealityKitShim
         }
     }
 
+    /// What light from all round costs a pixel, and making it once.
+    static func runEnvironments(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: an environment beside a sun")
+        func sheet(_ width: Int) throws -> EnvironmentResource {
+            try EnvironmentResource(equirectangular: RasterImage(width: width, height: width / 2, pixels: (0..<width * width / 2).flatMap { [UInt8($0 / width * 255 * 2 / width), 128, 200, 255] }))
+        }
+        let first = try sheet(256), second = try sheet(256)
+        for isCrowded in [false, true] {
+            print("\n\(isCrowded ? "with 1000 models" : "bare ground")")
+            func measure(_ name: String, _ light: (RealityRenderer) -> Void) throws {
+                let time = try self.measure(port, width: width, height: height, samples: 4) { renderer in
+                    if isCrowded { crowd(1000, .alike, shadow: false, renderer) } else { try land(triangles: 2000, renderer) }
+                    light(renderer)
+                }
+                print("  \(name): \(format(time))")
+            }
+            try measure("none") { _ in }
+            try measure("one") { $0.lighting.resource = first }
+            try measure("between two") { renderer in
+                let light = Entity()
+                light.components.set(ImageBasedLightComponent(source: .blend(first, second, 0.5)))
+                renderer.entities.append(light)
+                for entity in renderer.entities where entity !== light { entity.components.set(ImageBasedLightReceiverComponent(imageBasedLight: light)) }
+            }
+        }
+        print("\nmaking one, beyond what a frame takes")
+        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: try port.texture(width: 256, height: 256))), renderer = try RealityRenderer()
+        try land(triangles: 2000, renderer)
+        func spent(_ sky: EnvironmentResource) throws -> Double {
+            renderer.lighting.resource = sky
+            port.renderer.wait(framesBehind: 0)
+            let start = Date()
+            try renderer.updateAndRender(deltaTime: 1 / 60, cameraOutput: output)
+            port.renderer.wait(framesBehind: 0)
+            return Date().timeIntervalSince(start) * 1000
+        }
+        // The first builds the programs too.
+        for (width, dimension) in [(64, nil), (256, nil), (1024, nil), (1024, 64), (4096, nil), (4096, 128)] as [(Int, Int?)] {
+            guard case let .sheet(image) = try sheet(width).source else { continue }
+            let sky = try EnvironmentResource(equirectangular: image, options: .init(specularCubeDimension: dimension)), first = try spent(sky)
+            print("  from \(width) × \(width / 2)\(dimension.map { ", \($0) across" } ?? ""): \(String(format: "%.1f", first - (try spent(sky)))) ms")
+        }
+    }
+
     /// All over a floor in view.
     private static func characters(_ count: Int, _ mesh: MeshResource, isCopied: Bool, shadow: Bool, _ renderer: RealityRenderer) throws -> [ModelEntity] {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)

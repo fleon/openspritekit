@@ -44,6 +44,19 @@ import SpriteKitShim
         public var shadow: Int?
     }
 
+    /// What is all round and lights by what it looks like: one picture, or
+    /// between two.
+    public struct Sky {
+        public var first: EnvironmentResource
+        public var second: EnvironmentResource?
+        /// How much there is of the light of each.
+        public var strengths: SIMD2<Float>
+        /// From the world to where the pictures are upright.
+        public var turn = simd_float3x3(diagonal: SIMD3(1, 1, 1))
+        /// Whose component says so. Nil for the renderer's own.
+        fileprivate var source: Entity?
+    }
+
     /// One part of a mesh, with one material.
     public struct Draw {
         /// Into `placements`.
@@ -59,6 +72,8 @@ import SpriteKitShim
         public var depth: Float
         /// Into `fades`, or -1.
         public var fade = -1
+        /// Into `skies`, or -1.
+        public var sky = -1
         /// Where its joints begin in the frame's, or -1.
         package var pose = -1
         /// Which values a posed one's shader reads its posed place for.
@@ -157,6 +172,7 @@ import SpriteKitShim
     package var tilesAcross = 0
     package var tiles: [UInt32] = []
     package var nearby: [UInt8] = []
+    public var skies: [Sky] = []
     public var shadows: [Shadow] = []
     public var placements: [Placement] = []
     /// What each joint of what is posed does to its vertices: three rows of
@@ -195,12 +211,13 @@ import SpriteKitShim
     /// What a draw is sorted by, in numbers alone: going over thousands of
     /// whole ones costs a phone far more.
     private struct Look: Hashable {
-        var function: UInt, modifier: UInt, textures: UInt, mesh: UInt, part = 0, state = 0, values: UInt64 = 0
+        var function: UInt, modifier: UInt, textures: UInt, mesh: UInt, part = 0, state = 0, sky: Int, values: UInt64 = 0
 
         init(_ draw: Draw) {
             let drawn = draw.drawn
             (function, modifier, textures, mesh, part) = (drawn.function, drawn.modifier, drawn.textures, UInt(bitPattern: ObjectIdentifier(draw.mesh)), draw.part.indexOffset)
             state = drawn.state << 1 | (draw.instances == nil ? 0 : 1)
+            sky = draw.sky
             values = drawn.hash
         }
 
@@ -214,6 +231,7 @@ import SpriteKitShim
             mix(mesh)
             mix(UInt(bitPattern: part))
             mix(UInt(bitPattern: state))
+            mix(UInt(bitPattern: sky))
             hasher.combine(mixed)
         }
     }
@@ -228,7 +246,7 @@ import SpriteKitShim
     /// expect some.
     private(set) var hasShadowLights = false
 
-    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, time: Float, expectsShadows: Bool) {
+    init(roots: [Entity], camera: Entity?, settings: RealityRenderer.CameraSettings, lighting: RealityRenderer.ImageBasedLight, width: Int, height: Int, viewport relative: RealityRenderer.CameraOutput.RelativeViewport, time: Float, expectsShadows: Bool) {
         self.time = time
         isGathering = expectsShadows
         func pixels(_ part: Double, of whole: Int) -> Int { Int((part * Double(whole)).rounded()) }
@@ -250,14 +268,15 @@ import SpriteKitShim
         view = place.inverse
         projection = Self.projection(of: camera, aspect: Float(viewport.width) / Float(viewport.height))
         let view = View(frustum: Frustum(viewProjection), eye: cameraPosition, forward: -place.columns.2.xyz)
-        for root in roots { add(root, at: .identity, view) }
+        let sky = add(lighting)
+        for root in roots { add(root, at: .identity, view, sky: sky) }
         hasShadowLights = !lamps.isEmpty || !spotLamps.isEmpty
         if hasShadowLights, !isGathering {
             // The first shadow since the last frame: once more, with an eye to
             // what casts it.
             isGathering = true
             (lights, localLights, placements, joints, draws, fades, lamps, spotLamps) = ([], [], [], [], [], [], [], [])
-            for root in roots { add(root, at: .identity, view) }
+            for root in roots { add(root, at: .identity, view, sky: sky) }
         }
         for lamp in lamps { addShadow(of: lamp, camera, at: place) }
         for lamp in spotLamps.prefix(max(0, Self.maximumShadows - lamps.count)) { addShadow(of: lamp, seenIn: view.frustum) }
@@ -308,7 +327,7 @@ import SpriteKitShim
         var fade = -1
     }
 
-    private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View, _ opacity: Opacity? = nil) {
+    private mutating func add(_ entity: Entity, at parent: float4x4, _ view: View, _ opacity: Opacity? = nil, sky: Int) {
         guard entity.isEnabled else { return }
         var opacity = opacity
         if let own = entity.opacityComponent?.opacity {
@@ -321,10 +340,12 @@ import SpriteKitShim
         let world = entity.localTransform.map { parent * $0.matrix } ?? parent
         // Most carry a model and no more.
         guard entity.hasOtherComponents else {
-            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view, opacity) }
-            for child in entity.childEntities { add(child, at: world, view, opacity) }
+            if let model = entity.modelComponent { add(model, of: entity, nil, at: world, casts: isGathering, view, opacity, sky: sky) }
+            for child in entity.childEntities { add(child, at: world, view, opacity, sky: sky) }
             return
         }
+        var sky = sky
+        if let receiver = entity.components[ImageBasedLightReceiverComponent.self] { sky = add(receiver.imageBasedLight, in: entity) }
         if let light = entity.components[DirectionalLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
             if let shadow = entity.components[DirectionalLightComponent.Shadow.self], lamps.count < Self.maximumShadows {
                 lamps.append(Lamp(light: lights.count, place: Self.unscaled(world), shadow: shadow))
@@ -351,12 +372,12 @@ import SpriteKitShim
             }
         }
         if let model = entity.modelComponent {
-            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity)
+            add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity, sky: sky)
         }
-        for child in entity.childEntities { add(child, at: world, view, opacity) }
+        for child in entity.childEntities { add(child, at: world, view, opacity, sky: sky) }
     }
 
-    private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View, _ opacity: Opacity?) {
+    private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View, _ opacity: Opacity?, sky: Int) {
         // It casts as if it was all there, unless there is nothing of it.
         if let part = opacity?.part, !(part > 0) { return }
         let fade = opacity?.fade ?? -1
@@ -446,7 +467,7 @@ import SpriteKitShim
             let away = placed.center - view.eye, depth = surface.isBlended ? length(away) : dot(away, view.forward)
             // A place that isn't a number would leave the others unsorted.
             draws.append(Draw(
-                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, pose: pose, lacks: lacks, counts: counts
+                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, sky: surface.isLit ? sky : -1, pose: pose, lacks: lacks, counts: counts
             ))
         }
     }
@@ -585,7 +606,7 @@ extension RealityFrame.Draw {
     /// Whether it is the other but for its place. One with instances is a run
     /// by itself.
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && fade == other.fade && mesh === other.mesh && part.isAlike(other.part) && counts == other.counts && drawn == other.drawn
+        instances == nil && other.instances == nil && fade == other.fade && sky == other.sky && mesh === other.mesh && part.isAlike(other.part) && counts == other.counts && drawn == other.drawn
     }
 }
 
@@ -597,6 +618,51 @@ extension RealityFrame.Caster {
 
 extension LowLevelMesh.Part {
     fileprivate func isAlike(_ other: Self) -> Bool { indexOffset == other.indexOffset && indexCount == other.indexCount && topology == other.topology }
+}
+
+// MARK: - Skies
+
+extension RealityFrame {
+    /// The renderer's own, which is the first if there is one.
+    private mutating func add(_ lighting: RealityRenderer.ImageBasedLight) -> Int {
+        guard let resource = lighting.resource else { return -1 }
+        skies.append(Sky(first: resource, strengths: SIMD2(Self.strength(lighting.intensityExponent), 0)))
+        return 0
+    }
+
+    /// Whatever lights those that receive the light of `source`. One that isn't
+    /// in the scene, is disabled or has no component leaves them to the
+    /// renderer's.
+    private mutating func add(_ source: Entity, in entity: Entity) -> Int {
+        if let known = skies.firstIndex(where: { $0.source === source }) { return known }
+        guard let light = source.components[ImageBasedLightComponent.self], source.isActive, source.root === entity.root || source.root.renderer === entity.root.renderer else {
+            return skies.first.map { $0.source == nil ? 0 : -1 } ?? -1
+        }
+        let strength = Self.strength(light.intensityExponent)
+        var sky: Sky
+        switch light.source {
+        case .none: return -1
+        case let .single(resource): sky = Sky(first: resource, strengths: SIMD2(strength, 0))
+        // Past either end too, as Apple's goes.
+        case let .blend(first, second, part): sky = Sky(first: first, second: second, strengths: SIMD2(1 - part, part) * strength)
+        }
+        if light.inheritsRotation {
+            let world = Self.unscaled(source.worldMatrix)
+            sky.turn = simd_float3x3(world.columns.0.xyz, world.columns.1.xyz, world.columns.2.xyz).transpose
+        }
+        sky.source = source
+        skies.append(sky)
+        return skies.count - 1
+    }
+
+    /// What isn't a number gives none, and no end of it as much as a shader
+    /// can work with.
+    fileprivate static func strength(_ exponent: Float) -> Float { exponent.isNaN ? 0 : min(exp2(exponent), 65504) }
+}
+
+extension RealityFrame {
+    /// How many pictures light it.
+    package func countSkies(of draw: Draw) -> Int { draw.sky < 0 ? 0 : skies[draw.sky].second == nil ? 1 : 2 }
 }
 
 // MARK: - Local lights

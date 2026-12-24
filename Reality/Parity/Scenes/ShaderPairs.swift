@@ -127,6 +127,13 @@ import RealityKit
         surface_set_roughness(half(0.7));
     }
 
+    void occluded() {
+        surface_set_base_color(half3(material_constants_base_color_tint()));
+        surface_set_roughness(half(uniforms_custom_parameter().x));
+        surface_set_metallic(half(uniforms_custom_parameter().y));
+        surface_set_ambient_occlusion(half(geometry_uv0().y));
+    }
+
     // What is under a half shows nowhere.
     void hiding() {
         passed();
@@ -349,6 +356,13 @@ import RealityKit
         if (dot(uv, uv) < 0.09) discard_fragment();
         p.surface().set_base_color(half3(0.8, 0.5, 0.3));
         p.surface().set_roughness(0.7h);
+    }
+
+    [[visible]] void occluded(parameters p) {
+        p.surface().set_base_color(half3(p.material_constants().base_color_tint()));
+        p.surface().set_roughness(half(p.uniforms().custom_parameter().x));
+        p.surface().set_metallic(half(p.uniforms().custom_parameter().y));
+        p.surface().set_ambient_occlusion(half(p.geometry().uv0().y));
     }
 
     [[visible]] void hiding(parameters p) {

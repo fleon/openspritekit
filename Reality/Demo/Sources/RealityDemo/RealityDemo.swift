@@ -32,6 +32,9 @@ public enum RealityDemo {
 /// The demo's shaders aren't where they are looked for.
 private struct MissingShaders: Error {}
 
+/// Nothing was drawn.
+private struct NoPicture: Error {}
+
 /// What is in 3D.
 @available(iOS 26.0, macCatalyst 26.0, *)
 final class Stage {
@@ -67,10 +70,7 @@ final class Stage {
         sun.look(at: SIMD3(0, 0, 0), from: SIMD3(4, 9, 5), relativeTo: nil)
         sun.shadow = .init(shadowProjection: .automatic(maximumDistance: 24), depthBias: 1)
         renderer.entities.append(sun)
-        let sky = DirectionalLight()
-        sky.light = DirectionalLightComponent(color: SKColor(red: 0.6, green: 0.75, blue: 1, alpha: 1), intensity: 350)
-        sky.look(at: SIMD3(0, 0, 0), from: SIMD3(-5, 6, 3), relativeTo: nil)
-        renderer.entities.append(sky)
+        renderer.lighting.resource = try Self.evening()
 
         let floor = ModelEntity(mesh: .generatePlane(width: 40, depth: 40), materials: [Self.plain(SKColor(red: 0.42, green: 0.47, blue: 0.55, alpha: 1), roughness: 0.9)])
         floor.generateCollisionShapes(recursive: false)
@@ -85,14 +85,15 @@ final class Stage {
         middle.addChild(bands)
         renderer.entities.append(middle)
 
-        let solids: [(MeshResource, SKColor, Float)] = [
-            (.generateBox(size: 1, cornerRadius: 0.12), SKColor(red: 0.95, green: 0.36, blue: 0.36, alpha: 1), 0.35),
-            (.generateCone(height: 1.3, radius: 0.6), SKColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1), 0.6),
-            (.generateSphere(radius: 0.55), SKColor(red: 0.35, green: 0.8, blue: 0.5, alpha: 1), 0.15),
-            (.generateCylinder(height: 1, radius: 0.5), SKColor(red: 0.35, green: 0.6, blue: 0.95, alpha: 1), 0.5),
+        // The ball is of metal, which shows what is all round.
+        let solids: [(MeshResource, PhysicallyBasedMaterial)] = [
+            (.generateBox(size: 1, cornerRadius: 0.12), Self.plain(SKColor(red: 0.95, green: 0.36, blue: 0.36, alpha: 1), roughness: 0.35)),
+            (.generateCone(height: 1.3, radius: 0.6), Self.plain(SKColor(red: 0.98, green: 0.75, blue: 0.25, alpha: 1), roughness: 0.6)),
+            (.generateSphere(radius: 0.55), Self.plain(SKColor(red: 0.95, green: 0.95, blue: 0.95, alpha: 1), roughness: 0.1, metallic: 1)),
+            (.generateCylinder(height: 1, radius: 0.5), Self.plain(SKColor(red: 0.35, green: 0.6, blue: 0.95, alpha: 1), roughness: 0.5)),
         ]
-        for (index, (mesh, tint, roughness)) in solids.enumerated() {
-            let solid = ModelEntity(mesh: mesh, materials: [Self.plain(tint, roughness: roughness)])
+        for (index, (mesh, material)) in solids.enumerated() {
+            let solid = ModelEntity(mesh: mesh, materials: [material])
             let angle = Float(index) * .pi / 2
             solid.position = SIMD3(cos(angle) * 2.7, 0.65, sin(angle) * 2.7)
             // The mesh's own shape, so that a tap beside the cone's tip is one
@@ -281,11 +282,32 @@ final class Stage {
         return try .generate(from: [descriptor])
     }
 
-    private static func plain(_ tint: SKColor, roughness: Float) -> PhysicallyBasedMaterial {
+    /// What is all round: a sky that glows where the sun is, over dark ground.
+    private static func evening() throws -> EnvironmentResource {
+        let size = CGSize(width: 256, height: 128), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let picture = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            for row in 0..<128 {
+                let down = CGFloat(row) / 64
+                (down < 1 ? SKColor(red: 0.25 + 0.6 * down * down, green: 0.42 + 0.25 * down, blue: 0.75 - 0.15 * down, alpha: 1) : SKColor(red: 0.16, green: 0.17, blue: 0.2, alpha: 1)).setFill()
+                context.fill(CGRect(x: 0, y: CGFloat(row), width: size.width, height: 1))
+            }
+            // Its middle is towards -z, and what is towards +x a quarter further:
+            // where the sun shines from.
+            for (radius, alpha) in [(CGFloat(18), 0.25), (12, 0.4), (7, 1)] {
+                SKColor(red: 1, green: 0.95, blue: 0.8, alpha: alpha).setFill()
+                context.cgContext.fillEllipse(in: CGRect(x: 228 - radius, y: 25 - radius, width: 2 * radius, height: 2 * radius))
+            }
+        }
+        guard let sheet = picture.cgImage else { throw NoPicture() }
+        return try EnvironmentResource(equirectangular: sheet)
+    }
+
+    private static func plain(_ tint: SKColor, roughness: Float, metallic: Float = 0) -> PhysicallyBasedMaterial {
         var material = PhysicallyBasedMaterial()
         material.baseColor = .init(tint: tint)
         material.roughness = .init(scale: roughness)
-        material.metallic = .init(scale: 0)
+        material.metallic = .init(scale: metallic)
         return material
     }
 }

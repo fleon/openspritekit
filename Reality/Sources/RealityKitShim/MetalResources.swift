@@ -81,6 +81,7 @@ final class RuntimeEvent: MTLEvent, @unchecked Sendable {
 
 public enum MTLTextureType: UInt, Sendable {
     case type2D = 2
+    case typeCube = 5
 }
 
 public enum MTLTextureSwizzle: UInt8, Sendable {
@@ -181,7 +182,8 @@ final class RuntimeBlitCommandEncoder: MTLBlitCommandEncoder {
         let texels = Self.texels(of: destinationTexture)
         guard sourceSize.width > 0, sourceSize.height > 0 else { return }
         let row = sourceSize.width * texels.format.size
-        precondition(destinationSlice == 0 && destinationOrigin.z == 0 && sourceSize.depth == 1, "off Apple a texture is flat")
+        precondition(destinationOrigin.z == 0 && sourceSize.depth == 1, "off Apple a texture has no depth")
+        precondition(0..<texels.faces ~= destinationSlice, "a copy goes to face \(destinationSlice) of \(texels.faces)")
         precondition(sourceBytesPerRow >= row || sourceSize.height == 1, "a row of \(sourceSize.width) texels takes \(row) bytes, not \(sourceBytesPerRow)")
         precondition(
             sourceOffset >= 0 && sourceOffset + sourceBytesPerRow * (sourceSize.height - 1) + row <= sourceBuffer.length,
@@ -189,7 +191,7 @@ final class RuntimeBlitCommandEncoder: MTLBlitCommandEncoder {
         )
         precondition(texels.holds(destinationOrigin, sourceSize, level: destinationLevel), "a copy writes outside level \(destinationLevel) of its texture")
         commandBuffer.record {
-            texels.write(sourceBuffer.contents().advanced(by: sourceOffset), bytesPerRow: sourceBytesPerRow, sourceSize, at: destinationOrigin, level: destinationLevel)
+            texels.write(sourceBuffer.contents().advanced(by: sourceOffset), bytesPerRow: sourceBytesPerRow, sourceSize, at: destinationOrigin, face: destinationSlice, level: destinationLevel)
         }
     }
 

@@ -39,7 +39,7 @@ final class GLProgram {
             if index != GLuint.max { glUniformBlockBinding(object.name, index, binding) }
         }
         glUseProgram(object.name)
-        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit), ("u_shadows", Shaders.shadowUnit), ("u_joints", Shaders.jointUnit)] {
+        for (sampler, unit) in [("u_shine", Shaders.shineUnit), ("u_tone", Shaders.toneUnit), ("u_layer", Shaders.layerUnit), ("u_shadows", Shaders.shadowUnit), ("u_joints", Shaders.jointUnit), ("u_from", Shaders.layerUnit)] + Shaders.skyUnits {
             let place = glGetUniformLocation(object.name, sampler)
             if place >= 0 { glUniform1i(place, unit) }
         }
@@ -110,6 +110,10 @@ final class GLPrograms {
         case shadow(Shaders.Way)
         /// How far from the eye they are.
         case depth(Shaders.Way)
+        /// A face of an environment, and one blurred.
+        case skySource(isSheet: Bool)
+        case skyBlur
+        case skyFall
     }
 
     private var built: [Kind: GLProgram] = [:]
@@ -125,6 +129,9 @@ final class GLPrograms {
         case let .post(function): try post(function)
         case let .shadow(way): try GLProgram(vertex: Shaders.shadowVertex(way), fragment: Shaders.shadowFragment)
         case let .depth(way): try GLProgram(vertex: Shaders.depthVertex(way), fragment: Shaders.shadowFragment)
+        case let .skySource(isSheet): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.skySource(isSheet: isSheet))
+        case .skyBlur: try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.skyBlur)
+        case .skyFall: try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.skyFall)
         }
         built[kind] = program
         return program

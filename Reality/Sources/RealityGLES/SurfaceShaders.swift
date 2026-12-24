@@ -38,6 +38,7 @@ nonisolated struct SurfaceLook: Hashable {
         if surface.shading == .lit { self.lights = lights }
         guard function == nil else { return }
         slots = surface.textures?.entries.reduce(0) { $0 | 1 << $1.slot.rawValue } ?? 0
+        if self.lights.skies == 0 { slots &= ~(1 << TextureSlot.ambientOcclusion.rawValue) }
         isCutOut = surface.isCutOut
         leavesHoles = isOwn && surface.hasHoles
         self.hasSamples = isCutOut && hasSamples
@@ -517,6 +518,7 @@ nonisolated extension Shaders {
             port_specular = u_finish.x\(red(.specular));
             port_emissive = \(emissive);
             \(look.has(.normal) ? normal : "")
+            \(look.has(.ambientOcclusion) ? "port_occlusion = \(texel(.ambientOcclusion)).r;" : "")
         }
 
         """
@@ -571,7 +573,7 @@ nonisolated extension Shaders {
             vec3 N = \(normalIsSet ? "port_unit(port_unit(\(look.isOwn ? "cross(v_bitangent, v_normal)" : "v_tangent")) * port_normal.x + port_unit(v_bitangent) * port_normal.y + G * port_normal.z)" : "G");
             mediump vec3 base = port_base\(look.isBlended ? " * port_opacity" : "");
             mediump vec3 light = port_lit(base, port_roughness, port_metallic, port_specular, N, G, normalize(u_camera.xyz - v_position));
-            o_color = vec4(light + port_emissive * port_opacity, \(alpha));
+            o_color = vec4(min(light + port_emissive * port_opacity, \(brightest)), \(alpha));
         }
         """
     }

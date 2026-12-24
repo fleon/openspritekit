@@ -4,8 +4,9 @@ import RealityKitShim
 import SpriteKitShim
 
 /// A game's texture on the GPU, a level sent again when it changes.
-private final class GLImage {
+final class GLImage {
     let object = GLObject(.texture)
+    private let target: GLenum
     private var versions: [UInt64]
     private let isDecoded: Bool
 
@@ -17,9 +18,10 @@ private final class GLImage {
         var decoded: GLImage?
     }
 
-    /// With `texture`'s texels as they now are.
-    static func current(_ resource: TextureResource, for slot: TextureSlot) -> GLImage {
-        let texture = resource.storage, isColor = slot.isColor && resource.isDecoded
+    /// With its texels as they now are.
+    static func current(_ resource: TextureResource, for slot: TextureSlot) -> GLImage { current(resource.storage, isColor: slot.isColor && resource.isDecoded) }
+
+    static func current(_ texture: TextureStorage, isColor: Bool = false) -> GLImage {
         let pair = texture.backing as? Pair ?? Pair()
         texture.backing = pair
         let isDecoded = isColor && !texture.format.isHalf && !texture.format.isEncoded
@@ -32,24 +34,27 @@ private final class GLImage {
 
     private init(_ texture: TextureStorage, isDecoded: Bool) {
         var largest: GLint = 0
-        glGetIntegerv(gl(GL_MAX_TEXTURE_SIZE), &largest)
+        glGetIntegerv(gl(texture.faces == 1 ? GL_MAX_TEXTURE_SIZE : GL_MAX_CUBE_MAP_TEXTURE_SIZE), &largest)
         self.isDecoded = isDecoded
-        versions = [UInt64](repeating: 0, count: texture.mipmapLevelCount)
-        glBindTexture(gl(GL_TEXTURE_2D), object.name)
+        target = gl(texture.faces == 1 ? GL_TEXTURE_2D : GL_TEXTURE_CUBE_MAP)
+        versions = [UInt64](repeating: 0, count: texture.mipmapLevelCount * texture.faces)
+        glBindTexture(target, object.name)
         if max(texture.width, texture.height) > largest { print("RealityKit: a texture of \(texture.width) × \(texture.height) is black, for this GPU takes none over \(largest)") }
-        glTexStorage2D(gl(GL_TEXTURE_2D), GLsizei(texture.mipmapLevelCount), gl(shape(of: texture).storage), GLsizei(texture.width), GLsizei(texture.height))
+        glTexStorage2D(target, GLsizei(texture.mipmapLevelCount), gl(shape(of: texture).storage), GLsizei(texture.width), GLsizei(texture.height))
+        // A flat one is read as its material says.
+        if texture.faces > 1 { object.readSmoothly(target, hasLevels: texture.mipmapLevelCount > 1) }
     }
 
     private func send(_ texture: TextureStorage) {
         let levels = texture.levels
         guard zip(levels, versions).contains(where: { $0.version != $1 }) else { return }
         let shape = shape(of: texture)
-        glBindTexture(gl(GL_TEXTURE_2D), object.name)
+        glBindTexture(target, object.name)
         glPixelStorei(gl(GL_UNPACK_ALIGNMENT), 1)
         for (index, level) in levels.enumerated() where level.version != versions[index] {
             versions[index] = level.version
             glTexSubImage2D(
-                gl(GL_TEXTURE_2D), GLint(index), 0, 0, GLsizei(level.width), GLsizei(level.height), gl(shape.channels),
+                texture.faces == 1 ? target : gl(GL_TEXTURE_CUBE_MAP_POSITIVE_X) + GLenum(index / texture.mipmapLevelCount), GLint(index % texture.mipmapLevelCount), 0, 0, GLsizei(level.width), GLsizei(level.height), gl(shape.channels),
                 gl(texture.format.isHalf || shape.isLinear ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE),
                 shape.isLinear ? texture.decoded(level) : shape.isExpanded ? texture.expanded(level) : level.bytes
             )
@@ -93,7 +98,7 @@ final class GLSurfaceTextures {
             guard let textures, textures !== last else { return }
             last = textures
             guard sent.insert(ObjectIdentifier(textures)).inserted else { return }
-            for entry in textures.entries { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
+            for entry in textures.entries where entry.texture.resource.isFlat { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
         }
         for batch in frame.batches { send(frame.draws[batch.lowerBound].surface.textures) }
         for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].surface?.textures) } }
@@ -105,7 +110,7 @@ final class GLSurfaceTextures {
         if let bound, bound.program === program, bound.textures === surface.textures { return }
         bound = (surface.textures, program)
         func bind(_ slot: TextureSlot, to unit: Int32, readBy function: SurfaceFunction?) {
-            let entry = surface.textures?.entries.first { $0.slot == slot }
+            let entry = surface.textures?.entries.first { $0.slot == slot && $0.texture.resource.isFlat }
             glActiveTexture(gl(GL_TEXTURE0 + unit))
             let texture = entry.map { GLImage.current($0.texture.resource, for: slot).object } ?? fallback(slot)
             glBindTexture(gl(GL_TEXTURE_2D), texture.name)

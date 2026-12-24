@@ -122,14 +122,14 @@ for (base, tilt, roughness, metallic, specular), picture in looks:
     r = np.sqrt(a)
     F0 = 0.08 * specular * (1 - metallic) + base * metallic
     albedo = base * (1 - metallic)
-    left = 1 - F0 * (1 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * np.minimum(1, 1.9 * a)
+    F90 = np.clip(49.5 * F0, 0, 1)
     facing = 0.5 + 0.5 * LV
     rough = facing * (0.9 - 0.4 * facing) * ((0.5 + NH) / NH)
     smooth = 1.05 * (1 - (1 - NL) ** 5) * (1 - (1 - NV) ** 5)
-    diffuse = albedo * ((smooth * (1 - a) + rough * a) / np.pi + albedo * 0.1159 * a) * left
-    mean, E = (20 * F0 + 1) / 21, look_up(average, r)
+    diffuse = albedo * ((smooth * (1 - a) + rough * a) / np.pi * (1 - F0) + albedo * 0.1159 * a)
+    mean, E = (20 * F0 + F90) / 21, look_up(average, r)
     many = mean * mean * E / (1 - mean * (1 - E)) * bounce(NV, r) * bounce(NL, r) / np.pi
-    mine = (diffuse + single(NL, NV, NH, a2) * (F0 + (1 - F0) * (1 - VH) ** 5) + many) * NL
+    mine = (diffuse + single(NL, NV, NH, a2) * (F0 + (F90 - F0) * (1 - VH) ** 5) + many) * NL
     use = inside & (NL > 0.05) & (NV > 0.25)
     off.append((np.abs(mine - picture)[use] > np.maximum(0.02 * picture[use], 0.004)).mean())
 print(f"\n{100 * np.mean(off):.2f}% of the pixels of {len(off)} looks are off by over 2%")

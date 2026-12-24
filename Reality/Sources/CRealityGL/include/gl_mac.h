@@ -98,6 +98,9 @@ typedef struct __GLsync *GLsync;
 #define GL_TEXTURE_MIN_FILTER 0x2801
 #define GL_TEXTURE_WRAP_S 0x2802
 #define GL_TEXTURE_WRAP_T 0x2803
+#define GL_TEXTURE_CUBE_MAP 0x8513
+#define GL_TEXTURE_CUBE_MAP_POSITIVE_X 0x8515
+#define GL_MAX_CUBE_MAP_TEXTURE_SIZE 0x851C
 #define GL_TEXTURE0 0x84C0
 #define GL_REPEAT 0x2901
 #define GL_CLAMP_TO_EDGE 0x812F
@@ -174,6 +177,7 @@ typedef struct __GLsync *GLsync;
     F(void, glFramebufferTexture2D, (GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level), (target, attachment, textarget, texture, level)) \
     F(void, glFrontFace, (GLenum mode), (mode)) \
     F(void, glGenBuffers, (GLsizei n, GLuint *buffers), (n, buffers)) \
+    F(void, glGenerateMipmap, (GLenum target), (target)) \
     F(void, glGenFramebuffers, (GLsizei n, GLuint *framebuffers), (n, framebuffers)) \
     F(void, glGenRenderbuffers, (GLsizei n, GLuint *renderbuffers), (n, renderbuffers)) \
     F(void, glGenTextures, (GLsizei n, GLuint *textures), (n, textures)) \
@@ -204,6 +208,7 @@ typedef struct __GLsync *GLsync;
     F(void, glUniform3i, (GLint location, GLint v0, GLint v1, GLint v2), (location, v0, v1, v2)) \
     F(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3), (location, v0, v1, v2, v3)) \
     F(void, glUniform4fv, (GLint location, GLsizei count, const GLfloat *value), (location, count, value)) \
+    F(void, glUniformMatrix3fv, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value), (location, count, transpose, value)) \
     F(void, glUniformMatrix4fv, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value), (location, count, transpose, value)) \
     F(void, glUseProgram, (GLuint program), (program)) \
     F(void, glVertexAttribPointer, (GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void *pointer), (index, size, type, normalized, stride, pointer)) \
