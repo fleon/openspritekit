@@ -149,7 +149,7 @@ final class DrawnSurface: Equatable, Sendable {
     // What sorting thousands of draws asks of each, where taking the
     // description along would count its references too.
     let kind: Int, state: Int, function: UInt, modifier: UInt, textures: UInt
-    let isOwn: Bool, isBlended: Bool, usesDepth: Bool, castsShadow: Bool, isGone: Bool
+    let isLit: Bool, isOwn: Bool, isBlended: Bool, usesDepth: Bool, castsShadow: Bool, isGone: Bool
     /// Whether only its own shaders know what it hides from a light: which of
     /// it is there, or where.
     let shapesItself: Bool
@@ -164,6 +164,7 @@ final class DrawnSurface: Equatable, Sendable {
         kind = description.drawnKind
         state = Int(description.culling.rawValue) << 1 | (description.isToneMapped ? 0 : 1)
         (function, modifier, textures) = (number(description.function), number(description.modifier), number(description.textures))
+        isLit = description.shading == .lit
         isOwn = description.isOwn
         asksForInstance = description.modifier?.asksForInstance ?? false
         isBlended = description.isBlended
@@ -299,7 +300,7 @@ public struct PhysicallyBasedMaterial: Material {
         public init(_ value: CustomMaterial.Normal) { texture = value.texture.map { .init($0.resource) } }
     }
 
-    /// For the light of an environment, which there isn't yet.
+    /// How much of an environment's light gets to it. No other's asks.
     public struct AmbientOcclusion {
         public var texture: PhysicallyBasedMaterial.Texture?
         public init(texture: PhysicallyBasedMaterial.Texture? = nil) { self.texture = texture }
@@ -326,7 +327,7 @@ public struct PhysicallyBasedMaterial: Material {
     public var emissiveColor = EmissiveColor() { didSet { link() } }
     public var emissiveIntensity: Float = 1
     public var normal = Normal() { didSet { link() } }
-    public var ambientOcclusion = AmbientOcclusion()
+    public var ambientOcclusion = AmbientOcclusion() { didSet { link() } }
     public var blending = Blending.opaque { didSet { link() } }
     /// Where the opacity isn't over it nothing is drawn; the rest isn't seen
     /// through.
@@ -341,7 +342,7 @@ public struct PhysicallyBasedMaterial: Material {
     private mutating func link() {
         SurfaceTextures.update(&textures, [
             .baseColor: baseColor.texture, .emissiveColor: emissiveColor.texture, .roughness: roughness.texture, .metallic: metallic.texture,
-            .specular: specular.texture, .normal: normal.texture, .opacity: blending.texture,
+            .specular: specular.texture, .normal: normal.texture, .ambientOcclusion: ambientOcclusion.texture, .opacity: blending.texture,
         ])
     }
 

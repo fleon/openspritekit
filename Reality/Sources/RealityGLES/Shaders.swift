@@ -76,6 +76,8 @@ nonisolated enum Shaders {
         var haveShadows = false
         /// Whether there are point or spot lights.
         var areLocal = false
+        /// By how many environments: none, one, or two and something between.
+        var skies = 0
     }
 
     /// Four values a local light: its place and one over its radius squared; its
@@ -284,7 +286,7 @@ nonisolated enum Shaders {
             mediump float facing = 0.5 + 0.5 * dot(L, V), half0 = NH;
             mediump float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + half0) / half0);
             mediump float flatPart = 1.05 * (1.0 - port_fifth(1.0 - NL)) * awayV;
-            mediump vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
+            mediump vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI * (1.0 - F0) + albedo * (0.1159 * a));
             // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
             // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
             // is turned away has Hammon's shorter form of the masking.
@@ -293,7 +295,7 @@ nonisolated enum Shaders {
             float masked = toEye < 0.0 ? mix(2.0 * NL * NV, NL + NV, a) : NL * maskV + NV * sqrt(NL * NL * (1.0 - a2) + a2);
             // With the light that falls there, which keeps it in bounds.
             mediump float DG = min(a2 * 0.5 * NL / (3.14159265 * d * d * masked), 16000.0);
-            mediump vec3 F = F0 + (1.0 - F0) * port_fifth(1.0 - VH);
+            mediump vec3 F = F0 + (F90 - F0) * port_fifth(1.0 - VH);
             mediump vec3 color = \(color);
             mediump float falls = NL, again = texture(u_shine, vec2(NL, row)).r;
             sum += (DG * F + (diffuse + bounced * again) * falls) * through * color;
@@ -328,7 +330,7 @@ nonisolated enum Shaders {
     static func lighting(_ lights: Lights) -> String { (lights.areLocal ? localLights : "") + """
     uniform sampler2D u_shine;
     mediump float port_fifth(mediump float x) { mediump float x2 = x * x; return x2 * x2 * x; }
-    // G is the mesh's own normal, and N the one the surface has. What comes
+    \(skyLooks(lights.skies))    // G is the mesh's own normal, and N the one the surface has. What comes
     // out within a thousandth is in 16 bits, which a phone's GPU works out
     // twice as fast; directions, and what a small highlight is made of, isn't.
     mediump vec3 port_lit(mediump vec3 base, mediump float roughness, mediump float metallic, mediump float specular, vec3 N, vec3 G, vec3 V) {
@@ -344,9 +346,9 @@ nonisolated enum Shaders {
         mediump float a = sqrt(a2);
         roughness = sqrt(a);
         mediump vec3 F0 = mix(vec3(0.08 * specular), base, metallic);
+        // Next to nothing straight on is nothing at a grazing angle either.
+        mediump float F90 = clamp(dot(F0, vec3(16.5)), 0.0, 1.0);
         mediump vec3 albedo = base * (1.0 - metallic);
-        // What the specular part takes from the diffuse.
-        mediump vec3 left = 1.0 - F0 * (1.0 - 0.35 * a + 0.05 * a * a) - 0.1 * metallic * min(1.0, 1.9 * a);
         // What leans away from the eye is seen as from its other side.
         float toEye = dot(N, V);
         V -= 2.0 * min(toEye, 0.0) * N;
@@ -355,7 +357,7 @@ nonisolated enum Shaders {
         mediump float row = (roughness * \(Float(LightTables.roughnesses - 1)) + 0.5) / \(Float(LightTables.roughnesses));
         mediump vec2 shine = texture(u_shine, vec2(NV, row)).rg;
         // Light that bounces between facets before it leaves.
-        mediump vec3 mean = (20.0 * F0 + 1.0) / 21.0;
+        mediump vec3 mean = (20.0 * F0 + F90) / 21.0;
         mediump vec3 bounced = mean * mean * shine.g / (1.0 - mean * (1.0 - shine.g)) * shine.r / PI;
         mediump vec3 sum = vec3(0.0);
         for (int i = 0; i < u_lightCount.x; i++) {
@@ -368,6 +370,7 @@ nonisolated enum Shaders {
             if (through <= 0.0) continue;
         \(shine("u_lights[i * 2 + 1].rgb"))
         }\(lights.areLocal ? "\n" + nearbyLighting(hasShadows: lights.haveShadows) : "")
+        \(lights.skies > 0 ? "sum += port_occlusion * port_sky(N, V, NV, roughness, a, row, F0, F90, albedo, mean, shine.g);" : "")
         return sum;
     }
 
@@ -378,8 +381,11 @@ nonisolated enum Shaders {
     in vec3 v_position;
     in vec3 v_normal;
 
-    """ + (lights.haveShadows ? shadow(hasSpots: lights.areLocal) : "") + lighting(lights) + litMain
+    """ + (lights.haveShadows ? shadow(hasSpots: lights.areLocal) : "") + (lights.skies > 0 ? "const mediump float port_occlusion = 1.0;\n" : "") + lighting(lights) + litMain
     }
+
+    /// The most light that Apple's gives a pixel of something lit.
+    static let brightest = "1000.0"
 
     private static let litMain = """
     out vec4 o_color;
@@ -389,7 +395,7 @@ nonisolated enum Shaders {
         vec3 N = size > 0.0 ? v_normal / size : vec3(0.0);
         if (!gl_FrontFacing) N = -N;
         vec3 V = normalize(u_camera.xyz - v_position);
-        o_color = vec4(port_lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, u_finish.y);
+        o_color = vec4(min(port_lit(u_base.rgb, u_base.a, u_emissive.a, u_finish.x, N, N, V) + u_emissive.rgb, \(brightest)), u_finish.y);
     }
     """
 

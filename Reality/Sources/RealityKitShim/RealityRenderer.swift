@@ -145,6 +145,16 @@ public class RealityRenderer {
     public var activeCamera: Entity?
     public var cameraSettings = CameraSettings()
 
+    /// What is all round, by which everything lit is lit that no
+    /// `ImageBasedLightComponent` lights.
+    public struct ImageBasedLight {
+        public var resource: EnvironmentResource?
+        /// How many times over it is doubled.
+        public var intensityExponent: Float = 0
+    }
+
+    @MainActor public var lighting = ImageBasedLight()
+
     @MainActor public init() throws {}
 
     /// All the time it was told has gone by.
@@ -196,7 +206,7 @@ public class RealityRenderer {
     @MainActor public func makeFrame(width: Int, height: Int, viewport: CameraOutput.RelativeViewport = .init(originX: 0, originY: 0, width: 1, height: 1)) -> RealityFrame? {
         // A camera has to be somewhere in the renderer's own hierarchy.
         guard let camera = activeCamera, camera.hasCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
-        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, time: Float(time), expectsShadows: hadShadowLights)
+        let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, lighting: lighting, width: width, height: height, viewport: viewport, time: Float(time), expectsShadows: hadShadowLights)
         hadShadowLights = frame.hasShadowLights
         return frame
     }

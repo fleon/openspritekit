@@ -11,6 +11,7 @@
 #   Reality/Scripts/on-device.sh <serial> clips [width height]
 #   Reality/Scripts/on-device.sh <serial> lights [width height]
 #   Reality/Scripts/on-device.sh <serial> modifiers [width height]
+#   Reality/Scripts/on-device.sh <serial> environments [width height]
 #   Reality/Scripts/on-device.sh <serial> picking
 #
 # ABI=x86_64 for an emulator on an Intel Mac.

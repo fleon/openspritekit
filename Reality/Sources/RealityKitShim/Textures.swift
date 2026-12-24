@@ -39,14 +39,15 @@ import SpriteKitShim
         guard let format = TexelFormat(descriptor.pixelFormat) else { throw LowLevelTextureError("off Apple no texture is \(descriptor.pixelFormat)") }
         let largest = max(descriptor.width, descriptor.height)
         guard descriptor.width > 0, descriptor.height > 0 else { throw LowLevelTextureError("a texture can't be \(descriptor.width) × \(descriptor.height)") }
-        guard descriptor.depth == 1, descriptor.arrayLength == 1 else { throw LowLevelTextureError("off Apple a texture is flat, and one") }
+        guard descriptor.depth == 1, descriptor.arrayLength == 1 else { throw LowLevelTextureError("off Apple a texture is flat or a cube, and one") }
+        guard descriptor.textureType == .type2D || descriptor.width == descriptor.height else { throw LowLevelTextureError("a cube can't be \(descriptor.width) × \(descriptor.height)") }
         guard 1...(Int.bitWidth - largest.leadingZeroBitCount) ~= descriptor.mipmapLevelCount else {
             throw LowLevelTextureError("a \(descriptor.width) × \(descriptor.height) texture doesn't have \(descriptor.mipmapLevelCount) levels")
         }
         self.descriptor = descriptor
         let isPlain = descriptor.swizzle == MTLTextureSwizzleChannels(red: .red, green: .green, blue: .blue, alpha: .alpha)
         storage = TextureStorage(
-            width: descriptor.width, height: descriptor.height, levels: descriptor.mipmapLevelCount, format: format,
+            width: descriptor.width, height: descriptor.height, faces: descriptor.textureType == .typeCube ? 6 : 1, levels: descriptor.mipmapLevelCount, format: format,
             pixelFormat: descriptor.pixelFormat, usage: descriptor.textureUsage, swizzle: isPlain ? nil : descriptor.swizzle
         )
     }
@@ -83,6 +84,8 @@ struct LowLevelTextureError: Error, CustomStringConvertible {
     public var pixelFormat: MTLPixelFormat { texture.descriptor.pixelFormat }
 
     package var storage: TextureStorage { texture.storage }
+    /// Whether a material reads it: a cube it doesn't.
+    package var isFlat: Bool { storage.faces == 1 }
 }
 
 extension TextureResource: Equatable {

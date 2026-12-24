@@ -30,9 +30,10 @@ public SDK interfaces and headers, published papers, and those measurements.
 |---|---|---|
 | `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
 | `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | | AR, anchors, `ARView`, `RealityView` |
-| `CustomMaterial` surface shaders and geometry modifiers, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | | Reality Composer files, USD loading |
-| `LowLevelTexture`, `TextureResource` | `EnvironmentResource` | Shader graph materials |
+| `CustomMaterial` surface shaders and geometry modifiers, `UnlitMaterial`, `PhysicallyBasedMaterial` | | Reality Composer files, USD loading |
+| `LowLevelTexture`, flat or a cube, `TextureResource` | | Shader graph materials |
 | `DirectionalLightComponent`, `PointLightComponent`, `SpotLightComponent` and their `Shadow`s | | Spatial audio, video |
+| `EnvironmentResource`, `RealityRenderer.lighting`, `ImageBasedLightComponent` and its receiver | | A skybox, `VirtualEnvironmentProbeComponent` |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
 | `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
 | `SampledAnimation`, `FromToByAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `move(to:relativeTo:duration:timingFunction:)`, `AnimationEvents` | | |
@@ -170,7 +171,9 @@ its own, which `Scripts/demo-apple.sh` puts right.
 
 **Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
 iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
-all of it needs tvOS 26. The toolkit's other modules keep their lower floor:
+all of it needs tvOS 26. Of `EnvironmentResource`, `init(equirectangular:options:)`
+and `init(skybox:specular:diffuse:)` came with the 27 systems, the others with
+18. The toolkit's other modules keep their lower floor:
 `PlatformReality` marks its own.
 
 ## Metal's types off Apple
@@ -384,11 +387,11 @@ The port scales every light by 1 / 683 (lumens a watt) and computes:
 - **Diffuse:** Hammon's diffuse for GGX with Smith (GDC 2017), its
   multiple-scattering part included, which is why a rough surface's
   brightness isn't proportional to its base colour: at roughness 1, a base of
-  0.5 gives 0.42 of what 1 does. What the specular part reflects is taken from
-  it.
+  0.5 gives 0.42 of what 1 does. All but that part is times 1 − F0.
 - **Specular:** GGX with *α* = roughness², Smith's height-correlated masking,
   Schlick's Fresnel, and F0 = 0.08 × specular mixed towards the base colour by
-  metallic.
+  metallic. At a grazing angle all is reflected, but under an F0 of 0.02 only
+  as much of it as F0 is of that: a `specular` of 0 reflects nothing at all.
 - **Curved surfaces are rougher:** *α*² gains a quarter of how much the normal
   turns across a pixel, squared, up to 0.18 (Tokuyoshi and Kaplanyan's
   filter), which keeps small highlights from flickering. Everything above and
@@ -411,6 +414,7 @@ The port scales every light by 1 / 683 (lumens a watt) and computes:
   times t² for how far a direction is into the cone: t goes from 0 at half the
   outer angle to 1 at half the inner one, by the cosine. An outer angle that
   isn't larger than the inner one, or is 360 or more, gives no light.
+- **All of a pixel's light** together, what it emits included, ends at 1,000.
 
 With specular 0 unless it says otherwise (a material's default is 0.5):
 
@@ -422,7 +426,7 @@ With specular 0 unless it says otherwise (a material's default is 0.5):
 | Rough white metal, light at 0°, 45° and 75° | | within 2% |
 | 10,000 lm at 4 m, radius 10 | 0.0245 | 0.0245 |
 
-There is no ambient light without an environment. Directional lights add up:
+There is no ambient light without an environment (below). Directional lights add up:
 Apple's more than 32 of them, the port's the first 32. A light shines square to
 its own x and y, which under an unevenly scaled parent isn't along its z.
 
@@ -435,6 +439,57 @@ is enabled, in view or not and at any intensity, everything lit is drawn with
 programs that look for them, so that none has to be built as one comes into view
 or on: a lamp to be lit later is better kept at 0 than disabled. A scene without
 any keeps the programs it had, to the letter.
+
+### Light from an environment
+
+A picture of what is all round lights a surface twice over: a mirror shows the
+picture, blurred by how rough it is, and what is dull takes in all of the half it
+faces. `RealityRenderer.lighting` lights everything that is lit; an entity with
+an `ImageBasedLightReceiverComponent`, and all under it, is lit by the
+`ImageBasedLightComponent` of the entity that names instead.
+
+```swift
+renderer.lighting.resource = try EnvironmentResource(equirectangular: image)
+renderer.lighting.intensityExponent = 1                 // twice as bright
+room.components.set(ImageBasedLightComponent(source: .blend(day, night, 0.3)))
+table.components.set(ImageBasedLightReceiverComponent(imageBasedLight: room))
+```
+
+- **From an sRGB picture** (`equirectangular:`), its first row straight up and
+  its middle towards −z, or from a cube (`cube:options:`), whose half floats may
+  go past 1, for a sun in it. A `LowLevelTexture` of the type `.typeCube` is how
+  a game fills one. Its numbers are taken for the light's own linear Display P3,
+  and changing it afterwards changes nothing: what was made stays.
+- **From what a game has filtered itself** (`skybox:specular:diffuse:`): a cube
+  whose level says how rough, from its first for 0 to its last for 1, and one of
+  the light that falls each way, divided by π. They are read as they are at each
+  frame. The skybox shows nowhere, there being none.
+- **Its strength** is 2 to the `intensityExponent`. A `.blend` goes past either
+  end in a straight line, and what would be less than none is none.
+- **It turns with its entity** only with `inheritsRotation`, and never moves with
+  it: what is all round is infinitely far.
+- **A source that isn't there** (disabled, out of the scene, without the
+  component) leaves what it would light to the renderer's. One that is `.none`
+  lights nothing.
+- **Ambient occlusion** takes away from an environment's light and no other's.
+- **How it is worked out:** a mirror looks not where it would reflect but from
+  there towards the normal, the more the rougher: (1 − *α*)(√(1 − *α*) + *α*) of
+  the way. What is dull takes in light not round its normal but, seen from under
+  30° off its edge, a little towards the eye. Both are Lagarde and de Rousiers's
+  ("Moving Frostbite to PBR", 2014). What a mirror sees counts F0 × *A* + *B*, as
+  in Karis's split sum; the rest is diffuse, by its own two numbers. All four are
+  a table by angle and roughness (`LightTables.sky`), measured by
+  `Parity/Probes/sky.swift` and `sky.py`.
+- **How it is made:** the port draws the blurred copies on the GPU, before the
+  first frame that shows one. Apple's has its own ways there and the two differ
+  by less than 1% in smooth skies. Round a small sun in the picture, rough metal
+  is up to 5% brighter here at a grazing angle. Off Apple there is one `samplingQuality`,
+  `compression` does nothing, and a GPU that can't draw into half floats (few
+  can't) loses whatever is over 1.
+- **Its size:** a quarter of the picture's width, down to a power of two, for each
+  of six faces, 8 bytes a texel and a third more for its levels: 1 MB from 512 ×
+  256, 67 MB from 4096 × 2048. Only smooth metal shows more than 128 across
+  (1 MB), so make large pictures smaller, or give a `specularCubeDimension`.
 
 ### Order
 
@@ -476,7 +531,7 @@ any keeps the programs it had, to the letter.
 
 - **Plain materials' textures:** roughness, metallic, specular, opacity and
   ambient occlusion are read from the red channel, and occlusion changes
-  nothing without an environment. A normal map's blue is ignored: the third
+  nothing but an environment's light. A normal map's blue is ignored: the third
   part of the normal follows from the first two. An emissive texture and the
   emissive colour don't add up: the larger counts, channel by channel. The
   texture's first row is at v = 1.
@@ -1016,6 +1071,23 @@ on the faster clock:
   again each frame, where one of still things is kept.
 - **The CPU** does nothing for it, however many sway.
 
+An environment beside a sun (`on-device.sh <serial> environments`):
+
+| | 1600 × 720 | 1120 × 503 |
+|---|---|---|
+| Bare ground, none | 8.3, then 11.4 ms | 4.2, then 5.8 |
+| One environment | 11.7, then 16.1 | 6.0, then 8.3 |
+| Between two | 12.4, then 17.1 | 6.3, then 8.7 |
+
+- **It costs what one more sun does,** 3.4 ms over the whole of a 1600 × 720
+  picture, whatever is in it: use it in place of the second and third suns that
+  stand for the sky. With 1,000 models of 500 triangles in view it was 16 ms, for
+  small triangles make it dearer as they do lights.
+- **Making one takes a frame or more,** the first time it is drawn: 26 ms from a
+  picture of 256 × 128, 45 from 1024 × 512 and 0.3 s from 4096 × 2048, most of
+  that spent sending the picture. The first of all builds its programs too. Show
+  each while the game loads.
+
 ### Picking
 
 In milliseconds of the CPU's on the M31, for a ray across a scene of so many
@@ -1090,8 +1162,8 @@ Each step draws something, and has its parity scenes and its tests:
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
 9. Skeletons, clips and blending. *Built.*
-10. Point and spot lights, picking, geometry modifiers, the rest of the subset.
-    *All but image-based light is built.*
+10. Point and spot lights, picking, geometry modifiers, light from an
+    environment. *Built.*
 11. `PlatformReality` and the shader pair checker. *Built.*
 
 ## Not matched
@@ -1100,6 +1172,17 @@ Each step draws something, and has its parity scenes and its tests:
   Apple's has no such end. Not there at all is what came with version 27:
   `ProjectiveTexture`, `SurroundingsLight`, `layers`, a spot light's size and its
   shadow's quality.
+- **Environments:** `EnvironmentResource(named:in:)`, its `skybox`, an
+  `EnvironmentLightingConfigurationComponent` (which changed nothing on Apple as
+  we measured it) and a `VirtualEnvironmentProbeComponent` aren't there. A game
+  that shows its sky draws it itself, on a ball round the camera.
+- **An `ImageBasedLightReceiverComponent`** holds its light on Apple. Here it
+  doesn't, as it is often the entity itself or one above it: keep it in the
+  scene, where it has to be to light anything.
+- **A plain normal** leans by some 0.003 on Apple, towards −u and −v of the mesh,
+  as if from a normal map of bytes whose middle isn't quite 0. A light that
+  falls aslant is up to 1% brighter or dimmer by it, and more where it only
+  grazes. Here it is straight.
 - **Picking:** of 1,500 random scenes with 24 rays each, 19 had one that came out
   otherwise: a triangle given twice is met once on Apple, and a hull's faces that
   are almost in one plane differ by a millimetre or two. In two of them
@@ -1128,15 +1211,15 @@ Each step draws something, and has its parity scenes and its tests:
   both show what they should.
 - **`jointTransforms` and `jointNames`** answer for the last mesh on Apple until
   the next frame, and a pose set while the model is nil is kept for the next one.
-- **A ball flattened to exactly nothing** is black here and lit by half on
-  Apple, and so is a flattened box that is turned. Such a model has no normals.
+- **A ball flattened to exactly nothing** is black here under a sun and lit by
+  half on Apple, and so is a flattened box that is turned. Such a model has no
+  normals. An environment lights it on both, not quite alike.
 - **Not in a `CustomMaterial`:** clearcoat, `textureCoordinateTransform`, choosing
   the uvs of a plain material and swizzles on its slots, and in its shaders `uv3`
   to `uv7`, the hover state and a surface's `instance_id`. None of it compiles.
 - **Bumps finer than a pixel** come out as each GPU rounds them.
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.
-- **Metal between 0 and 1:** up to about 4% off at a `metallic` near one half.
 - **Surfaces in one place,** in a scene of more than 24 parts that are all of
   one kind: the last entity's shows on Apple. The port draws those that share a
   mesh and a material together, where the first of them is, so one of those

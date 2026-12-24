@@ -38,12 +38,51 @@ import Testing
         #expect(second.backdrop == nil && !second.allowsTransparency)
     }
 
-    @Test func aSceneThatHasGoneLeavesNothing() throws {
-        #expect(try #require(Port()).leftBehind(.instances) == 0)
+    @Test(arguments: ["instances", "environments-apart", "bright-cube"]) func aSceneThatHasGoneLeavesNothing(name: String) throws {
+        #expect(try #require(Port()).leftBehind(#require(ParityScene.all.first { $0.name == name })) == 0)
     }
 
-    @Test func aSceneOutlivesItsContext() throws {
-        #expect(try #require(Port()).outlivesContext(.instances))
+    @Test(arguments: ["instances", "environments-apart", "bright-cube"]) func aSceneOutlivesItsContext(name: String) throws {
+        #expect(try #require(Port()).outlivesContext(#require(ParityScene.all.first { $0.name == name })))
+    }
+
+    /// The same all round, whatever the size of the picture it is made from.
+    @Test(arguments: [(1, 1), (3, 2), (5, 3), (127, 60), (512, 256)]) func anEnvironmentIsMadeOfAnySize(width: Int, height: Int) throws {
+        let port = try #require(Port())
+        for dimension in [nil, 1, 3, 5000] {
+            let sheet = RasterImage(width: width, height: height, pixels: [UInt8](repeating: 188, count: width * height * 4))
+            let sky = try EnvironmentResource(equirectangular: sheet, options: .init(specularCubeDimension: dimension))
+            let scene = ParityScene(name: "even", width: 32, height: 32) { renderer in
+                renderer.cameraSettings.isToneMappingEnabled = false
+                renderer.orthographic(from: SIMD3(0, 0, 10), height: 1)
+                renderer.lighting.resource = sky
+                renderer.add(.generateSphere(radius: 2), [surface(.white, roughness: 0.5, metallic: 1)])
+            }
+            // 188 is half as bright as white.
+            let middle = try port.draw(scene)[16, 16]
+            #expect(abs(middle.x - 0.503) < 0.003, "\(middle) at \(dimension ?? 0)")
+        }
+    }
+
+    /// As on Apple, a texture may be another by the time it is read.
+    @Test func aFilteredEnvironmentMayGoFlat() throws {
+        func texture(_ type: MTLTextureType) throws -> LowLevelTexture {
+            var descriptor = LowLevelTexture.Descriptor(pixelFormat: .rgba16Float, width: 4, height: 4, textureUsage: .shaderRead)
+            descriptor.textureType = type
+            return try LowLevelTexture(descriptor: descriptor)
+        }
+        let port = try #require(Port()), resource = try TextureResource(from: texture(.typeCube)), sky = try EnvironmentResource(skybox: nil, specular: resource, diffuse: resource)
+        try resource.replace(with: texture(.type2D))
+        func middle(_ sky: EnvironmentResource) throws -> Float {
+            try port.draw(ParityScene(name: "flat", width: 8, height: 8) { renderer in
+                renderer.orthographic(from: SIMD3(0, 0, 10), height: 1)
+                renderer.lighting.resource = sky
+                renderer.add(.generateSphere(radius: 2), [surface(.white, roughness: 0.5)])
+            })[4, 4].x
+        }
+        // The light of the one before it isn't its own.
+        #expect(try middle(EnvironmentResource(equirectangular: RasterImage(width: 4, height: 2, pixels: [UInt8](repeating: 255, count: 32)))) > 0.5)
+        #expect(try middle(sky) == 0)
     }
 
     /// Not what a Mac's GPU gets wrong: `Scripts/on-device.sh` has a phone's.

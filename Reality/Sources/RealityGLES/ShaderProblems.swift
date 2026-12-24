@@ -29,7 +29,7 @@ extension SurfaceFunction {
                 return nil
             }
             let ways = [Shaders.Way(isInstanced: false), .init(isInstanced: true), .init(isInstanced: false, joints: 4), .init(isInstanced: true, joints: 8, lacks: [.normals, .frame, .coordinates])]
-            let lights = Shaders.Lights(haveShadows: true, areLocal: true)
+            let lights = Shaders.Lights(haveShadows: true, areLocal: true, skies: 2)
             for way in ways {
                 var looks = [SurfaceLook(self, use, .lit, .init(), way), .init(self, use, .lit, lights, way), .init(self, use, .unlit, .init(), way)]
                 if use == .surface { looks += [.init(self, use, .lit, lights, way, isBlended: true), .init(self, use, .unlit, .init(), way, isBlended: true)] }

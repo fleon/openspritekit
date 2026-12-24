@@ -275,6 +275,8 @@ import SpriteKitShim
             try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
             return try renderer.read(texture)
         }
+        // ANGLE's Metal rounds a few pixels of its first frame otherwise.
+        _ = try draw()
         let before = try draw()
         SKView.backdropDevice?.contextWillGo()
         // The one context there is: its names are taken, so any used again

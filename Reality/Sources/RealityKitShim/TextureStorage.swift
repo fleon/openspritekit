@@ -18,6 +18,8 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
 
     public let width: Int
     public let height: Int
+    /// 6 for a cube, whose levels come a face after another.
+    package let faces: Int
     public let pixelFormat: MTLPixelFormat
     public let usage: MTLTextureUsage
     package let format: TexelFormat
@@ -27,15 +29,16 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
     package var backing: AnyObject?
     private let state: Locked<[Level]>
 
-    init(width: Int, height: Int, levels: Int, format: TexelFormat, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, swizzle: MTLTextureSwizzleChannels?) {
+    init(width: Int, height: Int, faces: Int = 1, levels: Int, format: TexelFormat, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, swizzle: MTLTextureSwizzleChannels?) {
         self.width = width
         self.height = height
+        self.faces = faces
         self.format = format
         self.pixelFormat = pixelFormat
         self.usage = usage
         self.swizzle = swizzle
-        state = Locked((0..<levels).map { level in
-            let width = max(1, width >> level), height = max(1, height >> level)
+        state = Locked((0..<levels * faces).map { index in
+            let level = index % levels, width = max(1, width >> level), height = max(1, height >> level)
             return Level(width: width, height: height, bytes: [UInt8](repeating: 0, count: width * height * format.size))
         })
         mipmapLevelCount = levels
@@ -55,8 +58,8 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
     }
 
     /// `size`, at `origin`, being inside the level.
-    func write(_ source: UnsafeRawPointer, bytesPerRow: Int, _ size: MTLSize, at origin: MTLOrigin, level: Int) {
-        let texel = format.size
+    func write(_ source: UnsafeRawPointer, bytesPerRow: Int, _ size: MTLSize, at origin: MTLOrigin, face: Int = 0, level: Int) {
+        let texel = format.size, level = face * mipmapLevelCount + level
         state.withLock { levels in
             let across = levels[level].width * texel
             levels[level].bytes.withUnsafeMutableBytes { bytes in
@@ -69,11 +72,18 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
         }
     }
 
+    /// Its first level as it is now, by itself.
+    func copy() -> TextureStorage {
+        let copy = TextureStorage(width: width, height: height, faces: faces, levels: 1, format: format, pixelFormat: pixelFormat, usage: usage, swizzle: swizzle), levels = levels
+        copy.state.withLock { first in first = (0..<faces).map { levels[$0 * mipmapLevelCount] } }
+        return copy
+    }
+
     /// Makes every level but the first from the one above it, as Metal's own
     /// encoder does.
     func fillSmallerLevels() {
         state.withLock { levels in
-            for level in levels.indices.dropFirst() {
+            for level in levels.indices where level % mipmapLevelCount > 0 {
                 format.shrink(levels[level - 1], into: &levels[level])
                 levels[level].version += 1
             }
@@ -131,6 +141,16 @@ public final class TextureStorage: MTLTexture, @unchecked Sendable {
             }
         }
         return result
+    }
+}
+
+extension RasterImage {
+    /// Texels of this many across and down, taken for sRGB's, at half the size.
+    package func halved(_ width: Int, _ height: Int, _ bytes: [UInt8]) -> (width: Int, height: Int, bytes: [UInt8]) {
+        var small = TextureStorage.Level(width: max(1, width / 2), height: max(1, height / 2), bytes: [])
+        small.bytes = [UInt8](repeating: 0, count: small.width * small.height * 4)
+        TexelFormat(.rgba8Unorm_srgb)?.shrink(TextureStorage.Level(width: width, height: height, bytes: bytes), into: &small)
+        return (small.width, small.height, small.bytes)
     }
 }
 

@@ -16,6 +16,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var context: Int?
     private let programs = GLPrograms()
     private let textures = GLSurfaceTextures()
+    private let skies = GLSkies()
     private var targets: [GLTarget.Shape: GLTarget] = [:]
     private var layers: [GLTarget.Shape: GLTexture] = [:]
     private var shadows: GLShadows?
@@ -70,6 +71,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         shadows = nil
         joints = nil
         textures.contextLost()
+        skies.contextLost()
     }
 
     /// Frees what it draws into, most of the memory it takes, while nothing
@@ -118,6 +120,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
 
         // First, as it binds what it sends.
         textures.send(frame)
+        if !frame.skies.isEmpty { try skies.send(frame, programs, abilities, emptyArray: emptyArray) }
         setState()
         let stride = send(frame, needsLayer: needsLayer)
         if !frame.joints.isEmpty {
@@ -216,7 +219,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         if hasDepthFirst { try drawDepth(of: frame, frame.batches.indices, stride: stride) }
-        let lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights)
+        var lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights)
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, mix = Mix.none, fade = -1
         for (index, batch) in frame.batches.enumerated() {
@@ -237,6 +240,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             // As Apple's: one that lets the background through is blended with
             // whatever is behind it, once it fades.
             let isBlended = surface.isBlended || part < 1 && surface.letsBackgroundThrough
+            lights.skies = frame.countSkies(of: draw)
             let wanted = try programs.program(kind(of: surface, isFaded: part < 1, lights, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
@@ -270,6 +274,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             }
             if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : draw.pose) }
             if surface.modifier != nil { wanted.count(draw.counts, areCopies: draw.instances != nil) }
+            if draw.sky >= 0 { skies.bind(draw.sky, of: frame, for: wanted) }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
@@ -355,6 +360,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
             guard isFade ? surface.readsDepth && surface.writesDepth : Self.isSolid(draw) else { continue }
             // Only its own shaders know where it is.
+            var lights = lights
+            lights.skies = frame.countSkies(of: draw)
             let isWhole = Self.hidesAll(surface), wanted = try programs.program(isWhole ? .depth(way) : kind(of: surface, isFaded: false, lights, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
@@ -620,24 +627,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         coverFramebuffer = GLObject(.framebuffer)
         var shining: [Float] = []
         for (i, value) in LightTables.bounced.enumerated() { shining += [value, LightTables.reflected[i / LightTables.cosines]] }
-        shine = table(shining, width: LightTables.cosines, height: LightTables.roughnesses, channels: 2)
-        tone = table(LightTables.tone + LightTables.untone, width: LightTables.tone.count, height: 2, channels: 1)
-    }
-
-    /// A small table of numbers, read between its entries.
-    private func table(_ values: [Float], width: Int, height: Int, channels: Int) -> GLObject {
-        let texture = GLObject(.texture)
-        glActiveTexture(gl(GL_TEXTURE0))
-        glBindTexture(gl(GL_TEXTURE_2D), texture.name)
-        glPixelStorei(gl(GL_UNPACK_ALIGNMENT), 4)
-        glTexImage2D(
-            gl(GL_TEXTURE_2D), 0, channels == 2 ? GL_RG16F : GL_R16F, GLsizei(width), GLsizei(height), 0,
-            gl(channels == 2 ? GL_RG : GL_RED), gl(GL_FLOAT), values
-        )
-        for (name, value) in [(GL_TEXTURE_MIN_FILTER, GL_LINEAR), (GL_TEXTURE_MAG_FILTER, GL_LINEAR), (GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE), (GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)] {
-            glTexParameteri(gl(GL_TEXTURE_2D), gl(name), value)
-        }
-        return texture
+        shine = .table(shining, width: LightTables.cosines, height: LightTables.roughnesses, channels: 2)
+        tone = .table(LightTables.tone + LightTables.untone, width: LightTables.tone.count, height: 2, channels: 1)
     }
 
     // MARK: Measuring
