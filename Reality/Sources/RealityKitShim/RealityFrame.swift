@@ -141,6 +141,8 @@ import SpriteKitShim
     /// that look for them are used, rather than all change as one comes into
     /// view or on.
     public var hasLocalLights = false
+    /// The same of spot lights that ask for a shadow.
+    public var hasSpotShadows = false
     /// The picture in squares, for each pixel to go through few of them: how many
     /// pixels wide, how many side by side and, row by row from the top, which
     /// lights may reach what is in each: how many, and 256 times where they
@@ -326,11 +328,12 @@ import SpriteKitShim
             hasLocalLights = true
             add(LocalLight(place: world.columns.3.xyz, color: SIMD4(linear: light.color).xyz * (light.intensity / (4 * .pi * 683)), radius: light.attenuationRadius, exponent: light.attenuationFalloffExponent))
         }
-        if let light = entity.components[SpotLightComponent.self], let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
+        if let light = entity.components[SpotLightComponent.self] {
             hasLocalLights = true
+            if entity.components.has(SpotLightComponent.Shadow.self) { hasSpotShadows = true }
             let (inner, outer) = (cos(light.innerAngleInDegrees * .pi / 360), cos(light.outerAngleInDegrees * .pi / 360))
             // A cone all the way round is none, as on Apple.
-            if inner > outer, light.outerAngleInDegrees < 360 {
+            if inner > outer, light.outerAngleInDegrees < 360, let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
                 let isAdded = add(LocalLight(
                     place: world.columns.3.xyz, color: SIMD4(linear: light.color).xyz * (light.intensity / (.pi * 683)), radius: light.attenuationRadius, exponent: light.attenuationFalloffExponent,
                     direction: back, outer: outer, inner: inner
@@ -673,7 +676,9 @@ extension RealityFrame {
         func bound(_ axis: Int, _ from: Float, _ to: Float) {
             let ends = (from * scale[axis], to * scale[axis])
             guard !ends.0.isNaN, !ends.1.isNaN else { return }
-            (low[axis], high[axis]) = (max(-1, min(ends.0, ends.1, 1)), min(1, max(ends.0, ends.1, -1)))
+            // Of one that is all to one side both stay there, for it to be left
+            // out by.
+            (low[axis], high[axis]) = (max(-1, min(ends.0, ends.1)), min(1, max(ends.0, ends.1)))
         }
         if projection.columns.2.w == 0 {
             for axis in 0..<2 { bound(axis, seen[axis] - radius, seen[axis] + radius) }

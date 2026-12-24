@@ -216,7 +216,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         if hasDepthFirst { try drawDepth(of: frame, frame.batches.indices, stride: stride) }
-        let lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty, areLocal: frame.hasLocalLights)
+        let lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights)
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, mix = Mix.none, fade = -1
         for (index, batch) in frame.batches.enumerated() {

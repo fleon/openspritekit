@@ -336,11 +336,11 @@ Of point and spot lights Apple's draws any number, and the port the 255
 brightest from the eye of those that reach into view. A pixel goes only through
 those near it: the CPU lays the picture out in up to 1,024 squares and notes in
 a uniform block which lights may reach what each one shows, whatever is drawn
-there, so nothing is worked out for each entity. As soon as a scene has one that is
-enabled, in view or not and at any intensity, everything lit is drawn with
+there, so nothing is worked out for each entity. As soon as a scene has one that
+is enabled, in view or not and at any intensity, everything lit is drawn with
 programs that look for them, so that none has to be built as one comes into view
-or on: a lamp to be lit later is better kept at 0 than disabled. And a scene without any keeps the
-programs it had, to the letter.
+or on: a lamp to be lit later is better kept at 0 than disabled. A scene without
+any keeps the programs it had, to the letter.
 
 ### Order
 

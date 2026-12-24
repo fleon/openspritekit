@@ -426,6 +426,9 @@ struct RealityFrameTests {
             { $0.intensity = 0 }, { $0.intensity = -5 }, { $0.intensity = .nan }, { $0.color = .black }, { $0.attenuationRadius = 0 }, { $0.attenuationRadius = .nan }, { $0.attenuationFalloffExponent = .nan },
         ] { change(&point(at: SIMD3(0, 0, 0), in: renderer).light) }
         for outer in [Float(45), 20, 360, 400, .nan] { spot(nil, outer, from: SIMD3(0, 3, 0), in: renderer) }
+        #expect(try !frame(renderer).hasSpotShadows)
+        spot(.init(), from: SIMD3(0, 3, 0), in: renderer).scale = SIMD3(0, 0, 0)
+        #expect(try frame(renderer).hasSpotShadows && frame(renderer).shadows.isEmpty)
         // They still count for which shaders are used: one may come on.
         #expect(try frame(renderer).localLights.isEmpty && frame(renderer).hasLocalLights)
         _ = point(at: SIMD3(0, 0, 0), in: renderer).light.attenuationFalloffExponent = -3
@@ -440,6 +443,17 @@ struct RealityFrameTests {
         let frame = try frame(renderer), kept = frame.localLights.map(\.color.x)
         #expect(kept.count == 255 && kept == kept.sorted() && kept[0] > 5 * kept[254] / 10)
         #expect(frame.tiles.allSatisfy { $0 == 255 })
+    }
+
+    /// Whose box is in view, and which aren't: they take no one's place.
+    @Test func leavesOutLightsJustBesideThePicture() throws {
+        let renderer = try renderer(), camera = try #require(renderer.activeCamera)
+        camera.components.remove(OrthographicCameraComponent.self)
+        camera.components.set(PerspectiveCameraComponent(near: 0.1, far: 40, fieldOfViewInDegrees: 60))
+        camera.look(at: SIMD3(0, 0, -1), from: SIMD3(0, 0, 0), relativeTo: nil)
+        for _ in 0..<255 { point(1, at: SIMD3(4 / Float(3).squareRoot() + 1.25, 0, -4), in: renderer).light.intensity = 90000 }
+        point(1, at: SIMD3(0, 0, -6), in: renderer).light.intensity = 9000
+        #expect(try frame(renderer).localLights.map(\.place.x) == [0])
     }
 
     /// Suns come first wherever they are, then spots, those nobody sees too.
