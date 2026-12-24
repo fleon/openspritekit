@@ -486,6 +486,8 @@ extension Entity {
     /// Which of the skeleton's joints each of the clip's is, or -1.
     private func binding(of clip: Clip, _ given: [String], _ names: [String]) -> [Int] {
         if let known = bindings[ObjectIdentifier(clip)] { return known.joints }
+        // A game may make a clip each time it plays one.
+        if bindings.count >= 16 { bindings = [:] }
         var joints = given.map { names.firstIndex(of: $0) ?? -1 }, taken = Set<Int>()
         // The first of two by one name.
         for index in joints.indices where joints[index] >= 0 && !taken.insert(joints[index]).inserted { joints[index] = -1 }

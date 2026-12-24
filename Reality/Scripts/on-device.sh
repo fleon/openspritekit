@@ -8,6 +8,7 @@
 #   Reality/Scripts/on-device.sh <serial> parity    # draw there, compare here
 #   Reality/Scripts/on-device.sh <serial> bench [width height]
 #   Reality/Scripts/on-device.sh <serial> characters [width height]
+#   Reality/Scripts/on-device.sh <serial> clips [width height]
 #
 # ABI=x86_64 for an emulator on an Intel Mac.
 

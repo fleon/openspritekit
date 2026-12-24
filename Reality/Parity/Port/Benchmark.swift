@@ -68,6 +68,39 @@ import RealityKitShim
         }
     }
 
+    /// Characters that play clips: what their joints cost over poses that are
+    /// ready made. The GPU has as much to do each time.
+    static func runClips(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: characters of 1000 triangles and 30 joints")
+        let reed = Reed(joints: 30, height: 1, radius: 0.14, sides: 10, rings: 50, influences: 4, hasFrame: false), names = (0..<30).map { "joint \($0)" }
+        let steps = (0..<32).map { step in reed.bend(0.05 * sin(Float(step) * .pi / 16), 0.03 * cos(Float(step) * .pi / 16)) }
+        func clip(_ frames: [[Transform]]) throws -> AnimationResource {
+            try .generate(with: SampledAnimation<JointTransforms>(jointNames: names, frames: frames.map { JointTransforms($0) }, frameInterval: 1 / 30, bindTarget: .jointTransforms)).repeat()
+        }
+        // Far enough apart that halfway between isn't just their sum.
+        let walk = try clip(steps), turn = try clip(steps.map { $0.map { Transform(scale: $0.scale, rotation: $0.rotation * simd_quatf(angle: 0.4, axis: V3(0, 1, 0)), translation: $0.translation) } })
+        for (moves, clips) in [("standing still", []), ("ready made", []), ("a clip each", [walk]), ("two clips each, half and half", [walk, turn])] {
+            print("\n\(moves)")
+            for count in [50, 100, 200] {
+                var models: [ModelEntity] = [], step = 0
+                let time = try measure(port, width: width, height: height, samples: 4, step: moves == "ready made" ? {
+                    step += 1
+                    for (index, model) in models.enumerated() { model.jointTransforms = steps[(step + index * 5) % 32] }
+                } : nil) { renderer in
+                    models = try characters(count, try reed.mesh(), isCopied: false, shadow: false, renderer)
+                    for (index, model) in models.enumerated() {
+                        for (layer, clip) in clips.enumerated() {
+                            let playing = model.playAnimation(clip, blendLayerOffset: layer)
+                            playing.time = Double(index * 5 % 32) / 30
+                            if layer > 0 { playing.blendFactor = 0.5 }
+                        }
+                    }
+                }
+                print("  \(count): \(format(time))")
+            }
+        }
+    }
+
     /// All over a floor in view.
     private static func characters(_ count: Int, _ mesh: MeshResource, isCopied: Bool, shadow: Bool, _ renderer: RealityRenderer) throws -> [ModelEntity] {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)

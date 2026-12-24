@@ -28,13 +28,14 @@ public SDK interfaces and headers, published papers, and those measurements.
 
 | First | Soon after | Not planned |
 |---|---|---|
-| `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | `AnimationResource`, blending | Physics, collision response |
+| `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
 | `ModelComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | `PerspectiveCameraComponent`, picking | AR, anchors, `ARView`, `RealityView` |
 | `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers, transparency, `OpacityComponent` | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `PointLightComponent`, `SpotLightComponent` | Shader graph materials |
 | `DirectionalLightComponent` and `Shadow` (`.fixed` and `.automatic`) | `EnvironmentResource` | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
 | `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
+| `SampledAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `AnimationEvents` | `FromToByAnimation`, `move(to:relativeTo:duration:)` | |
 | `OrthographicCameraComponent`, `RealityRenderer` | | |
 
 Models arrive through `LowLevelMesh` and `MeshResource.Contents`, both of which
@@ -535,6 +536,38 @@ All measured through `DirectionalLightComponent.Shadow`:
 - **Up to eight joints a vertex** here; of more, the eight that weigh most take
   the others' share.
 
+### Clips
+
+A game makes a clip from frames of its own: `SampledAnimation<JointTransforms>`
+for a character, `SampledAnimation<Transform>` for a whole entity, and
+`AnimationResource.generate(with:)`. They move in `RealityRenderer.update`.
+
+- **Say what it moves:** with no `bindTarget` a clip plays, tells its events and
+  moves nothing. `.transform` and `.jointTransforms` are the two there are here.
+- **Its length** is its frames times `frameInterval`, so the last frame is held
+  for an interval of its own. A walk that is to repeat smoothly ends on a frame
+  like its first, and is trimmed there or has that hitch.
+- **The first update after `playAnimation` shows the start.** Time counts from
+  the one after. A clip ends on the first update that finds it past its length,
+  and leaves the entity as it was in its last frame.
+- **Pausing, resuming and `speed`** take hold after one more frame.
+- **By name:** `jointNames` picks the joints. Those the skeleton doesn't have are
+  passed over, and those the clip doesn't name stay as they are.
+- **`transitionDuration`** fades a clip in over what was there, and the clips it
+  takes the place of play on until it is there whole. With none it takes over at
+  once.
+- **Layers:** a clip ends the others on the entity that move the same thing,
+  whatever their layer, unless it is played with a `blendLayerOffset` other than
+  0 (or the handoff `.compose`): then it lies over them, by its `blendFactor`.
+  `stop(blendOutDuration:)` lets those beneath come back.
+- **Two that overlap in an `AnimationGroup`** and move the same thing fade from
+  one to the other over the time they share.
+- **Disabling an entity,** or taking it out of the scene, starts its clips again
+  from 0 when it is back. A paused one is lost when its entity is taken out.
+  Another parent changes nothing, and a clone has no clips.
+- **Name every joint, with all of its parts, in a clip that fades** or is
+  blended: see "Not matched".
+
 ### Things that surprise
 
 - **Texture slots differ:** `base_color` and `emissive_color` decode sRGB even
@@ -696,7 +729,10 @@ And at 1120 × 503:
 - **On the CPU** each pose that changes costs some 40 to 50 µs, with what
   sends its entity. Copies of eight poses (`MeshInstancesComponent`) take the
   GPU as long and the CPU next to nothing: 2 ms for 400, where a pose each
-  takes 12 to 25. What a game does to come by the poses isn't in it.
+  takes 12 to 25.
+- **Clips cost next to nothing on top** (`on-device.sh <serial> clips`): 200
+  characters take 7.6 ms of the CPU with poses that are ready made, as much
+  playing a clip each, and 7.8 with two clips blended, against 4.8 standing still.
 - **Past 500,000 triangles in view,** here with 200 of 3,000, the frame is drawn
   another way (above) and jumps by some 4 ms.
 
@@ -754,7 +790,7 @@ Each step draws something, and has its parity scenes and its tests:
 7. The backdrop under an `SKView`, on Android, the web and Windows. *Built.*
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
-9. Skeletons, clips and blending. *Skeletons are built.*
+9. Skeletons, clips and blending. *Built.*
 10. Picking, perspective, point lights, transparency, the rest of the subset.
 11. `PlatformReality` and the shader pair checker.
 
@@ -784,3 +820,17 @@ Each step draws something, and has its parity scenes and its tests:
   is odd: it blackens much of the floor.
 - **`Shadow.cascades`**, new in the 27 systems, isn't there yet.
 - **`MeshDescriptor`'s `.polygons`** isn't there yet.
+- **A clip that names only some joints,** or leaves out their scale, rotation or
+  translation, draws what it leaves out towards none at all on Apple while it is
+  there in part. Here that stays as it is. Added over another (`isAdditive`), it
+  doubles what it leaves out on Apple.
+- **Additive clips** in a group count twice on Apple. One that takes another's
+  place in the same layer differs a little as they fade.
+- **Views of views** (`AnimationView`) that each have trims, offsets, repeats or
+  fills, a group's clip whose offset is as long as itself, and groups that
+  overlap and are blended in part come out otherwise in some cases.
+- **A controller's `speed` below 0** is only roughly as Apple's.
+- **Not there yet, of animation:** `FromToByAnimation`, `OrbitAnimation`,
+  `BlendTreeAnimation`, moving an entity over time (`move(to:…duration:)`),
+  clips of opacity or parameters, `AnimationLibraryComponent`, playing on another
+  clock (`clock:`), and `SceneEvents`.
