@@ -734,8 +734,8 @@ And at 1120 × 503:
   GPU as long and the CPU next to nothing: 2 ms for 400, where a pose each
   takes 12 to 25.
 - **Clips cost next to nothing on top** (`on-device.sh <serial> clips`): 200
-  characters take 7.6 ms of the CPU with poses that are ready made, as much
-  playing a clip each, and 7.8 with two clips blended, against 4.8 standing still.
+  characters take 7.4 ms of the CPU with poses that are ready made, 7.5 playing a
+  clip each and 8.1 with two clips blended, against 4.3 standing still.
 - **Past 500,000 triangles in view,** here with 200 of 3,000, the frame is drawn
   another way (above) and jumps by some 4 ms.
 
