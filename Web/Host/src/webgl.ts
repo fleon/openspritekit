@@ -152,6 +152,7 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glBindSampler: (unit: number, sampler: number) => gl.bindSampler(unit, samplers.get(sampler)),
         glBindTexture: (target: number, texture: number) => gl.bindTexture(target, textures.get(texture)),
         glBindVertexArray: (array: number) => gl.bindVertexArray(vertexArrays.get(array)),
+        glBlendColor: (red: number, green: number, blue: number, alpha: number) => gl.blendColor(red, green, blue, alpha),
         glBlendEquation: (mode: number) => gl.blendEquation(mode),
         glBlendFunc: (source: number, destination: number) => gl.blendFunc(source, destination),
         glBlendFuncSeparate: (source: number, destination: number, sourceAlpha: number, destinationAlpha: number) =>

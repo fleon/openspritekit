@@ -14,6 +14,8 @@ nonisolated struct SurfaceLook: Hashable {
     var isCutOut = false
     var hasSamples = false
     var letsBackgroundThrough = false
+    /// Whether there is only part of what is blended anyway.
+    var isFaded = false
     var isToneMapped = true
     var hasShadows = false
     /// Whether it only leaves its holes in a shadow map.
@@ -194,6 +196,7 @@ nonisolated extension Shaders {
         mediump float port_roughness = 0.0, port_metallic = 0.0, port_specular = 0.0, port_occlusion = 1.0, port_opacity = 1.0;
 
         """
+        if look.isFaded { text += "uniform mediump float u_part;\n" }
         text += geometry.filter { words.contains($0.word) }.map { $0.code + "\n" }.joined()
         if !look.isCaster {
             if !look.isToneMapped { text += tone }
@@ -411,7 +414,7 @@ nonisolated extension Shaders {
         let start = look.function != nil ? "port_opacity = u_finish.y;" : ""
         if look.isCaster { return "void main() { \(start) \(call) }\n" }
         // A cut-out's says which samples it is in, and isn't kept.
-        let alpha = look.isBlended ? "port_opacity" : look.letsBackgroundThrough ? "1.0 - port_opacity" : look.hasSamples ? "port_covered" : "float(u_lightCount.y)"
+        let alpha = look.isBlended ? "port_opacity\(look.isFaded ? " * u_part" : "")" : look.letsBackgroundThrough ? "1.0 - port_opacity" : look.hasSamples ? "port_covered" : "float(u_lightCount.y)"
         guard look.shading == .lit else {
             // The game's own shows what it emits, a plain one its colour.
             let color = look.function != nil ? "port_emissive" : look.isToneMapped ? "port_base" : "port_untone(port_base)"

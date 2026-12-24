@@ -75,6 +75,46 @@ struct RealityFrameTests {
         #expect(try frame(renderer).draws.map { $0.depth.rounded() } == [10, 11, 9, 8])
     }
 
+    /// By how far off its middle is, not by how deep, as on Apple.
+    @Test func whatIsSeenThroughIsSortedByDistance() throws {
+        let renderer = try renderer(), sheet = MeshResource.generatePlane(width: 12, height: 1)
+        let glass = SimpleMaterial(color: SKColor(red: 1, green: 0, blue: 0, alpha: 0.5), isMetallic: false)
+        for (x, z) in [(Float(0), Float(0)), (5, 1)] { _ = add(sheet, glass, at: SIMD3(x, 0, z), to: renderer) }
+        #expect(try frame(renderer).draws.map { ($0.depth * 10).rounded() } == [103, 100])
+    }
+
+    @Test func whatFadesAsOneStaysTogether() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.1)
+        let glass = SimpleMaterial(color: SKColor(red: 1, green: 0, blue: 0, alpha: 0.5), isMetallic: false)
+        let one = Entity(components: OpacityComponent(opacity: 0.5))
+        for (z, material) in [(Float(2), glass), (-2, SimpleMaterial()), (1, SimpleMaterial())] {
+            let model = ModelEntity(mesh: box, materials: [material])
+            model.position.z = z
+            one.addChild(model)
+        }
+        renderer.entities.append(one)
+        for z in [Float(-1), 0.5] { _ = add(box, glass, at: SIMD3(0, 0, z), to: renderer) }
+        var frame = try frame(renderer)
+        // The middle of the three is at 0. The solid ones come first of them.
+        #expect(frame.draws.map(\.fade) == [-1, 0, 0, 0, -1])
+        #expect(frame.draws.map { frame.placements[$0.placement].world.columns.3.z } == [-1, -2, 1, 2, 0.5])
+        #expect(frame.fades.map(\.opacity) == [0.5])
+        #expect(frame.fades.first?.solid == 1..<3)
+        // Those of one mesh and material at once, but none of another fade.
+        #expect(frame.batches == [0..<1, 1..<3, 3..<4, 4..<5])
+        one.children[1].components.set(OpacityComponent(opacity: 0.5))
+        frame = try self.frame(renderer)
+        #expect(frame.fades.map(\.opacity) == [0.5, 0.25])
+        #expect(frame.draws.map(\.fade) == [1, -1, -1, 0, 0])
+        one.components.set(OpacityComponent(opacity: 0))
+        #expect(try self.frame(renderer).draws.count == 2)
+        one.components.set(OpacityComponent(opacity: 5))
+        #expect(one.components[OpacityComponent.self]?.opacity == 1)
+        frame = try self.frame(renderer)
+        #expect(frame.fades.map(\.opacity) == [0.5])
+        #expect(frame.draws.count { $0.fade < 0 } == 4)
+    }
+
     @Test func drawsAPartWithoutBounds() throws {
         let renderer = try renderer(), model = add(.generateBox(size: 0.1), SimpleMaterial(), at: SIMD3(50, 0, 0), to: renderer)
         #expect(try frame(renderer).draws.isEmpty)

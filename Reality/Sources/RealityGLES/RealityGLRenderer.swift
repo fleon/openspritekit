@@ -152,6 +152,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glFrontFace(gl(GL_CCW))
         glDisable(gl(GL_BLEND))
         glBlendFunc(gl(GL_ONE), gl(GL_ZERO))
+        glBlendColor(0, 0, 0, 0)
         glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE))
         glDisable(gl(GL_SCISSOR_TEST))
         glUseProgram(0)
@@ -210,22 +211,32 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// it is how much shows through (`Shaders.composite`).
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
-        if hasDepthFirst { try drawDepth(of: frame, stride: stride) }
+        if hasDepthFirst { try drawDepth(of: frame, frame.batches.indices, stride: stride) }
         let hasShadows = !frame.shadows.isEmpty
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
-        var culling: SurfaceDescription.Culling?, reads = true, writes = true, blends = false, cuts = false
+        var culling: SurfaceDescription.Culling?, reads = true, writes = true, mix = Mix.none, fade = -1
         for (index, batch) in frame.batches.enumerated() {
             let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
-            let wanted = try programs.program(
-                !surface.isPlain ? .surface(SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, way))
-                    : surface.shading == .lit ? .lit(hasShadows: hasShadows, way)
-                    : .unlit(isToneMapped: surface.isToneMapped, way)
-            )
+            if draw.fade != fade {
+                fade = draw.fade
+                if fade >= 0, !frame.fades[fade].solid.isEmpty {
+                    if !reads { glDepthFunc(gl(GL_LEQUAL)) }
+                    if !writes { glDepthMask(1) }
+                    let end = frame.batches[index...].firstIndex { $0.lowerBound >= frame.fades[fade].solid.upperBound } ?? frame.batches.count
+                    try drawDepth(of: frame, index..<end, isFade: true, stride: stride, place: place, hasSamples: hasSamples, hasShadows: hasShadows)
+                    (program, mesh, bound, culling, reads, writes) = (nil, nil, nil, nil, true, true)
+                }
+            }
+            let part = fade < 0 ? 1 : frame.fades[fade].opacity
+            let wanted = try programs.program(kind(of: surface, isFaded: part < 1, hasShadows: hasShadows, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
             }
-            if !surface.isPlain { textures.bind(surface, for: wanted, abilities) }
+            if !surface.isPlain {
+                textures.bind(surface, for: wanted, abilities)
+                if surface.isBlended, part < 1 { glUniform1f(wanted.place(of: "u_part"), part) }
+            }
             if draw.mesh !== mesh || isInstanced != wasInstanced {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
@@ -235,17 +246,10 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 culling = surface.culling
                 surface.culling.set()
             }
-            if hasSamples, surface.isCutOut != cuts {
-                cuts = surface.isCutOut
-                // Its alpha picks its samples, and doesn't belong in them.
-                for ability in [GL_SAMPLE_ALPHA_TO_COVERAGE, GL_BLEND] { cuts ? glEnable(gl(ability)) : glDisable(gl(ability)) }
-                if cuts { glBlendFuncSeparate(gl(GL_ONE), gl(GL_ZERO), gl(GL_ZERO), gl(needsLayer ? GL_ZERO : GL_ONE)) }
-            }
-            if surface.isBlended, !blends {
-                // From here on: these come last.
-                blends = true
-                glEnable(gl(GL_BLEND))
-                glBlendFuncSeparate(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA), gl(needsLayer ? GL_ZERO : GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
+            let wantedMix = Mix(isCut: hasSamples && surface.isCutOut, isBlended: surface.isBlended, part: part)
+            if wantedMix != mix {
+                wantedMix.set(after: mix, needsLayer: needsLayer)
+                mix = wantedMix
             }
             if surface.readsDepth != reads {
                 reads = surface.readsDepth
@@ -273,8 +277,47 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
     }
 
-    /// Whether something is among what `drawDepth` draws.
-    private static func isSolid(_ surface: SurfaceDescription) -> Bool { !surface.isBlended && !surface.isCutOut && !surface.hasHoles }
+    private func kind(of surface: SurfaceDescription, isFaded: Bool, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) -> GLPrograms.Kind {
+        guard surface.isPlain else {
+            var look = SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, way)
+            look.isFaded = isFaded && surface.isBlended
+            return .surface(look)
+        }
+        return surface.shading == .lit ? .lit(hasShadows: hasShadows, way) : .unlit(isToneMapped: surface.isToneMapped, way)
+    }
+
+    /// How what is drawn is put over what is there.
+    private struct Mix: Equatable {
+        /// Whether its alpha picks its samples, and doesn't belong in them.
+        var isCut: Bool
+        var isBlended: Bool
+        /// How much there is of what fades. The shaders leave that to the
+        /// blending, but for the alpha of what is blended anyway.
+        var part: Float
+
+        static let none = Mix(isCut: false, isBlended: false, part: 1)
+        private var isOn: Bool { self != .none }
+
+        func set(after last: Mix, needsLayer: Bool) {
+            if isOn != last.isOn { isOn ? glEnable(gl(GL_BLEND)) : glDisable(gl(GL_BLEND)) }
+            if isCut != last.isCut { isCut ? glEnable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE)) : glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE)) }
+            if part < 1 { glBlendColor(0, 0, 0, part) }
+            let source = gl(part < 1 ? GL_CONSTANT_ALPHA : GL_ONE)
+            if isBlended {
+                glBlendFuncSeparate(source, gl(GL_ONE_MINUS_SRC_ALPHA), gl(needsLayer ? GL_ZERO : GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
+            } else {
+                // What is there hides all behind it unless it is a layer,
+                // whose alpha is how much shows through.
+                let left = gl(part < 1 ? GL_ONE_MINUS_CONSTANT_ALPHA : GL_ZERO)
+                glBlendFuncSeparate(source, left, gl(GL_ZERO), needsLayer ? left : gl(GL_ONE))
+            }
+        }
+    }
+
+    /// Whether something is among what `drawDepth` draws of a whole frame.
+    private static func isSolid(_ draw: RealityFrame.Draw) -> Bool { draw.fade < 0 && !draw.surface.isBlended && hidesAll(draw.surface) }
+    /// Whether it is all there, without holes.
+    private static func hidesAll(_ surface: SurfaceDescription) -> Bool { !surface.isCutOut && !surface.hasHoles }
 
     /// How many indices `drawDepth` goes through. None if something solid
     /// ignores depth or leaves none: among those the order decides.
@@ -283,29 +326,36 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         var count = 0
         for batch in frame.batches {
             let surface = frame.draws[batch.lowerBound].surface
-            guard surface.isBlended || surface.readsDepth && surface.writesDepth else { return 0 }
-            if Self.isSolid(surface) { count += frame.draws[batch].reduce(0) { $0 + $1.indexCount } }
+            guard surface.isBlended || surface.readsDepth && surface.writesDepth || frame.draws[batch.lowerBound].fade >= 0 else { return 0 }
+            if Self.isSolid(frame.draws[batch.lowerBound]) { count += frame.draws[batch].reduce(0) { $0 + $1.indexCount } }
         }
         return count
     }
 
-    /// What hides what, before any of it is shaded.
-    private func drawDepth(of frame: RealityFrame, stride: Int) throws {
+    /// What hides what, before any of it is shaded: in the whole frame, or in
+    /// some of its runs, that fade as one. `place` is where the places of the
+    /// first of them are.
+    private func drawDepth(of frame: RealityFrame, _ batches: Range<Int>, isFade: Bool = false, stride: Int, place: Int = 0, hasSamples: Bool = false, hasShadows: Bool = false) throws {
         glColorMask(0, 0, 0, 0)
         defer { glColorMask(1, 1, 1, 1) }
-        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, place = 0
+        var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, place = place
         var culling: SurfaceDescription.Culling?
-        for (index, batch) in frame.batches.enumerated() {
-            let draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
+        for index in batches {
+            let batch = frame.batches[index], draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
             defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
-            guard Self.isSolid(surface) else { continue }
-            let wanted = try programs.program(.depth(way))
+            guard isFade ? surface.readsDepth && surface.writesDepth : Self.isSolid(draw) else { continue }
+            // Only its own shader finds its holes.
+            let isWhole = Self.hidesAll(surface), wanted = try programs.program(isWhole ? .depth(way) : kind(of: surface, isFaded: false, hasShadows: hasShadows, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
             }
+            if !isWhole { textures.bind(surface, for: wanted, abilities) }
+            let isCut = hasSamples && surface.isCutOut
+            if isCut { glEnable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE)) }
+            defer { if isCut { glDisable(gl(GL_SAMPLE_ALPHA_TO_COVERAGE)) } }
             // Joints need all of a vertex.
-            let hasOutline = way.joints == 0
+            let hasOutline = isWhole && way.joints == 0
             if draw.mesh !== mesh || isInstanced != wasInstanced || hasOutline != hadOutline {
                 mesh = draw.mesh
                 wasInstanced = isInstanced
@@ -371,7 +421,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         guard size > 0 else { return stride }
         sendPlaces(of: frame)
         drawBytes.withUnsafeMutableBytes { bytes in
-            func write(_ placement: RealityFrame.Placement, _ surface: SurfaceDescription, at index: Int) {
+            func write(_ placement: RealityFrame.Placement, _ surface: SurfaceDescription, part: Float = 1, at index: Int) {
                 guard let block = bytes.baseAddress?.advanced(by: index * stride).assumingMemoryBound(to: SIMD4<Float>.self) else { return }
                 (block[0], block[1], block[2], block[3]) = placement.world.columns
                 block[4] = SIMD4(placement.normal.columns.0, 0)
@@ -381,12 +431,12 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 let fades = surface.isPlain && surface.isBlended
                 block[7] = SIMD4(surface.baseColor * (fades ? surface.opacity : 1), surface.roughness)
                 block[8] = SIMD4(surface.emissive * (fades ? surface.opacity : 1), surface.metallic)
-                block[9] = SIMD4(surface.specular, surface.isPlain && !surface.isBlended ? (needsLayer ? 0 : 1) : surface.opacity, surface.opacityThreshold ?? 0, surface.emissiveIntensity)
+                block[9] = SIMD4(surface.specular, surface.isPlain && !surface.isBlended ? (needsLayer ? 0 : 1) : surface.opacity * (surface.isPlain ? part : 1), surface.opacityThreshold ?? 0, surface.emissiveIntensity)
                 block[10] = surface.custom
             }
             for (index, batch) in frame.batches.enumerated() {
                 let draw = frame.draws[batch.lowerBound]
-                write(batch.count > 1 ? .origin : frame.placements[draw.placement], draw.surface, at: index)
+                write(batch.count > 1 ? .origin : frame.placements[draw.placement], draw.surface, part: draw.fade < 0 ? 1 : frame.fades[draw.fade].opacity, at: index)
             }
             for (index, batch) in holed.enumerated() {
                 guard let caster = batch.first, let surface = caster.holes else { continue }

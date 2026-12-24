@@ -50,6 +50,7 @@ final class Stage {
     private let lean: AnimationResource
     /// What leans in the wind, by the reed.
     private var leaning: [Int: AnimationPlaybackController] = [:]
+    private var isUp = false
 
     init() throws {
         renderer = try RealityRenderer()
@@ -94,6 +95,10 @@ final class Stage {
             let angle = Float(index) * .pi / 2
             solid.position = SIMD3(cos(angle) * 2.7, 0.65, sin(angle) * 2.7)
             ring.addChild(solid)
+            // One after another they fade, nearly away and back.
+            solid.playAnimation(try .generate(with: FromToByAnimation<Float>(
+                from: 1, to: 0.15, duration: 1.6, timing: .easeInOut, bindTarget: .opacity, repeatMode: .autoReverse, delay: Double(index) * 0.8
+            )))
         }
         renderer.entities.append(ring)
 
@@ -131,6 +136,12 @@ final class Stage {
     func move(to time: TimeInterval) {
         ring.orientation = simd_quatf(angle: Float(time) * 0.5, axis: SIMD3(0, 1, 0))
         middle.orientation = simd_quatf(angle: Float(time) * -0.35, axis: SIMD3(0, 1, 0))
+        // The ball goes up every three seconds, and comes down again.
+        let isUp = time.truncatingRemainder(dividingBy: 3) > 1.8
+        if isUp != self.isUp, let ball = middle.children.first {
+            self.isUp = isUp
+            ball.move(to: Transform(translation: SIMD3(0, isUp ? 1.9 : 1, 0)), relativeTo: middle, duration: isUp ? 0.7 : 0.5, timingFunction: isUp ? .easeOut : .easeIn)
+        }
         // A gust goes round every five seconds: each reed fades into another
         // clip, over the one it plays, and out of it again.
         for (index, reed) in reeds.enumerated() {
