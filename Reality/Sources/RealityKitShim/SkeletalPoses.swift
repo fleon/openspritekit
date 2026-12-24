@@ -123,13 +123,16 @@ public struct SkeletalPosesComponent: Component {
     var skin: PosedSkin?
     /// Whether `skin` is still to be worked out.
     var isStale = true
-    /// Whether a frame has had it.
-    var isShown = false
-    /// Whether the component was taken away. What a frame had of it stays, and
+    /// The transforms the last frame had of it.
+    var drawn: [[Transform]]?
+    /// Whether the component was taken away. What was drawn of it stays, and
     /// the next one begins at rest.
     var isLeft = false
-    /// Whether it takes no poses until the next frame.
+    /// Whether it takes no poses until it is drawn.
     var isHeld = false
+
+    /// Whether these are as many joints, in each skeleton that both have.
+    static func fits(_ transforms: [[Transform]], _ rest: [[Transform]]) -> Bool { zip(transforms, rest).allSatisfy { $0.count == $1.count } }
 }
 
 extension Entity {
@@ -137,8 +140,8 @@ extension Entity {
     private static let poseID = "/noSkeleton"
 
     /// Its model was set. The joints stay where they are if the new mesh has
-    /// as many, and otherwise go to rest. As on Apple, one that was shown then
-    /// takes no pose before the next frame.
+    /// as many, and otherwise go to rest. As on Apple, one that was drawn with
+    /// others then takes no pose before it is drawn again.
     func fitPose() {
         guard let skin = modelComponent?.mesh.storage.skin else {
             guard pose != nil else { return }
@@ -149,19 +152,18 @@ extension Entity {
         if heldPoses != nil, pose?.skin?.skin === skin { return }
         var new = pose ?? EntityPose(transforms: skin.rest)
         if new.isLeft {
-            (new.transforms, new.isLeft) = (skin.rest, false)
-        } else if zip(new.transforms, skin.rest).allSatisfy({ $0.count == $1.count }) {
+            (new.transforms, new.drawn, new.isLeft) = (skin.rest, nil, false)
+        } else if EntityPose.fits(new.transforms, skin.rest) {
             // One skeleton more is at rest, and one fewer is gone.
             new.transforms = Array(new.transforms.prefix(skin.rest.count)) + skin.rest.dropFirst(new.transforms.count)
         } else {
             new.transforms = skin.rest
-            new.isHeld = new.isHeld || new.isShown
-            heldPoses = nil
         }
+        new.isHeld = new.drawn.map { !EntityPose.fits($0, skin.rest) } ?? false
         if new.skin?.skin !== skin { new.skin = PosedSkin(skin) }
         new.isStale = true
-        if heldPoses?.poses.count != skin.names.count { heldPoses = Self.poses(skin.names, new.transforms) }
         pose = new
+        heldPoses = Self.poses(skin.names, new.transforms)
     }
 
     private static func poses(_ names: [[String]], _ transforms: [[Transform]]) -> SkeletalPosesComponent {
@@ -200,41 +202,62 @@ extension Entity {
         heldPoses = SkeletalPosesComponent(poses: poses)
     }
 
-    /// Its component goes.
+    /// Its component goes, or would if its model hadn't.
     func leavePose() {
-        guard heldPoses != nil else { return }
+        guard var new = pose, !new.isLeft else { return }
         heldPoses = nil
-        guard var new = pose else { return }
-        if !new.isShown, let skin = new.skin?.skin { (new.transforms, new.isStale) = (skin.rest, true) }
+        if let skin = new.skin?.skin {
+            new.transforms = new.drawn.flatMap { EntityPose.fits($0, skin.rest) && $0.count == skin.rest.count ? $0 : nil } ?? skin.rest
+            new.isStale = true
+        }
         (new.isLeft, new.isHeld) = (true, false)
+        pose = new
+    }
+
+    /// Where the source's joints are, for a copy that has its components.
+    func copyPose(of source: Entity) {
+        guard let other = source.pose else { return }
+        var new = pose ?? EntityPose(transforms: [])
+        (new.transforms, new.isLeft, new.isStale) = (other.transforms, other.isLeft, true)
         pose = new
     }
 
     /// Its joints as they are posed now, for a frame.
     func posed() -> PosedSkin? {
         guard let now = pose, let skin = now.skin else { return nil }
-        guard now.isStale || now.isHeld || !now.isShown else { return skin }
+        guard now.isStale || now.isHeld || now.drawn == nil else { return skin }
         if now.isStale { skin.work(out: now.transforms) }
         pose?.isStale = false
         pose?.isHeld = false
-        pose?.isShown = true
+        pose?.drawn = now.transforms
         return skin
     }
 }
 
 extension HasModel {
+    /// The first skeleton's pose. To ask for one that was taken away brings it
+    /// back, at rest.
+    private var firstPose: SkeletalPose? {
+        if heldPoses == nil { take(SkeletalPosesComponent(poses: [])) }
+        return heldPoses?.poses.default
+    }
+
     /// The first skeleton's joints.
-    public var jointNames: [String] { components[SkeletalPosesComponent.self]?.poses.default?.jointNames ?? [] }
+    public var jointNames: [String] { firstPose?.jointNames ?? [] }
 
     /// Where the first skeleton's joints are, each from its parent on. Given
     /// too few, the others stay as they were, and those too many are ignored.
     public var jointTransforms: [Transform] {
-        get { components[SkeletalPosesComponent.self]?.poses.default?.jointTransforms.all ?? [] }
+        get { firstPose?.jointTransforms.all ?? [] }
         set {
-            guard var component = components[SkeletalPosesComponent.self], let pose = component.poses.first else { return }
-            let old = pose.jointTransforms
-            component.poses[0].jointTransforms = newValue.count == old.count ? JointTransforms(newValue) : JointTransforms(newValue.prefix(old.count) + old.dropFirst(newValue.count))
-            components.set(component)
+            guard var component = heldPoses, let pose, let skin = pose.skin?.skin, let count = skin.rest.first?.count else { return }
+            let all = newValue.count == count ? newValue : Array(newValue.prefix(count)) + pose.transforms[0].dropFirst(newValue.count)
+            if component.poses[0].jointTransforms.count == count {
+                component.poses[0].jointTransforms = JointTransforms(all)
+            } else {
+                component.poses[0] = SkeletalPose(id: component.poses[0].id, names: skin.names[0], transforms: all)
+            }
+            take(component)
         }
     }
 }

@@ -518,10 +518,12 @@ All measured through `DirectionalLightComponent.Shadow`:
   gets a transform of zeros.)
 - **Another mesh** keeps the pose if its skeletons have as many joints, and
   otherwise begins at rest. An entity that was already drawn then takes no pose
-  before the next frame, so set it a frame later, or take the component away
-  before setting the mesh.
+  before it is drawn again, so set it a frame later, or take the component away
+  before setting the mesh. The same holds for a pooled entity, whose pose
+  outlasts a model of nil.
 - **Taking the component away** leaves the last pose on screen, until the
-  next one is set or the model changes.
+  next one is set or the model changes. Reading `jointTransforms` or `jointNames`
+  brings it back, at rest.
 - **One part with no skeleton or influences keeps its whole model at rest.** Put
   what isn't to move in a model of its own.
 - **A skeleton counts as none** if it has no joints, two joints by one name, or a

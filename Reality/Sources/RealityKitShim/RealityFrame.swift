@@ -247,8 +247,9 @@ import SpriteKitShim
     private mutating func add(_ model: ModelComponent, of entity: Entity, _ instances: MeshInstancesComponent?, at world: float4x4, casts: Bool, _ view: View) {
         let mesh = model.mesh.storage, surfaces = model.surfaces
         var placement: Int?, isTurned = false
-        /// Its joints, once a part needs them, and where they are.
-        var posed: PosedSkin?, firstJoint: Int?
+        /// Where its joints are among the frame's, once a part needs them.
+        let posed = mesh.skin == nil ? nil : entity.posed()
+        var firstJoint: Int?
         #if DEBUG
         if let instances { Self.warn(of: instances, for: mesh) }
         #endif
@@ -275,10 +276,7 @@ import SpriteKitShim
             let given = surfaces.indices.contains(part.materialIndex) ? surfaces[part.materialIndex] : nil
             let surface = given ?? .missing
             var bounds = part.bounds, data: LowLevelInstanceData?, isHidden = false
-            if let hung = detail?.skin, let now = posed ?? entity.posed() {
-                posed = now
-                bounds = now.bounds(of: hung, at: index)
-            }
+            if let posed, let hung = detail?.skin { bounds = posed.bounds(of: hung, at: index) }
             // What has no material stands once where its entity is, as do
             // parts past the last ever set.
             if let instances, given != nil, let number = instances.number(of: index, detail) {

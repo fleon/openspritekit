@@ -233,6 +233,15 @@ extension Behaviour {
             model.model?.mesh = try Reed(joints: joints, height: 3).mesh()
             return held(model)
         }
+        let partly = ModelEntity(mesh: mesh, materials: [])
+        partly.components.set(SkeletalPosesComponent(poses: [pair]))
+        partly.jointTransforms = [up(5), up(6), up(7)]
+        record("joints, after fewer were set", height(partly.jointTransforms))
+        partly.components.remove(SkeletalPosesComponent.self)
+        partly.jointTransforms = [up(1), up(2), up(3)]
+        let read = height(partly.jointTransforms)
+        partly.jointTransforms = [up(1), up(2), up(3)]
+        record("joints, after they were taken away", read + height(partly.jointTransforms))
         record("poses, another mesh set", try swapped(3) + swapped(2) + swapped(5))
         let plain = Entity()
         record("poses, before a model", [plain.components.has(SkeletalPosesComponent.self) ? 1 : 0])

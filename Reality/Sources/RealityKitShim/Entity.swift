@@ -91,7 +91,7 @@ import SpriteKitShim
         copy.localTransform = localTransform
         copy.modelComponent = modelComponent
         copy.otherComponents = otherComponents
-        if let pose, heldPoses != nil { copy.pose?.transforms = pose.transforms } else { copy.fitPose() }
+        copy.copyPose(of: self)
         if recursive {
             for child in childEntities { copy.addChild(child.clone(recursive: true)) }
         }

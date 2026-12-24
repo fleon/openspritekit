@@ -198,10 +198,10 @@ extension ParityScene {
             contents.skeletons = [four.skeleton, other]
             return try .generate(from: contents)
         }
-        var scene = ParityScene(name: "posed-anew", width: 320, height: 224) { renderer in
+        var scene = ParityScene(name: "posed-anew", width: 320, height: 288) { renderer in
             renderer.cameraSettings.isToneMappingEnabled = false
             renderer.cameraSettings.colorBackground = .color(gray(0.1))
-            renderer.orthographic(from: V3(0, 1, 10), to: V3(0, 0, 0), height: 6.4)
+            renderer.orthographic(from: V3(0, 0, 10), to: V3(0, -1, 0), height: 8.2)
             renderer.sun(from: V3(-3, 5, 6), lux: 1000)
             var count = 0
             /// One more in the rows of seven, bent from the start.
@@ -225,7 +225,11 @@ extension ParityScene {
             shown = [
                 stand(mesh, four), stand(try two.mesh(), two), stand(try two.mesh(), two), stand(mesh, four), stand(mesh, four),
                 stand(mesh, four), stand(try both(), four), stand(mesh, four), stand(mesh, four), stand(try two.mesh(), two),
+                stand(try two.mesh(), two), stand(mesh, four), stand(try two.mesh(), two), stand(mesh, four), stand(mesh, four),
             ]
+            let part = stand(mesh)
+            part.components.set(SkeletalPosesComponent(poses: [.init(id: "chain", joints: [("joint 0", Transform())])]))
+            part.jointTransforms = four.bend(0, 0.25)
         }
         scene.change = { renderer in
             shown[0].components.remove(SkeletalPosesComponent.self)
@@ -249,6 +253,24 @@ extension ParityScene {
             renderer.entities.removeAll { $0 === shown[9] }
             renderer.entities.append(copy)
             copy.jointTransforms = six.bend(0, 0.25)
+            // Shed by a pool, with and without another number of joints.
+            for (index, reed) in [(10, six), (11, four)] {
+                shown[index].model = nil
+                shown[index].components.remove(SkeletalPosesComponent.self)
+                shown[index].model = ModelComponent(mesh: try reed.mesh(), materials: [clay(1)])
+            }
+            shown[10].jointTransforms = six.bend(0, 0.25)
+            // There and back before anything was drawn.
+            shown[12].model?.mesh = try six.mesh()
+            shown[12].model?.mesh = try two.mesh()
+            shown[12].jointTransforms = two.bend(0, -0.25)
+            // Never drawn, so what was before it stays.
+            shown[13].jointTransforms = four.bend(0, -0.25)
+            shown[13].components.remove(SkeletalPosesComponent.self)
+            shown[14].components.remove(SkeletalPosesComponent.self)
+            let left = shown[14].clone(recursive: true)
+            renderer.entities.removeAll { $0 === shown[14] }
+            renderer.entities.append(left)
         }
         return scene
     }()

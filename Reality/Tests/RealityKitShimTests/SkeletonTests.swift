@@ -82,6 +82,25 @@ struct SkeletonTests {
         #expect(model.jointTransforms == reed.bend(0.2))
     }
 
+    /// What was posed for the mesh before doesn't hold up the next, once it
+    /// was drawn, even one of which nothing hangs on the joints.
+    @Test func aPoseIsForTheMeshThereIs() throws {
+        let model = ModelEntity(mesh: try reed.mesh(), materials: [SimpleMaterial()]), renderer = try renderer([model]), longer = Reed(joints: 3, height: 1)
+        _ = try frame(renderer)
+        var contents = MeshResource.Contents(), part = longer.part(), skeleton = longer.skeleton
+        part.jointInfluences = nil
+        for index in skeleton.joints.indices { skeleton.joints[index].name = "other \(index)" }
+        contents.models = [.init(id: "stiff", parts: [part])]
+        contents.skeletons = [skeleton]
+        model.model?.mesh = try .generate(from: contents)
+        #expect(model.jointNames == ["other 0", "other 1", "other 2"])
+        model.jointTransforms = longer.bend(0.3)
+        #expect(model.jointTransforms == skeleton.joints.map(\.restPoseTransform))
+        _ = try frame(renderer)
+        model.components[SkeletalPosesComponent.self]?.poses.default?["other 1"] = longer.bend(0.3)[1]
+        #expect(model.jointTransforms[1] == longer.bend(0.3)[1])
+    }
+
     @Test func aCrowdIsOneBatch() throws {
         let mesh = try reed.mesh(), clay = SimpleMaterial()
         let models = (0..<5).map { index in
