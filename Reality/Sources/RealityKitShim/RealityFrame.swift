@@ -63,6 +63,8 @@ import SpriteKitShim
         package var pose = -1
         /// Which values a posed one's shader reads its posed place for.
         package var lacks: LackingValues = []
+        /// As `LowLevelMesh.counts`, for a modifier that asks.
+        package var counts = SIMD2<Int32>()
         /// Copies counted.
         package var indexCount: Int { part.indexCount * (instances?.drawnCount ?? 1) }
     }
@@ -92,6 +94,8 @@ import SpriteKitShim
         /// From the world to what the map covers: −1 to 1 across it and up it,
         /// and −1 to 1 away from the light.
         public var projection: float4x4
+        /// From the world to the light, which a shader takes for the camera.
+        public var view: float4x4
         /// How far a surface is moved off itself before it is looked up, for
         /// each of a texel's `depthBias`, in metres; for a spot light a metre
         /// off it, and the further the more.
@@ -110,12 +114,14 @@ import SpriteKitShim
         public var part: LowLevelMesh.Part
         public var instances: LowLevelInstanceData?
         public var culling: SurfaceDescription.Culling
-        /// For one that may have holes, which only its shader finds.
-        public var holes: SurfaceDescription? { drawnHoles?.description }
-        let drawnHoles: DrawnSurface?
+        /// For one whose shape only its own shaders know: it may have holes, or
+        /// they move its vertices.
+        public var surface: SurfaceDescription? { drawn?.description }
+        let drawn: DrawnSurface?
         /// As a draw's.
         package var pose = -1
         package var lacks: LackingValues = []
+        package var counts = SIMD2<Int32>()
         /// Which pose that is: another once any joint has moved.
         package var poseVersion: UInt64 = 0
     }
@@ -189,11 +195,11 @@ import SpriteKitShim
     /// What a draw is sorted by, in numbers alone: going over thousands of
     /// whole ones costs a phone far more.
     private struct Look: Hashable {
-        var function: UInt, textures: UInt, mesh: UInt, part = 0, state = 0, values: UInt64 = 0
+        var function: UInt, modifier: UInt, textures: UInt, mesh: UInt, part = 0, state = 0, values: UInt64 = 0
 
         init(_ draw: Draw) {
             let drawn = draw.drawn
-            (function, textures, mesh, part) = (drawn.function, drawn.textures, UInt(bitPattern: ObjectIdentifier(draw.mesh)), draw.part.indexOffset)
+            (function, modifier, textures, mesh, part) = (drawn.function, drawn.modifier, drawn.textures, UInt(bitPattern: ObjectIdentifier(draw.mesh)), draw.part.indexOffset)
             state = drawn.state << 1 | (draw.instances == nil ? 0 : 1)
             values = drawn.hash
         }
@@ -203,6 +209,7 @@ import SpriteKitShim
             var mixed = values
             func mix(_ word: UInt) { mixed = (mixed ^ UInt64(word)) &* 0x9E37_79B9_7F4A_7C15; mixed ^= mixed >> 32 }
             mix(function)
+            mix(modifier)
             mix(textures)
             mix(mesh)
             mix(UInt(bitPattern: part))
@@ -398,7 +405,7 @@ import SpriteKitShim
                 }
                 // It still casts, from there: only a shader of the game's own
                 // casts from each copy, as Apple's do.
-                if isHidden, surface.function != 0 { continue }
+                if isHidden, surface.isOwn { continue }
             }
             if let place, data == nil { bounds = bounds.transformed(by: place) }
             // An empty box says nothing about where the part is.
@@ -422,12 +429,15 @@ import SpriteKitShim
                 pose = first + posed.skin.firstJoints[hung.skeleton]
             }
             let lacks = detail?.skin?.lacks ?? []
+            var counts = surface.modifier != 0 && mesh.counts.indices.contains(index) ? mesh.counts[index] : SIMD2()
+            // Copies are counted by themselves.
+            if data != nil || !surface.asksForInstance { counts.y = 0 }
             if mayCast {
-                let copies = surface.function == 0 ? nil : data
+                let copies = surface.isOwn ? data : nil
                 candidates.append(Candidate(
                     caster: Caster(
-                        placement: stand(at: copies == nil ? place : nil, isTurning: isSeen || surface.hasHoles), mesh: mesh, part: part, instances: copies,
-                        culling: surface.description.culling, drawnHoles: surface.hasHoles ? surface : nil, pose: pose, lacks: lacks, poseVersion: pose < 0 ? 0 : posed?.version ?? 0
+                        placement: stand(at: copies == nil ? place : nil, isTurning: isSeen || surface.shapesItself), mesh: mesh, part: part, instances: copies,
+                        culling: surface.description.culling, drawn: surface.shapesItself ? surface : nil, pose: pose, lacks: lacks, counts: counts, poseVersion: pose < 0 ? 0 : posed?.version ?? 0
                     ),
                     box: isAnywhere ? nil : placed
                 ))
@@ -436,7 +446,7 @@ import SpriteKitShim
             let away = placed.center - view.eye, depth = surface.isBlended ? length(away) : dot(away, view.forward)
             // A place that isn't a number would leave the others unsorted.
             draws.append(Draw(
-                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, pose: pose, lacks: lacks
+                placement: stand(at: data == nil ? place : nil, isTurning: true), mesh: mesh, part: part, instances: data, drawn: surface, depth: depth.isFinite ? depth : 0, fade: fade, pose: pose, lacks: lacks, counts: counts
             ))
         }
     }
@@ -575,13 +585,13 @@ extension RealityFrame.Draw {
     /// Whether it is the other but for its place. One with instances is a run
     /// by itself.
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && fade == other.fade && mesh === other.mesh && part.isAlike(other.part) && drawn == other.drawn
+        instances == nil && other.instances == nil && fade == other.fade && mesh === other.mesh && part.isAlike(other.part) && counts == other.counts && drawn == other.drawn
     }
 }
 
 extension RealityFrame.Caster {
     fileprivate func isAlike(_ other: Self) -> Bool {
-        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && culling == other.culling && drawnHoles == other.drawnHoles
+        instances == nil && other.instances == nil && mesh === other.mesh && part.isAlike(other.part) && counts == other.counts && culling == other.culling && drawn == other.drawn
     }
 }
 
@@ -771,7 +781,7 @@ extension RealityFrame {
             if nearest < near, nearest.isFinite { projection = project(near: nearest - width * 1e-3) }
         }
         lights[lamp.light].shadow = shadows.count
-        add(Shadow(layer: shadows.count, projection: projection, offset: lamp.shadow.depthBias * width / Float(Self.shadowCover)), of: found, lamp.shadow.cullModeOverride)
+        add(Shadow(layer: shadows.count, projection: projection, view: fromLight, offset: lamp.shadow.depthBias * width / Float(Self.shadowCover)), of: found, lamp.shadow.cullModeOverride)
     }
 
     /// How many texels a spot light's map is across, all of them covered: a
@@ -809,7 +819,7 @@ extension RealityFrame {
         localLights[lamp.light].shadow = shadows.count
         add(Shadow(
             layer: place / 4, corner: SIMD2(place & 1, place >> 1 & 1) &* Self.spotShadowTexels, isQuarter: true,
-            projection: project(near: near), offset: lamp.shadow.depthBias * 2 * half / Float(Self.spotShadowTexels)
+            projection: project(near: near), view: fromLight, offset: lamp.shadow.depthBias * 2 * half / Float(Self.spotShadowTexels)
         ), of: found, lamp.shadow.cullModeOverride)
     }
 
@@ -822,12 +832,12 @@ extension RealityFrame {
             for index in casters.indices { casters[index].culling = culling }
         }
         casters.sort { a, b in
-            if (a.drawnHoles == nil) != (b.drawnHoles == nil) { return a.drawnHoles == nil }
+            if (a.drawn == nil) != (b.drawn == nil) { return a.drawn == nil }
             if a.culling != b.culling { return a.culling.rawValue < b.culling.rawValue }
             let (x, y) = (UInt(bitPattern: ObjectIdentifier(a.mesh)), UInt(bitPattern: ObjectIdentifier(b.mesh)))
             if x != y { return x < y }
             if a.part.indexOffset != b.part.indexOffset { return a.part.indexOffset < b.part.indexOffset }
-            if let holes = a.drawnHoles?.hash, let others = b.drawnHoles?.hash, holes != others { return holes < others }
+            if let own = a.drawn?.hash, let other = b.drawn?.hash, own != other { return own < other }
             return a.placement < b.placement
         }
         shadow.batches = Self.batches(of: casters.count) { casters[$0].isAlike(casters[$1]) }

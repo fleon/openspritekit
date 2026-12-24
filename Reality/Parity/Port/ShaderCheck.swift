@@ -10,11 +10,7 @@ struct ShaderCheck {
         var text: String
     }
 
-    enum Kind: String {
-        case surface = "surface shader"
-        case post = "post effect"
-        case geometry = "geometry modifier"
-    }
+    typealias Kind = SurfaceFunction.Use
 
     struct Metal: Equatable {
         var name: String
@@ -130,21 +126,17 @@ struct ShaderCheck {
         for function in functions {
             if let other = named.updateValue(function, forKey: function.name) { problems.append("\(function.place): there is a \(function.name) at \(other.place) too") }
             guard !excepted.contains(function.name) else { continue }
-            guard function.kind != .geometry else {
-                problems.append("\(function.place): \(function.name) is a geometry modifier, which there are none of off Apple")
-                continue
-            }
             guard let twin = twins[function.name] else {
                 guard isReadable else { continue }
                 problems.append("\(function.place): the \(function.kind.rawValue) \(function.name) has no twin in GLSL")
                 continue
             }
-            let kind = twin.function.isPostEffect ? Kind.post : .surface
+            let kind = twin.function.use(as: function.kind)
             if kind != function.kind { problems.append("\(function.place): \(function.name) is a \(function.kind.rawValue) in Metal and a \(kind.rawValue) in \(twin.file.name)") }
         }
         for (name, twin) in twins.sorted(by: { $0.key < $1.key }) {
             if isReadable, named[name] == nil, !excepted.contains(name) { problems.append("\(twin.file.name):\(twin.function.line): \(name) has no twin in Metal") }
-            if let problem = twin.function.problem() { problems += said(problem, name, twin.file) }
+            if let problem = twin.function.problem(as: twin.function.use(as: named[name]?.kind ?? .surface)) { problems += said(problem, name, twin.file) }
         }
         return problems
     }

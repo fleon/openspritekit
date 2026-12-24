@@ -96,7 +96,7 @@ final class GLSurfaceTextures {
             for entry in textures.entries { _ = GLImage.current(entry.texture.resource, for: entry.slot) }
         }
         for batch in frame.batches { send(frame.draws[batch.lowerBound].surface.textures) }
-        for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].holes?.textures) } }
+        for shadow in frame.shadows { for batch in shadow.batches { send(shadow.casters[batch.lowerBound].surface?.textures) } }
         bound = nil
     }
 
@@ -104,21 +104,26 @@ final class GLSurfaceTextures {
     func bind(_ surface: SurfaceDescription, for program: GLProgram, _ abilities: GLAbilities) {
         if let bound, bound.program === program, bound.textures === surface.textures { return }
         bound = (surface.textures, program)
-        for slot in program.slots {
-            let unit = Shaders.unit(of: slot), entry = surface.textures?.entries.first { $0.slot == slot }
+        func bind(_ slot: TextureSlot, to unit: Int32, readBy function: SurfaceFunction?) {
+            let entry = surface.textures?.entries.first { $0.slot == slot }
             glActiveTexture(gl(GL_TEXTURE0 + unit))
             let texture = entry.map { GLImage.current($0.texture.resource, for: slot).object } ?? fallback(slot)
             glBindTexture(gl(GL_TEXTURE_2D), texture.name)
             // The game's own shader says how, and otherwise the material does.
-            let settings = surface.function.map { $0.samplers[slot] ?? .unnamed } ?? entry?.texture.settings ?? .unnamed
+            let settings = function.map { $0.samplers[slot] ?? .unnamed } ?? entry?.texture.settings ?? .unnamed
             glBindSampler(GLuint(unit), sampler(settings, abilities).name)
         }
+        for slot in program.slots { bind(slot, to: Shaders.unit(of: slot), readBy: surface.function) }
+        for slot in program.modifierSlots { bind(slot, to: Shaders.modifierUnit(of: slot), readBy: surface.modifier) }
     }
 
     /// A sampler goes with its unit, whoever binds a texture there next.
     func unbind() {
         bound = nil
-        for slot in TextureSlot.allCases { glBindSampler(GLuint(Shaders.unit(of: slot)), 0) }
+        for slot in TextureSlot.allCases {
+            glBindSampler(GLuint(Shaders.unit(of: slot)), 0)
+            glBindSampler(GLuint(Shaders.modifierUnit(of: slot)), 0)
+        }
     }
 
     private func sampler(_ settings: SamplerSettings, _ abilities: GLAbilities) -> GLObject {

@@ -194,6 +194,50 @@ struct MaterialTests {
         #expect(gone._surface.isGone)
     }
 
+    /// As measured of Apple's: a modifier makes any surface the game's own.
+    @MainActor @Test func aModifierMakesASurfaceTheGamesOwn() throws {
+        let library = try RuntimeLibrary(["void own() { surface_set_opacity(0.5); }\nvoid cut() { discard; }\nvoid lift() {}\nvoid sway() { uniforms_time(); }"])
+        let lift = CustomMaterial.GeometryModifier(named: "lift", in: library), sway = CustomMaterial.GeometryModifier(named: "sway", in: library)
+        var plain = PhysicallyBasedMaterial()
+        plain.emissiveIntensity = 7
+        plain.emissiveColor = .init(color: .red)
+        plain.readsDepth = false
+        plain.faceCulling = .none
+        plain.blending = .transparent(opacity: 0.4)
+        var moved = try CustomMaterial(from: plain, geometryModifier: lift)._surface
+        #expect(moved.modifier?.name == "lift" && moved.function == nil && moved.isOwn && !moved.isPlain && moved.shading == .lit)
+        #expect(!moved.readsDepth && moved.culling == .none && moved.opacity == 0.4 && moved.emissive == PhysicallyBasedMaterial.EmissiveColor(color: .red).linear)
+        // Seen through it still casts, and casts whole.
+        #expect(moved.isBlended && moved.castsShadow && !moved.hasHoles && !plain._surface.castsShadow)
+        plain.opacityThreshold = 0.5
+        moved = try CustomMaterial(from: plain, geometryModifier: lift)._surface
+        #expect(moved.hasHoles && !moved.isCutOut && !moved.isGone)
+
+        let unlit = try CustomMaterial(from: UnlitMaterial(color: .red), geometryModifier: sway)
+        #expect(unlit.lightingModel == .unlit && !unlit._surface.castsShadow && unlit._surface.readsTime)
+        #expect(try !CustomMaterial(from: UnlitMaterial(color: .red), geometryModifier: lift)._surface.readsTime)
+
+        // A shader of the game's own stays, and its modifier goes with it only
+        // if it is given again.
+        let own = try CustomMaterial(surfaceShader: .init(named: "own", in: library), geometryModifier: sway, lightingModel: .lit)
+        #expect(own._surface.modifier?.name == "sway")
+        let changed = try CustomMaterial(from: own, geometryModifier: lift)._surface
+        #expect(changed.function?.name == "own" && changed.modifier?.name == "lift")
+        let still = try CustomMaterial(from: own, surfaceShader: .init(named: "cut", in: library))._surface
+        #expect(still.function?.name == "cut" && still.modifier == nil && still.hasHoles)
+    }
+
+    @Test func aModifierThereIsntThrows() throws {
+        let library = try RuntimeLibrary(["void own() {}"]), none = CustomMaterial.GeometryModifier(named: "none", in: library)
+        func thrown(_ make: () throws -> CustomMaterial) -> CustomMaterialError? {
+            do { _ = try make() } catch { return error as? CustomMaterialError }
+            return nil
+        }
+        #expect(thrown { try CustomMaterial(from: SimpleMaterial(), geometryModifier: none) } == .geometryModifierFunctionNotFound)
+        #expect(thrown { try CustomMaterial(surfaceShader: .init(named: "own", in: library), geometryModifier: none, lightingModel: .lit) } == .geometryModifierFunctionNotFound)
+        #expect(thrown { try CustomMaterial(surfaceShader: .init(named: "none", in: library), geometryModifier: none, lightingModel: .lit) } == .surfaceShaderFunctionNotFound)
+    }
+
     @MainActor @Test func anotherTextureInItsPlaceIsReadAsItIs() throws {
         let first = try LowLevelTexture(descriptor: .init(pixelFormat: .rgba8Unorm, width: 2, height: 2)), resource = try TextureResource(from: first)
         resource.replace(with: first)

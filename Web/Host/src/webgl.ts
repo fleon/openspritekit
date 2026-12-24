@@ -440,6 +440,7 @@ export function makeGL(gl: WebGL2RenderingContext, memory: Memory): GLImports {
         glUniform2f: (at: number, x: number, y: number) => gl.uniform2f(location(at), x, y),
         glUniform2i: (at: number, x: number, y: number) => gl.uniform2i(location(at), x, y),
         glUniform3f: (at: number, x: number, y: number, z: number) => gl.uniform3f(location(at), x, y, z),
+        glUniform3i: (at: number, x: number, y: number, z: number) => gl.uniform3i(location(at), x, y, z),
         glUniform4f: (at: number, x: number, y: number, z: number, w: number) => gl.uniform4f(location(at), x, y, z, w),
         glUniform4fv: (at: number, count: number, values: number) => gl.uniform4fv(location(at), memory.f32(), values >> 2, count * 4),
         glUniformBlockBinding: (program: number, index: number, binding: number) => {

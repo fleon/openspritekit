@@ -66,7 +66,7 @@ final class RuntimeLibrary: MTLLibrary, @unchecked Sendable {
 }
 
 /// A function in a GLSL file that takes nothing and returns nothing: what a
-/// material can be drawn with, or a whole picture.
+/// material can be drawn with or its vertices moved by, or a whole picture.
 public final class SurfaceFunction: Hashable, Sendable {
     public let name: String
     /// Where its file names it.
@@ -83,9 +83,10 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// Whether it may leave holes, in its shadow too.
     package let discards: Bool
     package let setsOpacity: Bool
-    /// Whether it may look otherwise a moment later, with nothing changed but
-    /// the time or the camera.
-    package let readsMoment: Bool
+    /// Whether a shadow may look otherwise a moment later, with nothing changed
+    /// but the time.
+    package let readsTime: Bool
+    let asksForInstance: Bool
 
     private init(name: String, line: Int, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
@@ -96,9 +97,8 @@ public final class SurfaceFunction: Hashable, Sendable {
         self.samplers = samplers
         discards = words.contains("discard_fragment") || words.contains("discard")
         setsOpacity = words.contains("surface_set_opacity")
-        readsMoment = !words.isDisjoint(with: [
-            "uniforms_time", "uniforms_model_to_view", "uniforms_world_to_view", "uniforms_view_to_projection", "uniforms_projection_to_view", "geometry_view_direction",
-        ])
+        readsTime = words.contains("uniforms_time")
+        asksForInstance = words.contains("geometry_instance_id")
     }
 
     public static func == (a: SurfaceFunction, b: SurfaceFunction) -> Bool { a === b }

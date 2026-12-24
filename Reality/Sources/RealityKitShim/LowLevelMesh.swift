@@ -126,6 +126,8 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
         var local: Int
         /// Whether it is a model's second instance, or a later one.
         var isRepeat = false
+        /// Which of all the instances it is of.
+        var instance = 0
         /// Where it stands in its entity. Nil for in its middle.
         var place: float4x4?
         var skin: Skin?
@@ -141,6 +143,10 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
 
     var details: [Detail] = []
     func detail(of part: Int) -> Detail? { details.isEmpty ? nil : details[part] }
+    /// Of each part, where its vertices begin and which of the mesh's instances
+    /// it is of: Apple counts a part's own vertices from 0. Empty for a
+    /// low-level one, whose vertices are counted as they are.
+    var counts: [SIMD2<Int32>] = []
     package var skin: MeshSkin?
     package let vertexBuffers: [MeshBytes]
     package let indices: MeshBytes

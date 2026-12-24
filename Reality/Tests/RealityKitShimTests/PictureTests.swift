@@ -1,5 +1,6 @@
 import Foundation
 import PlatformReality
+import PlatformServices
 import RealityKitShim
 @testable import RealityParity
 import SpriteKitShim
@@ -94,6 +95,21 @@ import Testing
                 renderer.add(.generatePlane(width: 4, depth: 4), [try CustomMaterial(surfaceShader: .init(named: "named", in: library), lightingModel: .unlit)], at: V3())
             })
             #expect(abs(picture.values[(8 * 16 + 8) * 4] - value) < 0.01, "\(source)")
+        }
+    }
+
+    /// As on Apple.
+    @Test func tellsNobodyOfAFrameByNoCamera() throws {
+        let port = try #require(Port())
+        defer { withExtendedLifetime(port) {} }
+        let renderer = try RealityRenderer(), camera = PerspectiveCamera(), told = Locked(0)
+        renderer.entities.append(camera)
+        let texture = try #require(MTLCreateSystemDefaultDevice()?.makeTexture(descriptor: .texture2DDescriptor(pixelFormat: .rgba16Float, width: 8, height: 8, mipmapped: false)))
+        let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: texture)), tell: @Sendable (RealityRenderer) -> Void = { _ in told.withLock { $0 += 1 } }
+        for (seenBy, count) in [(camera, 2), (nil, 2), (camera, 4)] as [(Entity?, Int)] {
+            renderer.activeCamera = seenBy
+            try renderer.updateAndRender(deltaTime: 0, cameraOutput: output, whenScheduled: tell, onComplete: tell)
+            #expect(told.withLock { $0 } == count)
         }
     }
 }

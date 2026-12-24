@@ -22,6 +22,8 @@ nonisolated enum Shaders {
     static let shadowUnit: Int32 = 3
     /// Past those of a surface's own.
     static let jointUnit = unit(of: .baseColor) + Int32(TextureSlot.allCases.count)
+    /// The same textures for a geometry modifier, which reads them its own way.
+    static func modifierUnit(of slot: TextureSlot) -> Int32 { jointUnit + 1 + Int32(slot.rawValue) }
 
     static let frameBinding: UInt32 = 0
     static let drawBinding: UInt32 = 1
@@ -170,6 +172,8 @@ nonisolated enum Shaders {
             t = vec4(t, 0.0) * port_bones;
             return port_direction(t - n * dot(n, t));
         }
+        // From the posed normal, and the mesh's own tangent.
+        vec3 port_across_posed(vec3 n, vec3 t) { return cross(n, port_tangent_posed(t, n)); }
 
         """
     }

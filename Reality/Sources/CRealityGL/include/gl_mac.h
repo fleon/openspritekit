@@ -200,6 +200,8 @@ typedef struct __GLsync *GLsync;
     F(void, glUniform1f, (GLint location, GLfloat v0), (location, v0)) \
     F(void, glUniform1i, (GLint location, GLint v0), (location, v0)) \
     F(void, glUniform2i, (GLint location, GLint v0, GLint v1), (location, v0, v1)) \
+    F(void, glUniform3f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2), (location, v0, v1, v2)) \
+    F(void, glUniform3i, (GLint location, GLint v0, GLint v1, GLint v2), (location, v0, v1, v2)) \
     F(void, glUniform4f, (GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3), (location, v0, v1, v2, v3)) \
     F(void, glUniform4fv, (GLint location, GLsizei count, const GLfloat *value), (location, count, value)) \
     F(void, glUniformMatrix4fv, (GLint location, GLsizei count, GLboolean transpose, const GLfloat *value), (location, count, transpose, value)) \

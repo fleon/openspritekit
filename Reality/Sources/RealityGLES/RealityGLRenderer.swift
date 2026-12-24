@@ -269,6 +269,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 glDepthMask(GLboolean(writes ? 1 : 0))
             }
             if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : draw.pose) }
+            if surface.modifier != nil { wanted.count(draw.counts, areCopies: draw.instances != nil) }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
@@ -325,8 +326,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
 
     /// Whether something is among what `drawDepth` draws of a whole frame.
     private static func isSolid(_ draw: RealityFrame.Draw) -> Bool { draw.fade < 0 && !draw.surface.isBlended && hidesAll(draw.surface) }
-    /// Whether it is all there, without holes.
-    private static func hidesAll(_ surface: SurfaceDescription) -> Bool { !surface.isCutOut && !surface.hasHoles }
+    /// Whether it is all there, without holes, and where its mesh is.
+    private static func hidesAll(_ surface: SurfaceDescription) -> Bool { !surface.isCutOut && !surface.hasHoles && surface.modifier == nil }
 
     /// How many indices `drawDepth` goes through. None if something solid
     /// ignores depth or leaves none: among those the order decides.
@@ -353,7 +354,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             let batch = frame.batches[index], draw = frame.draws[batch.lowerBound], surface = draw.surface, isInstanced = draw.instances != nil || batch.count > 1, way = draw.mesh.way(isInstanced: isInstanced, pose: draw.pose, draw.lacks)
             defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
             guard isFade ? surface.readsDepth && surface.writesDepth : Self.isSolid(draw) else { continue }
-            // Only its own shader finds its holes.
+            // Only its own shaders know where it is.
             let isWhole = Self.hidesAll(surface), wanted = try programs.program(isWhole ? .depth(way) : kind(of: surface, isFaded: false, lights, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
@@ -376,6 +377,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 surface.culling.set()
             }
             if way.joints > 0 { wanted.pose(batch.count > 1 ? -1 : draw.pose) }
+            if surface.modifier != nil { wanted.count(draw.counts, areCopies: draw.instances != nil) }
             glBindBufferRange(gl(GL_UNIFORM_BUFFER), Shaders.drawBinding, drawBuffer?.name ?? 0, GLintptr(index * stride), GLsizeiptr(DrawBlock.size))
             var instances: GLInstances?
             if let data = draw.instances {
@@ -392,6 +394,9 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         static let size = 176
     }
 
+    /// Apple's depths go from 1 at the near plane to 0 at the far one.
+    static let reversed = float4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -0.5, 0), SIMD4(0, 0, 0.5, 1))
+
     /// Sends what the shaders read, and answers how far apart the draws'
     /// blocks are.
     private func send(_ frame: RealityFrame, needsLayer: Bool) -> Int {
@@ -399,8 +404,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         // Upside down, so that the first row is the picture's top, as Metal's
         // is.
         let flip = float4x4(diagonal: SIMD4(1, -1, 1, 1)) * frame.viewProjection
-        // Apple's goes from 1 at the near plane to 0 at the far one.
-        let projection = float4x4(SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, -0.5, 0), SIMD4(0, 0, 0.5, 1)) * frame.projection
+        let projection = Self.reversed * frame.projection
         for matrix in [flip, frame.view, projection, projection.inverse] { head += [matrix.columns.0, matrix.columns.1, matrix.columns.2, matrix.columns.3] }
         head.append(SIMD4(frame.cameraPosition, frame.time))
         let lights = frame.lights.prefix(Shaders.maximumLights)
@@ -426,9 +430,9 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let alignment = abilities.uniformAlignment
         let stride = (DrawBlock.size + alignment - 1) / alignment * alignment
         // A block a run: first those of what is drawn, then of the casters
-        // whose own shaders find their holes, in order.
-        let holed = frame.shadows.flatMap { shadow in shadow.batches.filter { shadow.casters[$0.lowerBound].holes != nil }.map { shadow.casters[$0] } }
-        let size = stride * (frame.batches.count + holed.count)
+        // whose own shaders shape them, in order.
+        let shaped = frame.shadows.flatMap { shadow in shadow.batches.filter { shadow.casters[$0.lowerBound].surface != nil }.map { shadow.casters[$0] } }
+        let size = stride * (frame.batches.count + shaped.count)
         if drawBytes.count < size { drawBytes = [UInt8](repeating: 0, count: size) }
         guard size > 0 else { return stride }
         sendPlaces(of: frame)
@@ -450,8 +454,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                 let draw = frame.draws[batch.lowerBound]
                 write(batch.count > 1 ? .origin : frame.placements[draw.placement], draw.surface, part: draw.fade < 0 ? 1 : frame.fades[draw.fade].opacity, at: index)
             }
-            for (index, batch) in holed.enumerated() {
-                guard let caster = batch.first, let surface = caster.holes else { continue }
+            for (index, batch) in shaped.enumerated() {
+                guard let caster = batch.first, let surface = caster.surface else { continue }
                 write(batch.count > 1 ? .origin : frame.placements[caster.placement], surface, at: frame.batches.count + index)
             }
             glBindBuffer(gl(GL_UNIFORM_BUFFER), drawBuffer?.name ?? 0)
