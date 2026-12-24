@@ -746,9 +746,12 @@ with its `scale` for half the height, and goes straight ahead.
 - **Depth is reversed** in `screen_position().z`: 1 at the near plane.
 - **Mirrored models** aren't turned back: a negative scale shows a model's
   insides, as it does the port's.
-- **The camera's scale** changes nothing. Setting `activeCamera` to nil, or to
-  an entity with no camera, keeps the last one, and a camera that isn't in the
-  renderer's `entities`, or is disabled, leaves the texture as it was.
+- **The camera's scale** changes nothing.
+- **With no camera nothing is drawn**, not even the background: the texture stays
+  as it was while `activeCamera` is nil, has no camera, is disabled or isn't in
+  the renderer's `entities`. Animations go on. When it is nil Apple's renderer
+  also never calls `onComplete` or runs `actionsAfterRender`: a queue that waits
+  for them waits for good.
 - **Part of a texture:** with a viewport smaller than the texture, the rest is
   cleared, even over `.outputTexture()`: to an alpha of 0 with tone mapping on
   and of 1 with it off.

@@ -136,7 +136,8 @@ public final class SurfaceFunction: Hashable, Sendable {
             while isGrowing {
                 isGrowing = false
                 for (index, other) in parts.enumerated() where !isIn[index] {
-                    guard let called = other.name, words.contains(called) else { continue }
+                    // One that a macro names can be called anything.
+                    guard let called = other.name, words.contains(called) || macros.contains(where: { $0.name == called }) else { continue }
                     isIn[index] = true
                     isGrowing = true
                     words.formUnion(other.words)
@@ -227,7 +228,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                         skipped = 1
                     }
                     open.directives.append((line, token.range, !branches.isEmpty))
-                    if let name = SurfaceFunction.macro(line) { open.macros.append((name, Set(words))) } else { open.words.formUnion(words) }
+                    if let name = SurfaceFunction.macro(line) { open.macros.append((name, Set(words))) }
                     switch words.first {
                     case "if", "ifdef", "ifndef":
                         branches.append((depth, head, isBody, open.name, open.isSurface))

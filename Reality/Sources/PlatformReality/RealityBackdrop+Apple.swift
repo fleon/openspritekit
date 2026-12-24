@@ -31,8 +31,6 @@ public final class RealityBackdrop {
     private var picture = PictureView()
     private weak var view: SKView?
     private var link: CADisplayLink?
-    /// Kept while the renderer has none, as it does itself.
-    private weak var lastCamera: Entity?
     private var last: CFTimeInterval?
     /// The time the renderer hasn't been told of yet.
     private var owed: TimeInterval = 0
@@ -143,16 +141,13 @@ public final class RealityBackdrop {
 
     /// False with nothing to see it by, which leaves the picture as it is.
     private func draw(_ elapsed: TimeInterval, over screen: CGSize) throws -> Bool {
-        let painter = try Painter.shared.get(), active = renderer.activeCamera
-        if let active, active.isCamera { lastCamera = active }
+        let painter = try Painter.shared.get()
         // By none, Apple's never says that it is done. By one that is disabled
         // or elsewhere it does, and has drawn nothing.
-        guard let camera = lastCamera, camera.isCamera, camera.isEnabledInHierarchy, let scene = camera.scene, scene === renderer.entities.first?.scene else {
+        guard let camera = renderer.activeCamera, camera.isCamera, camera.isEnabledInHierarchy, let scene = camera.scene, scene === renderer.entities.first?.scene else {
             try renderer.update(elapsed)
             return false
         }
-        if active !== camera { renderer.activeCamera = camera }
-        defer { if active !== camera { renderer.activeCamera = active } }
         if picture.metal.device == nil { picture.metal.device = painter.device }
         let scale = min(max(renderScale, 0.25), 1)
         let output = try output(painter.device, width: max(Int(screen.width * scale), 1), height: max(Int(screen.height * scale), 1))

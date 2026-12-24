@@ -85,6 +85,9 @@ import Testing
         #expect(try problems("float post_sharpness() { return 1.0; }\nvoid brick() { surface_set_roughness(post_sharpness()); }\n" + glass + grade) == [])
         // Nor does a macro make one of all that is in its file.
         #expect(try problems("#define OUT(c) post_set_color(c)\n" + brick + glass + "void grade() { OUT(texture(post_picture, post_uv()).rgb); }\n") == [])
+        #expect(try problems("#ifndef OUT\n#define OUT(c) post_set_color(c)\n#endif\n" + brick + glass + "void grade() { OUT(texture(post_picture, post_uv()).rgb); }\n#undef OUT\n") == [])
+        // One a macro names is there, whatever it comes to be called.
+        #expect(try problems("#define MAKE(n) float n(float x)\nMAKE(hash) { return fract(x * 7.0); }\nvoid brick() { surface_set_roughness(hash(2.0)); }\n" + glass + grade) == [])
         // By the file's own line.
         let broken = try problems(brick + "void glass() {\n    surface_set_opacity(nothing);\n}\n" + grade)
         #expect(!broken.isEmpty && broken.allSatisfy { $0.hasPrefix("a.glsl:3: ") && $0.hasSuffix("(in glass)") }, "\(broken)")
