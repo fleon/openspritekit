@@ -169,6 +169,13 @@ import SpriteKitShim
             reality.sun(from: V3(3, 6, 2), lux: 1000, shadow: .init(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
             reality.sun(from: V3(-3, 6, 1), lux: 700, shadow: .init(shadowProjection: .fixed(zNear: 0.1, zFar: 30, orthographicScale: 14), depthBias: 1))
             let second = reality.entities[reality.entities.count - 1]
+            for x in [Float(-2), 2] {
+                let spot = SpotLight()
+                spot.light = SpotLightComponent(intensity: 20000, innerAngleInDegrees: 60, outerAngleInDegrees: 100, attenuationRadius: 20)
+                spot.look(at: V3(x, 0, 0), from: V3(x * 1.4, 6, 1), relativeTo: nil)
+                spot.shadow = .init()
+                reality.entities.append(spot)
+            }
             reality.add(.generatePlane(width: 14, depth: 12), [surface(color(1, 1, 1), roughness: 1)])
             let ball = MeshResource.generateSphere(radius: 0.4), box = MeshResource.generateBox(size: 0.5), clay = surface(color(0.8, 0.5, 0.3), roughness: 0.8)
             // Each a run of alike ones, so that some of a run move.

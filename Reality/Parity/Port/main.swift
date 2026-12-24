@@ -49,7 +49,7 @@ import Foundation
 
 /// Whether what a scene made goes with it, and is made again in a new context.
 @MainActor func isKeptClean(_ port: Port) throws -> Bool {
-    let left = try port.leftBehind(.instances) + port.leftBehind(.posed), outlives = try port.outlivesContext(.instances) && port.outlivesContext(.posed)
+    let left = try port.leftBehind(.instances) + port.leftBehind(.posed) + port.leftBehind(.spotShadows), outlives = try port.outlivesContext(.instances) && port.outlivesContext(.posed) && port.outlivesContext(.spotShadows)
     print("\(left == 0 ? "alike    " : "DIFFERENT") once a scene has gone: \(left) buffers and textures left")
     print("\(outlives ? "alike    " : "DIFFERENT") in the next context")
     return left == 0 && outlives

@@ -783,9 +783,10 @@ extension RealityFrame {
         guard far.isInfinite || view.mayShow([near, far].flatMap { z in [-1, 1].flatMap { x in [-1, 1].map { y in lamp.place.transform(point: SIMD3(x * half * z, y * half * z, -z)) } } }) else { return }
         let found = found(in: Frustum(projection))
         if case .automatic = lamp.shadow.zNear {
-            // The further the near plane, the finer the depths.
+            // The further the near plane, the finer the depths. In steps, for
+            // what stands still to stay in the map while something moves.
             let nearest = found.reduce(Float.infinity) { nearest, candidate in candidate.box.map { min(nearest, -$0.transformed(by: fromLight).max.z) } ?? 0 }
-            near = max(near, min(nearest * 0.99, far * 0.5))
+            near = max(near, exp2(log2(min(nearest * 0.99, far * 0.5, 1e6)).rounded(.down)))
         }
         // Four in a layer, after the directional lights'.
         let place = shadows.last.map { last in last.isQuarter ? last.layer * 4 + last.corner.x / Self.spotShadowTexels + last.corner.y / Self.spotShadowTexels * 2 + 1 : (last.layer + 1) * 4 } ?? 0

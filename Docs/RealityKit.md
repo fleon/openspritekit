@@ -31,8 +31,8 @@ public SDK interfaces and headers, published papers, and those measurements.
 | `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
 | `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | Picking | AR, anchors, `ARView`, `RealityView` |
 | `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers | Reality Composer files, USD loading |
-| `LowLevelTexture`, `TextureResource` | `PointLightComponent`, `SpotLightComponent` | Shader graph materials |
-| `DirectionalLightComponent` and `Shadow` (`.fixed` and `.automatic`) | `EnvironmentResource` | Spatial audio, video |
+| `LowLevelTexture`, `TextureResource` | `EnvironmentResource` | Shader graph materials |
+| `DirectionalLightComponent`, `PointLightComponent`, `SpotLightComponent` and their `Shadow`s | | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
 | `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
 | `SampledAnimation`, `FromToByAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `move(to:relativeTo:duration:timingFunction:)`, `AnimationEvents` | | |
@@ -308,10 +308,15 @@ The port scales every light by 1 / 683 (lumens a watt) and computes:
   (`Sources/RealityGLES/LightTables.swift`), measured by
   `Parity/Probes/light.swift` and `tables.py`. With it the model is within 2%
   at 98% of the pixels of 456 materials and angles.
-- **Point lights:** intensity / 4π / d², times (1 − (d/r)⁴)² for an
-  attenuation radius *r*, and nothing beyond it. That is at the default
-  `attenuationFalloffExponent` of 2; others are measured with the slice that
-  adds point lights.
+- **Point lights:** intensity / 4π / dᵉ, times (1 − (d/r)⁴)² for an
+  attenuation radius *r*, and nothing beyond it. *e* is the
+  `attenuationFalloffExponent`, 2 unless set and never less than 0; *d* is at
+  least a centimetre, and an infinite *r* never ends. A radius or an intensity
+  of 0 or less gives no light. The entity's scale changes nothing.
+- **Spot lights:** intensity / π with the same falloff, whatever their angles,
+  times t² for how far a direction is into the cone: t goes from 0 at half the
+  outer angle to 1 at half the inner one, by the cosine. An outer angle that
+  isn't larger than the inner one, or is 360 or more, gives no light.
 
 With specular 0 unless it says otherwise (a material's default is 0.5):
 
@@ -326,6 +331,15 @@ With specular 0 unless it says otherwise (a material's default is 0.5):
 There is no ambient light without an environment. Directional lights add up:
 Apple's more than 32 of them, the port's the first 32. A light shines square to
 its own x and y, which under an unevenly scaled parent isn't along its z.
+
+Of point and spot lights Apple's draws any number, and the port the 255
+brightest from the eye of those that reach into view. A pixel goes only through
+those near it: the CPU lays the picture out in up to 1,024 squares and notes in
+a uniform block which lights may reach what each one shows, whatever is drawn
+there, so nothing is worked out for each entity. As soon as a scene has one, in
+view or not, everything lit is drawn with programs that look for them, so that
+none has to be built as one comes into view; a scene without any keeps the
+programs it had, to the letter.
 
 ### Order
 
@@ -450,9 +464,22 @@ All measured through `DirectionalLightComponent.Shadow`:
   with no material don't. The sides that cast are the ones drawn, unless
   `cullMode` says otherwise for all. `DynamicLightShadowComponent` holds for
   its entity and not for its children.
-- **Eight lights** have shadows, the first in the scene's order. The others
-  shine through everything.
-- **`DirectionalLight().shadow`** is never nil, but casts none until it is set.
+- **Eight lights** have shadows: directional ones first, then spot lights, each
+  in the scene's order. A spot light counts even if it is out of view. The
+  others shine through everything. Point lights have none.
+- **`DirectionalLight().shadow`** is never nil, but casts none until it is set;
+  nor is a `SpotLight`'s.
+
+A spot light's (`SpotLightComponent.Shadow`) has the same filter and the same
+bias, by the size of a texel as far off as the surface is:
+
+- **The map** is 512 texels across and covers the outer cone, 2.3% wider. Four
+  share a layer here.
+- **`zNear` and `zFar`** are a centimetre and the attenuation radius if they are
+  `.automatic`. What is nearer or farther casts nothing. A `zNear` of 0 or less
+  means no shadows.
+- **One that ends before what the camera sees begins** isn't used at all: a light
+  whose `zFar` falls short of the camera's view shines through everything.
 
 ### Instances
 
@@ -775,6 +802,30 @@ And at 1120 × 503:
 - **Past 500,000 triangles in view,** here with 200 of 3,000, the frame is drawn
   another way (above) and jumps by some 4 ms.
 
+Point and spot lights beside a sun, on bare ground that fills the view, so that
+each pixel is lit once (`on-device.sh <serial> lights`):
+
+| Local lights | 1600 × 720 | 1120 × 503 |
+|---|---|---|
+| None | 8.3, then 11.4 ms | 4.2, then 5.8 |
+| 1 over all of it | 15.1, then 20.8 | 7.8, then 10.8 |
+| 2 | 19.2, then 26.5 | 9.9, then 13.6 |
+| 4 | 26.2, then 36.1 | 13.5, then 18.6 |
+| 8 | 39.5, then 54.4 | 20.3, then 28.0 |
+| 16 small ones, three or four over any one place | 26.4, then 36.4 | 13.6, then 18.7 |
+| 200 such | 29.6, then 40.8 | 15.4, then 21.2 |
+
+- **It counts how many reach a pixel, not how many there are:** each costs 3.5 ms
+  over the whole of a 1600 × 720 picture, much as a sun does, and the first 3 ms
+  more. 200 small ones cost what 16 larger ones do. Keep the
+  `attenuationRadius` short.
+- **Small triangles make lights dearer,** as they do all shading: with 1,000
+  models of 500 triangles in view one light over all of them takes 29 ms at
+  1600 × 720 where bare ground takes 7.
+- **The CPU** takes 1 to 2 ms for 200 of them, whatever is in the scene.
+- **A spot light's shadow** took 10 to 16 ms more with those models, more than
+  half of it the CPU's, which goes through all that casts.
+
 What the design already leans on:
 
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
@@ -830,12 +881,15 @@ Each step draws something, and has its parity scenes and its tests:
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
 9. Skeletons, clips and blending. *Built.*
-10. Point and spot lights, picking, the rest of the subset. *Perspective,
-    transparency, opacity and moves are built.*
+10. Point and spot lights, picking, the rest of the subset. *All but picking,
+    geometry modifiers and image-based light are built.*
 11. `PlatformReality` and the shader pair checker.
 
 ## Not matched
 
+- **Local lights:** past 255 that reach into view the faintest are left out, and
+  Apple's has no such end. Not there at all is what came with version 27:
+  `ProjectiveTexture`, a spot light's size and its shadow's quality.
 - **`MeshResource.contents`** can't be read back, nor its contents be replaced.
 - **From joints to none:** an entity whose mesh had a skeleton and is given one
   without goes on showing the old mesh on Apple. A second change of mesh to
