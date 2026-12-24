@@ -20,6 +20,14 @@ import Testing
         #expect(try #require(Port()).misplaced(.shapes) == 0)
     }
 
+    @Test func aSceneThatHasGoneLeavesNothing() throws {
+        #expect(try #require(Port()).leftBehind(.instances) == 0)
+    }
+
+    @Test func aSceneOutlivesItsContext() throws {
+        #expect(try #require(Port()).outlivesContext(.instances))
+    }
+
     /// A game's shader that doesn't compile stands out, and takes nothing else
     /// with it.
     @Test func aBrokenShaderIsMagenta() throws {

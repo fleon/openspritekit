@@ -43,6 +43,8 @@ import SpriteKitShim
 
     private func start() {
         renderer.register()
+        // Another port's context, if there was one, isn't this one.
+        renderer.contextWillGo()
         MetalExecution.executor = Device.shared
     }
 

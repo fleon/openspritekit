@@ -699,13 +699,12 @@ public final class SceneRenderer: FrameRenderer, MetalCommandExecutor {
         let screenWidth = Int(frame.size.width)
         let screenHeight = Int(frame.size.height)
         let backdrop = backdrop
+        SKView.backdropDevice?.sweep()
         if let backdrop {
             let scale = min(max(renderScale, 0.25), 1)
             let pixels = SurfaceGeometry.pixels(of: CGSize(width: screenWidth, height: screenHeight), scale: scale)
             backdrop.render(width: Int(pixels.width), height: Int(pixels.height), elapsed: frame.delta / max(slowdown, 1))
             state.forgetBindings()
-        } else {
-            SKView.backdropDevice?.sweep()
         }
 
         let projection = viewport.projection

@@ -26,7 +26,7 @@ import Foundation
 /// What draws backdrops, and keeps things of its own in the context whether or
 /// not a view shows one.
 @MainActor public protocol SKViewBackdropDevice: AnyObject {
-    /// Between frames, in each that has no backdrop: frees what nothing holds
+    /// As each frame begins, with a backdrop or not: frees what nothing holds
     /// any more.
     func sweep()
 
