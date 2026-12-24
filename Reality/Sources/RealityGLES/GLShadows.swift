@@ -61,8 +61,8 @@ final class GLShadows {
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
     /// `prepare` readies one with holes, of which `block` is the uniforms, and
-    /// `budget` is `GLMesh.bindOutline`'s.
-    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, budget: inout Int, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
+    /// `joining` is `GLMesh.bindOutline`'s.
+    func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
         for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
         var block = frame.batches.count
@@ -92,13 +92,13 @@ final class GLShadows {
                 now.isKept = now.ages.map { $0 >= Drawn.settled }
                 let still = if let stillMaps, !stillMaps.texture.isLost { stillMaps } else { try GLDepthLayers(count: count) }
                 stillMaps = still
-                try draw(pass, now.isKept, into: still.layers[index], &budget)
+                try draw(pass, now.isKept, into: still.layers[index], &joining)
             }
             if now.isKept.isEmpty {
-                try draw(pass, nil, into: maps.layers[index], &budget)
+                try draw(pass, nil, into: maps.layers[index], &joining)
             } else if let stillMaps {
                 stillMaps.copy(index, to: maps)
-                try draw(pass, now.isKept.map { !$0 }, into: maps.layers[index], isOver: true, &budget)
+                try draw(pass, now.isKept.map { !$0 }, into: maps.layers[index], isOver: true, &joining)
             }
             drawn[index] = now
         }
@@ -116,7 +116,7 @@ final class GLShadows {
 
     /// Draws all the casters or the `chosen`, over what the layer holds with
     /// `isOver`.
-    private func draw(_ pass: Pass, _ chosen: [Bool]?, into layer: GLObject, isOver: Bool = false, _ budget: inout Int) throws {
+    private func draw(_ pass: Pass, _ chosen: [Bool]?, into layer: GLObject, isOver: Bool = false, _ joining: inout GLMesh.Joining) throws {
         let texels = RealityFrame.shadowTexels, cover = RealityFrame.shadowCover, shadow = pass.shadow, frame = pass.frame
         glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
         if !isOver { glClear(GLbitfield(GL_DEPTH_BUFFER_BIT)) }
@@ -153,7 +153,7 @@ final class GLShadows {
                 mesh = caster.mesh
                 wasInstanced = isInstanced
                 wasWhole = isWhole
-                bound = isWhole ? GLMesh.bindOutline(of: caster.mesh, isInstanced: isInstanced, budget: &budget) : GLMesh.bind(caster.mesh, isInstanced: isInstanced)
+                bound = isWhole ? GLMesh.bindOutline(of: caster.mesh, isInstanced: isInstanced, &joining) : GLMesh.bind(caster.mesh, isInstanced: isInstanced)
             }
             if caster.culling != culling {
                 culling = caster.culling

@@ -12,6 +12,9 @@ import Testing
         ("in half4 c, out half2x2 m", "in mediump vec4 c, out mediump mat2 m"),
         ("highp half3 a; mediump half b;", "highp half3 a; mediump half b;"),
         ("highp\nhalf3 a;\nhalf b;", "highp\nhalf3 a;\nmediump float b;"),
+        ("highp /* big */ half3 x;", "highp /* big */ half3 x;"),
+        ("x = 1.0; // stays highp\nhalf y;", "x = 1.0; // stays highp\nmediump float y;"),
+        ("// half a metre\nhalf /* a */ x; /**/ half y;", "// half a metre\nmediump float /* a */ x; /**/ mediump float y;"),
         ("#define tone(x) \\\n  half3 y = x;\nhalf b;", "#define tone(x) \\\n  half3 y = x;\nmediump float b;"),
         ("#define tone half3 (1.0)", "#define tone half3 (1.0)"),
         ("behalf of; half_way there; x * half;", "behalf of; half_way there; x * half;"),
@@ -22,7 +25,9 @@ import Testing
 
     @Test func aHalfOfTheGamesOwnIsLeftAlone() {
         #expect(Shaders.halved("#define half highp float\nhalf x; half2 y;") == "#define half highp float\nhalf x; mediump vec2 y;")
-        #expect(Shaders.halved("#define MP mediump\nMP half3 x;") == "#define MP mediump\nMP half3 x;")
+        for define in ["#define MP mediump", "#define MP mediump // phones", "#define MP mediump /* phones\n too */", "# define MP \\\n mediump"] {
+            #expect(Shaders.halved(define + "\nMP half3 x;\nhalf y;") == define + "\nMP half3 x;\nmediump float y;")
+        }
     }
 
     /// Two triangles of a square that share no vertex, and a vertex none uses.

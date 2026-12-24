@@ -563,7 +563,7 @@ everything takes three times as long.
 - **Four samples** cost 1 to 3 ms with up to 200,000 triangles, 5 with 400,000
   and 16 with 1.6 million, where they no longer fit in tile memory: past
   500,000 triangles in view they are kept in renderbuffers, for 5 ms more at
-  1600 × 720.
+  1600 × 720. What `drawsDepthFirst` draws first counts too.
 - **A shadow** adds 9 to 13 ms at 1600 × 720: its filter takes nine looks a
   pixel. While nothing in it moves its map isn't drawn again, which saves 1 to
   3 ms.
@@ -629,8 +629,9 @@ What the design already leans on:
   for each light with a shadow.
 - Where only depth is wanted, a mesh's places are joined, whatever normals and
   colours keep them apart, and nothing else of it is read (`GLOutline`). That is
-  made once the mesh has stayed as it is for eight such passes, a few to a
-  frame, and holds a second copy of its indices and 12 bytes a place.
+  begun once the mesh has stayed as it is for eight frames, and twice as long
+  each time it changed after all. It goes through 40,000 indices a frame, and
+  then holds a second copy of them and 12 bytes a place.
 
 Where a rich scene's time goes, measured on one of 1.5 million triangles at
 1120 × 700, twice as many as it has pixels, with the sun still:

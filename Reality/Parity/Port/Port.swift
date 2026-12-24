@@ -176,14 +176,20 @@ import SpriteKitShim
             for i in 0..<32 { balls.append(reality.add(ball, [clay], at: V3(Float(i % 8) * 1.2 - 4, 0.5, Float(i / 8) * 1.6 - 3))) }
             for i in 0..<6 { boxes.append(reality.add(box, [clay], at: V3(Float(i) * 1.6 - 3.2, 1.5, -2.2))) }
             let copies = try LowLevelInstanceData(instanceCount: 3)
-            reality.add(box, [clay], at: V3(0, 2, 2)).components.set(try MeshInstancesComponent(mesh: box, instances: copies))
+            // Only a shader of the game's draws copies.
+            let library = try MTLCreateSystemDefaultDevice()?.makeLibrary(source: "void copy() { surface_set_base_color(vec3(0.5)); }", options: nil)
+            let own = try library.map { try CustomMaterial(surfaceShader: .init(named: "copy", in: $0), lightingModel: .lit) }
+            reality.add(box, [own ?? clay], at: V3(0, 2, 2)).components.set(try MeshInstancesComponent(mesh: box, instances: copies))
+            let isLate = frame != nil
             func step(_ frame: Int) {
                 // One moves all along, one stops, one sets off, one goes and
                 // comes back, and one is there late. So is a light, for a
                 // while, and copies move for a few frames.
                 second.isEnabled = (14..<34).contains(frame)
-                copies.withMutableTransforms { places in
-                    for i in 0..<3 { places[i] = Transform(translation: V3(Float(i) * 1.5 - 1.5, 0, Float(max(8, min(frame, 13))) * 0.05)).matrix }
+                if frame == 0 || (8...13).contains(frame) || isLate {
+                    copies.withMutableTransforms { places in
+                        for i in 0..<3 { places[i] = Transform(translation: V3(Float(i) * 1.5 - 1.5, 0, Float(max(8, min(frame, 13))) * 0.05)).matrix }
+                    }
                 }
                 boxes[0].position.z = Float(frame) * 0.05
                 boxes[1].position.z = Float(min(frame, 12)) * 0.1

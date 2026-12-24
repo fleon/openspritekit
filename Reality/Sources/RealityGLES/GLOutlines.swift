@@ -48,8 +48,9 @@ final class GLOutline {
     /// The index buffer's bytes, with them for vertices.
     private(set) var indices: [UInt8] = []
 
-    private let mesh: LowLevelMesh
-    private let buffer: MeshBytes, first: Int, stride: Int
+    // Not the mesh, which holds this.
+    private let vertices: MeshBytes, first: Int, stride: Int
+    private let from: MeshBytes, count: Int, isShort: Bool
     private var renamed: [UInt32]
     /// Which place is where, by its numbers' hash: open addressing, at most
     /// half full.
@@ -61,17 +62,17 @@ final class GLOutline {
     init?(_ mesh: LowLevelMesh) {
         let descriptor = mesh.descriptor
         guard let position = descriptor.vertexAttributes.first(where: { $0.semantic == .position }), position.format == .float3 else { return nil }
-        let layout = descriptor.vertexLayouts[position.layoutIndex], count = descriptor.vertexCapacity
-        self.mesh = mesh
-        buffer = mesh.vertexBuffers[layout.bufferIndex]
+        let layout = descriptor.vertexLayouts[position.layoutIndex], corners = descriptor.vertexCapacity
+        vertices = mesh.vertexBuffers[layout.bufferIndex]
         first = layout.bufferOffset + position.offset
         stride = layout.bufferStride
-        guard count > 0, stride > 0, first + (count - 1) * stride + 12 <= buffer.bytes.count else { return nil }
-        renamed = [UInt32](repeating: Self.none, count: count)
+        (from, self.count, isShort) = (mesh.indices, descriptor.indexCapacity, descriptor.indexType == .uint16)
+        guard corners > 0, stride > 0, first + (corners - 1) * stride + 12 <= vertices.bytes.count else { return nil }
+        renamed = [UInt32](repeating: Self.none, count: corners)
         var size = 16
-        while size < count * 2 { size *= 2 }
+        while size < corners * 2 { size *= 2 }
         table = [UInt32](repeating: Self.none, count: size)
-        indices.reserveCapacity(mesh.indices.bytes.count)
+        indices.reserveCapacity(from.count)
     }
 
     enum Progress { case unfinished, finished, useless }
@@ -79,18 +80,18 @@ final class GLOutline {
     /// Goes through as many more indices as `budget` has. It is of no use if
     /// an index is past the vertices, or the mesh is as good as it is.
     mutating func go(on budget: inout Int) -> Progress {
-        let descriptor = mesh.descriptor, end = min(descriptor.indexCapacity, done + max(0, budget))
+        let end = min(count, done + max(0, budget))
         budget -= end - done
-        guard descriptor.indexType == .uint16 ? rename(to: end, UInt16.self) : rename(to: end, UInt32.self) else { return .useless }
+        guard isShort ? rename(to: end, UInt16.self) : rename(to: end, UInt32.self) else { return .useless }
         done = end
-        guard done == descriptor.indexCapacity else { return .unfinished }
+        guard done == count else { return .unfinished }
         // Positions by themselves already, with little to join.
         return stride <= 16 && places.count / 3 * 10 > used * 9 ? .useless : .finished
     }
 
     private mutating func rename<Index: FixedWidthInteger>(to end: Int, _: Index.Type) -> Bool {
         guard end > done else { return true }
-        let from = mesh.indices.bytes.bindMemory(to: Index.self)
+        let from = from.bytes.bindMemory(to: Index.self)
         var bytes = [Index]()
         bytes.reserveCapacity(end - done)
         for i in done..<end {
@@ -105,7 +106,7 @@ final class GLOutline {
     private mutating func name(_ vertex: Int) -> UInt32 {
         if renamed[vertex] != Self.none { return renamed[vertex] }
         used += 1
-        let bytes = buffer.bytes, at = first + vertex * stride
+        let bytes = vertices.bytes, at = first + vertex * stride
         let x = bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self), y = bytes.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self), z = bytes.loadUnaligned(fromByteOffset: at + 8, as: UInt32.self)
         var hash = x &* 0x9E37_79B1 ^ y &* 0x85EB_CA77 ^ z &* 0xC2B2_AE3D
         hash ^= hash >> 15

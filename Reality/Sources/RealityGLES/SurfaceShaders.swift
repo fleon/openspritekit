@@ -204,45 +204,87 @@ nonisolated extension Shaders {
     static func halved(_ source: String) -> String {
         guard source.contains("half") else { return source }
         var types = ["half": "float", "half2": "vec2", "half3": "vec3", "half4": "vec4", "half2x2": "mat2", "half3x3": "mat3", "half4x4": "mat4"]
-        var precisions: Set = ["highp", "mediump", "lowp"], isOver = false, last = ""
+        var precisions: Set = ["highp", "mediump", "lowp"]
         func isWord(_ byte: UInt8) -> Bool { byte == UInt8(ascii: "_") || (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte) }
-        func isBlank(_ byte: UInt8) -> Bool { byte == 32 || byte == 9 || byte == 13 }
-        let lines = source.split(separator: "\n", omittingEmptySubsequences: false).map { line in
-            let isDirective = isOver || line.utf8.first { !isBlank($0) } == UInt8(ascii: "#")
-            isOver = isDirective && line.utf8.last { $0 != 13 } == UInt8(ascii: "\\")
-            return (text: line, isDirective: isDirective)
-        }
-        for line in lines where line.isDirective {
-            let words = line.text.split { !($0 == "_" || $0.isLetter || $0.isNumber) }
-            guard words.count > 1, words[0] == "define" else { continue }
-            types[String(words[1])] = nil
-            if words.count > 2, precisions.contains(String(words[words.count - 1])) { precisions.insert(String(words[1])) }
-        }
-        return lines.map { line -> String in
-            guard !line.isDirective else { return String(line.text) }
-            let bytes = Array(line.text.utf8)
-            var text: [UInt8] = [], at = 0
-            while at < bytes.count {
+        func isBlank(_ byte: UInt8) -> Bool { byte == 32 || (9...13).contains(byte) }
+        let bytes = Array(source.utf8), bare = bare(bytes)
+
+        /// The words of a run, and whether each stands right before another.
+        func words(in range: Range<Int>) -> [(place: Range<Int>, text: String, isBeforeWord: Bool, isAfterMark: Bool)] {
+            var words: [(place: Range<Int>, text: String, isBeforeWord: Bool, isAfterMark: Bool)] = [], at = range.lowerBound, isAfterMark = true
+            while at < range.upperBound {
                 let start = at
-                while at < bytes.count, isWord(bytes[at]) { at += 1 }
+                while at < range.upperBound, isWord(bare[at]) { at += 1 }
                 guard at > start else {
-                    text.append(bytes[at])
+                    if !isBlank(bare[at]) { isAfterMark = true }
                     at += 1
                     continue
                 }
                 var next = at
-                while next < bytes.count, isBlank(bytes[next]) { next += 1 }
-                let word = String(decoding: bytes[start..<at], as: UTF8.self)
-                // A declaration has a name after it, and a value a bracket.
-                if next > at, next < bytes.count, isWord(bytes[next]), !precisions.contains(last), let type = types[word] {
-                    text += Array("mediump \(type)".utf8)
-                } else {
-                    text += bytes[start..<at]
-                }
-                last = word
+                while next < range.upperBound, isBlank(bare[next]) { next += 1 }
+                words.append((start..<at, String(decoding: bare[start..<at], as: UTF8.self), next > at && next < range.upperBound && isWord(bare[next]), isAfterMark))
+                isAfterMark = false
             }
-            return String(decoding: text, as: UTF8.self)
-        }.joined(separator: "\n")
+            return words
+        }
+
+        // Directives, and what lies between them.
+        var code: [Range<Int>] = [], start = 0, line = 0
+        while line < bare.count {
+            let end = bare[line...].firstIndex(of: 10) ?? bare.count
+            if bare[line..<end].first(where: { !isBlank($0) }) == UInt8(ascii: "#") {
+                code.append(start..<line)
+                start = end
+                let words = words(in: line..<end)
+                if words.count > 1, words[0].text == "define" {
+                    types[words[1].text] = nil
+                    if words.count > 2, precisions.contains(words[words.count - 1].text) { precisions.insert(words[1].text) }
+                }
+            }
+            line = end + 1
+        }
+        code.append(start..<bare.count)
+
+        var text: [UInt8] = [], done = 0
+        for range in code {
+            var last = ""
+            for word in words(in: range) {
+                // A declaration has a name after it, and a value a bracket.
+                if word.isBeforeWord, word.isAfterMark || !precisions.contains(last), let type = types[word.text] {
+                    text += bytes[done..<word.place.lowerBound] + Array("mediump \(type)".utf8)
+                    done = word.place.upperBound
+                }
+                last = word.text
+            }
+        }
+        return String(decoding: text + bytes[done...], as: UTF8.self)
+    }
+
+    /// A shader's text with blanks for its comments and for where a line goes
+    /// on in the next.
+    private static func bare(_ bytes: [UInt8]) -> [UInt8] {
+        var bare = bytes, at = 0
+        func blank(_ range: Range<Int>) { for i in range where bare[i] != 10 { bare[i] = 32 } }
+        for i in bytes.indices where bytes[i] == UInt8(ascii: "\\") {
+            let end = bytes[(i + 1)...].first == 13 ? i + 2 : i + 1
+            if end < bytes.count, bytes[end] == 10 { for each in i...end { bare[each] = 32 } }
+        }
+        let slash = UInt8(ascii: "/"), star = UInt8(ascii: "*")
+        while at + 1 < bare.count {
+            guard bare[at] == slash, bare[at + 1] == slash || bare[at + 1] == star else {
+                at += 1
+                continue
+            }
+            var end = at + 2
+            if bare[at + 1] == slash {
+                while end < bare.count, bare[end] != 10 { end += 1 }
+            } else {
+                while end < bare.count, !(end > at + 3 && bare[end - 1] == slash && bare[end - 2] == star) { end += 1 }
+            }
+            blank(at..<end)
+            at = end
+        }
+        return bare
     }
 
     /// The game's way from the picture to the screen, in place of `present`.
