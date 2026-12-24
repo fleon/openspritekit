@@ -17,18 +17,18 @@ nonisolated struct SurfaceLook: Hashable {
     /// Whether there is only part of what says itself how much there is.
     var isFaded = false
     var isToneMapped = true
-    var hasShadows = false
+    var lights = Shaders.Lights()
     /// Whether it only leaves its holes in a shadow map.
     var isCaster = false
     var way: Shaders.Way
 
-    init(_ surface: SurfaceDescription, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) {
+    init(_ surface: SurfaceDescription, _ lights: Shaders.Lights, hasSamples: Bool, _ way: Shaders.Way) {
         self.way = way
         shading = surface.shading
         function = surface.function
         isBlended = surface.isBlended
         letsBackgroundThrough = surface.letsBackgroundThrough
-        self.hasShadows = hasShadows && surface.shading == .lit
+        if surface.shading == .lit { self.lights = lights }
         guard function == nil else { return }
         slots = surface.textures?.entries.reduce(0) { $0 | 1 << $1.slot.rawValue } ?? 0
         isCutOut = surface.isCutOut
@@ -37,7 +37,7 @@ nonisolated struct SurfaceLook: Hashable {
     }
 
     init(caster surface: SurfaceDescription, _ way: Shaders.Way) {
-        self.init(surface, hasShadows: false, hasSamples: false, way)
+        self.init(surface, .init(), hasSamples: false, way)
         isBlended = false
         letsBackgroundThrough = false
         isCaster = true
@@ -200,8 +200,8 @@ nonisolated extension Shaders {
         text += geometry.filter { words.contains($0.word) }.map { $0.code + "\n" }.joined()
         if !look.isCaster {
             if !look.isToneMapped { text += tone }
-            if look.hasShadows { text += shadow }
-            if isLit { text += lighting(hasShadows: look.hasShadows) }
+            if look.lights.haveShadows { text += shadow(hasSpots: look.lights.areLocal) }
+            if isLit { text += lighting(look.lights) }
         }
         if let function = look.function {
             // The game's comes last, so that no macro of its own reaches the

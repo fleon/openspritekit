@@ -25,6 +25,8 @@ nonisolated enum Shaders {
 
     static let frameBinding: UInt32 = 0
     static let drawBinding: UInt32 = 1
+    static let localBinding: UInt32 = 2
+    static let nearbyBinding: UInt32 = 3
     static let maximumLights = 32
 
     /// A texture's values come in 16 bits, as Metal's `half4` does: all that
@@ -66,6 +68,26 @@ nonisolated enum Shaders {
     };
 
     """
+
+    /// What a lit surface may be lit by, apart from suns without shadows.
+    struct Lights: Hashable {
+        var haveShadows = false
+        /// Whether there are point or spot lights.
+        var areLocal = false
+    }
+
+    /// Four values a local light: its place and one over its radius squared; its
+    /// colour and the power of the distance's square it falls with; the way
+    /// back along a spot light's axis; and the cosine it begins at, by how much
+    /// that then grows, and its shadow map or -1. Then how many tiles there are
+    /// to a pixel, and across. For each tile, which run of lights may reach what
+    /// it shows; and the runs, a byte a light.
+    private static let localLights = """
+    layout(std140) uniform Local { vec4 u_local[\(localValues)]; vec4 u_tiling; };
+    layout(std140) uniform Nearby { uvec4 u_tiles[\(RealityFrame.maximumTiles / 4)]; uvec4 u_nearby[\(RealityFrame.maximumNearby / 16)]; };
+
+    """
+    static let localValues = RealityFrame.maximumLocalLights * 4
 
     /// How a mesh's vertices come to stand in their entity's space.
     struct Way: Hashable {
@@ -190,17 +212,28 @@ nonisolated enum Shaders {
     /// looks at the map, a texel apart, each between four texels, weighted
     /// towards the middle. The weights of the six by six texels under them come
     /// apart into three pairs each way, and the sampler takes a pair at once.
-    static let shadow = """
+    static func shadow(hasSpots: Bool) -> String { """
     uniform mediump sampler2DArrayShadow u_shadows;
     mediump float port_through(int map, vec3 G, mediump float GL) {
         const float size = \(Float(RealityFrame.shadowTexels));
         const float rim = \(Float(RealityFrame.shadowTexels - RealityFrame.shadowCover) / 2);
         const mediump vec3 weights = vec3(0.033, 0.2458, 0.4424);
         // Off its own surface, and further at a slant.
-        vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
+        \(hasSpots ? """
+    // A spot light's map is of a view that widens, by 1 for each metre.
+        vec4 way = u_shadowOffsets[map];
+        vec3 from = v_position + G * ((way.x + way.y * (u_shadowPlaces[map] * vec4(v_position, 1.0)).w) * mix(4.601, 1.0629, max(GL, 0.3)));
+        vec4 seen = u_shadowPlaces[map] * vec4(from, 1.0);
+        vec3 place = seen.xyz / seen.w;
+        // No shadows past what the map covers. A spot light's covers it all.
+        bool isQuarter = way.w >= 0.0;
+        if (!isQuarter && (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim))))) return 1.0;
+    """ : """
+    vec3 from = v_position + G * (u_shadowOffsets[map].x * mix(4.601, 1.0629, max(GL, 0.3)));
         vec3 place = (u_shadowPlaces[map] * vec4(from, 1.0)).xyz;
         // No shadows past what the map covers.
         if (any(lessThan(place.xy, vec2(rim))) || any(greaterThanEqual(place.xy, vec2(size - rim)))) return 1.0;
+    """)
         float depth = clamp(place.z, 0.0, 1.0);
         vec2 texel = floor(place.xy - 0.5);
         mediump vec2 f = place.xy - 0.5 - texel;
@@ -211,8 +244,17 @@ nonisolated enum Shaders {
         mediump vec3 fromX = vec3(-2.0 + (weights.x * f.x + weights.y * (1.0 - f.x)) / x.x, (weights.y * (1.0 - f.x) + weights.z * f.x) / middle, 2.0 + weights.x * f.x / x.y);
         mediump vec3 fromY = vec3(-2.0 + (weights.x * f.y + weights.y * (1.0 - f.y)) / y.x, (weights.y * (1.0 - f.y) + weights.z * f.y) / middle, 2.0 + weights.x * f.y / y.y);
         vec3 atX = (texel.x + 0.5 + fromX) / size, atY = (texel.y + 0.5 + fromY) / size;
-        mediump vec3 wide = vec3(x.x, middle, x.y), high = vec3(y.x, middle, y.y);
-        float layer = float(map);
+        \(hasSpots ? """
+    // Beside its quarter is another light's.
+        if (isQuarter) {
+            const float half1 = 0.5 / size;
+            vec2 corner = vec2(int(way.w) & 1, int(way.w) >> 1) * 0.5;
+            atX = clamp(atX, corner.x + half1, corner.x + 0.5 - half1);
+            atY = clamp(atY, corner.y + half1, corner.y + 0.5 - half1);
+        }
+        mediump vec3 wide = vec3(x.x
+    """ : "mediump vec3 wide = vec3(x.x"), middle, x.y), high = vec3(y.x, middle, y.y);
+        float layer = \(hasSpots ? "way.z" : "float(map)");
         mediump float sum = 0.0;
         for (int row = 0; row < 3; row++) {
             mediump vec3 lit = vec3(
@@ -225,9 +267,61 @@ nonisolated enum Shaders {
         return sum;
     }
 
-    """
+    """ }
 
-    static func lighting(hasShadows: Bool) -> String { """
+    /// What one light adds, `through` of its `color` getting there from `L`.
+    private static func shine(_ color: String) -> String { """
+        vec3 H = L + V;
+            float size = inversesqrt(dot(H, H));
+            H *= size;
+            float NH = clamp((NL + NV) * size, 1e-3, 1.0);
+            mediump float VH = clamp(dot(V, H), 0.0, 1.0);
+            // Hammon's diffuse, for GGX.
+            mediump float facing = 0.5 + 0.5 * dot(L, V), half0 = NH;
+            mediump float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + half0) / half0);
+            mediump float flatPart = 1.05 * (1.0 - port_fifth(1.0 - NL)) * awayV;
+            mediump vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
+            // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
+            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
+            // is turned away has Hammon's shorter form of the masking.
+            vec3 NxH = cross(N, H);
+            float d = dot(NxH, NxH) + NH * NH * a2;
+            float masked = toEye < 0.0 ? mix(2.0 * NL * NV, NL + NV, a) : NL * maskV + NV * sqrt(NL * NL * (1.0 - a2) + a2);
+            // With the light that falls there, which keeps it in bounds.
+            mediump float DG = min(a2 * 0.5 * NL / (3.14159265 * d * d * masked), 16000.0);
+            mediump vec3 F = F0 + (1.0 - F0) * port_fifth(1.0 - VH);
+            mediump vec3 color = \(color);
+            mediump float falls = NL, again = texture(u_shine, vec2(NL, row)).r;
+            sum += (DG * F + (diffuse + bounced * again) * falls) * through * color;
+    """ }
+
+    /// Point and spot lights.
+    private static func nearbyLighting(hasShadows: Bool) -> String { """
+        ivec2 tile = ivec2(gl_FragCoord.xy * u_tiling.x);
+            int here = tile.y * int(u_tiling.y) + tile.x;
+            uint run = u_tiles[here >> 2][here & 3];
+            for (int i = int(run >> 8), end = i + int(run & 255u); i < end; i++) {
+                int at = int(u_nearby[i >> 4][i >> 2 & 3] >> uint((i & 3) << 3) & 255u) * 4;
+                vec4 place = u_local[at];
+                vec3 way = place.xyz - v_position;
+                float far2 = dot(way, way), part = far2 * place.w;
+                if (part >= 1.0) continue;
+                vec3 L = way * inversesqrt(max(far2, 1e-12));
+                float NL = dot(N, L);
+                if (NL <= 0.0) continue;
+                NL = min(NL, 1.0);
+                vec4 bright = u_local[at + 1], cone = u_local[at + 3];
+                float edge = clamp((dot(L, u_local[at + 2].xyz) - cone.x) * cone.y, 0.0, 1.0), window = (1.0 - part * part) * edge;
+                if (window <= 0.0) continue;
+                mediump float through = 1.0;
+                \(hasShadows ? "if (cone.z >= 0.0) through = port_through(int(cone.z), G, min(dot(G, L), 1.0));" : "")
+                if (through <= 0.0) continue;
+                // As near as a centimetre.
+                \(shine("min(bright.rgb * (window * window * min(pow(max(far2, 1e-4), bright.a), 1e30)), 64000.0)"))
+            }
+    """ }
+
+    static func lighting(_ lights: Lights) -> String { (lights.areLocal ? localLights : "") + """
     uniform sampler2D u_shine;
     mediump float port_fifth(mediump float x) { mediump float x2 = x * x; return x2 * x2 * x; }
     // G is the mesh's own normal, and N the one the surface has. What comes
@@ -266,42 +360,21 @@ nonisolated enum Shaders {
             if (NL <= 0.0) continue;
             NL = min(NL, 1.0);
             mediump float through = 1.0;
-            \(hasShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
+            \(lights.haveShadows ? "if (u_lights[i * 2].w >= 0.0) through = port_through(int(u_lights[i * 2].w), G, min(dot(G, L), 1.0));" : "")
             if (through <= 0.0) continue;
-            vec3 H = L + V;
-            float size = inversesqrt(dot(H, H));
-            H *= size;
-            float NH = clamp((NL + NV) * size, 1e-3, 1.0);
-            mediump float VH = clamp(dot(V, H), 0.0, 1.0);
-            // Hammon's diffuse, for GGX.
-            mediump float facing = 0.5 + 0.5 * dot(L, V), half0 = NH;
-            mediump float rough = facing * (0.9 - 0.4 * facing) * ((0.5 + half0) / half0);
-            mediump float flatPart = 1.05 * (1.0 - port_fifth(1.0 - NL)) * awayV;
-            mediump vec3 diffuse = albedo * (mix(flatPart, rough, a) / PI + albedo * (0.1159 * a)) * left;
-            // GGX, Smith's height-correlated masking, Schlick's Fresnel. The
-            // bracket is NH² (a² − 1) + 1 without the loss near NH = 1. What
-            // is turned away has Hammon's shorter form of the masking.
-            vec3 NxH = cross(N, H);
-            float d = dot(NxH, NxH) + NH * NH * a2;
-            float masked = toEye < 0.0 ? mix(2.0 * NL * NV, NL + NV, a) : NL * maskV + NV * sqrt(NL * NL * (1.0 - a2) + a2);
-            // With the light that falls there, which keeps it in bounds.
-            mediump float DG = min(a2 * 0.5 * NL / (3.14159265 * d * d * masked), 16000.0);
-            mediump vec3 F = F0 + (1.0 - F0) * port_fifth(1.0 - VH);
-            mediump vec3 color = u_lights[i * 2 + 1].rgb;
-            mediump float falls = NL, again = texture(u_shine, vec2(NL, row)).r;
-            sum += (DG * F + (diffuse + bounced * again) * falls) * through * color;
-        }
+        \(shine("u_lights[i * 2 + 1].rgb"))
+        }\(lights.areLocal ? "\n" + nearbyLighting(hasShadows: lights.haveShadows) : "")
         return sum;
     }
 
     """ }
 
-    static func litFragment(hasShadows: Bool) -> String {
+    static func litFragment(_ lights: Lights) -> String {
         header + blocks + """
     in vec3 v_position;
     in vec3 v_normal;
 
-    """ + (hasShadows ? shadow : "") + lighting(hasShadows: hasShadows) + litMain
+    """ + (lights.haveShadows ? shadow(hasSpots: lights.areLocal) : "") + lighting(lights) + litMain
     }
 
     private static let litMain = """

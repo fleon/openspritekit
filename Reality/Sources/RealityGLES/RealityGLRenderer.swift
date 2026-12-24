@@ -24,6 +24,8 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private var tone: GLObject?
     private var frameBuffer: GLObject?
     private var drawBuffer: GLObject?
+    private var localBuffer: GLObject?
+    private var nearbyBuffer: GLObject?
     /// Where the draws of each run of alike ones stand.
     private var placeBuffer: GLObject?
     private var emptyArray: GLObject?
@@ -190,7 +192,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             return
         }
         // More lights take a larger one, and fewer keep it.
-        let maps = if let shadows, !shadows.isLost, shadows.count >= frame.shadows.count { shadows } else { try GLShadows(count: frame.shadows.count) }
+        let maps = if let shadows, !shadows.isLost, shadows.layers >= frame.shadowLayers { shadows } else { try GLShadows(layers: frame.shadowLayers) }
         shadows = maps
         maps.lastUsed = frames
         // The map isn't upside down, so front faces go the usual way round.
@@ -214,7 +216,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     private func draw(_ frame: RealityFrame, stride: Int, needsLayer: Bool, hasSamples: Bool, hasDepthFirst: Bool) throws {
         guard !frame.draws.isEmpty else { return }
         if hasDepthFirst { try drawDepth(of: frame, frame.batches.indices, stride: stride) }
-        let hasShadows = !frame.shadows.isEmpty
+        let lights = Shaders.Lights(haveShadows: !frame.shadows.isEmpty || frame.hasSpotShadows, areLocal: frame.hasLocalLights)
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, place = 0
         var culling: SurfaceDescription.Culling?, reads = true, writes = true, mix = Mix.none, fade = -1
         for (index, batch) in frame.batches.enumerated() {
@@ -227,7 +229,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
                     Mix.none.set(after: mix, needsLayer: needsLayer)
                     mix = .none
                     let end = frame.batches[index...].firstIndex { $0.lowerBound >= frame.fades[fade].solid.upperBound } ?? frame.batches.count
-                    try drawDepth(of: frame, index..<end, isFade: true, stride: stride, place: place, hasSamples: hasSamples, hasShadows: hasShadows)
+                    try drawDepth(of: frame, index..<end, isFade: true, stride: stride, place: place, hasSamples: hasSamples, lights)
                     (program, mesh, bound, culling, reads, writes) = (nil, nil, nil, nil, true, true)
                 }
             }
@@ -235,7 +237,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             // As Apple's: one that lets the background through is blended with
             // whatever is behind it, once it fades.
             let isBlended = surface.isBlended || part < 1 && surface.letsBackgroundThrough
-            let wanted = try programs.program(kind(of: surface, isFaded: part < 1, hasShadows: hasShadows, hasSamples: hasSamples, way))
+            let wanted = try programs.program(kind(of: surface, isFaded: part < 1, lights, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
@@ -284,13 +286,13 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         glBlendFunc(gl(GL_ONE), gl(GL_ONE_MINUS_SRC_ALPHA))
     }
 
-    private func kind(of surface: SurfaceDescription, isFaded: Bool, hasShadows: Bool, hasSamples: Bool, _ way: Shaders.Way) -> GLPrograms.Kind {
+    private func kind(of surface: SurfaceDescription, isFaded: Bool, _ lights: Shaders.Lights, hasSamples: Bool, _ way: Shaders.Way) -> GLPrograms.Kind {
         guard surface.isPlain else {
-            var look = SurfaceLook(surface, hasShadows: hasShadows, hasSamples: hasSamples, way)
+            var look = SurfaceLook(surface, lights, hasSamples: hasSamples, way)
             look.isFaded = isFaded && (surface.isBlended || surface.letsBackgroundThrough)
             return .surface(look)
         }
-        return surface.shading == .lit ? .lit(hasShadows: hasShadows, way) : .unlit(isToneMapped: surface.isToneMapped, way)
+        return surface.shading == .lit ? .lit(lights, way) : .unlit(isToneMapped: surface.isToneMapped, way)
     }
 
     /// How what is drawn is put over what is there.
@@ -342,7 +344,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// What hides what, before any of it is shaded: in the whole frame, or in
     /// some of its runs, that fade as one. `place` is where the places of the
     /// first of them are.
-    private func drawDepth(of frame: RealityFrame, _ batches: Range<Int>, isFade: Bool = false, stride: Int, place: Int = 0, hasSamples: Bool = false, hasShadows: Bool = false) throws {
+    private func drawDepth(of frame: RealityFrame, _ batches: Range<Int>, isFade: Bool = false, stride: Int, place: Int = 0, hasSamples: Bool = false, _ lights: Shaders.Lights = .init()) throws {
         glColorMask(0, 0, 0, 0)
         defer { glColorMask(1, 1, 1, 1) }
         var program: GLProgram?, mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, place = place
@@ -352,7 +354,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             defer { if draw.instances == nil, batch.count > 1 { place += batch.count } }
             guard isFade ? surface.readsDepth && surface.writesDepth : Self.isSolid(draw) else { continue }
             // Only its own shader finds its holes.
-            let isWhole = Self.hidesAll(surface), wanted = try programs.program(isWhole ? .depth(way) : kind(of: surface, isFaded: false, hasShadows: hasShadows, hasSamples: hasSamples, way))
+            let isWhole = Self.hidesAll(surface), wanted = try programs.program(isWhole ? .depth(way) : kind(of: surface, isFaded: false, lights, hasSamples: hasSamples, way))
             if wanted !== program {
                 program = wanted
                 glUseProgram(wanted.object.name)
@@ -407,16 +409,19 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         // The block is bound whole, so it is sent whole.
         let end = 18 + Shaders.maximumLights * 2
         head += [SIMD4<Float>](repeating: SIMD4(), count: end + RealityFrame.maximumShadows * 5 - head.count)
-        let half = Float(RealityFrame.shadowTexels) / 2, cover = Float(RealityFrame.shadowCover) / 2
+        let whole = (half: Float(RealityFrame.shadowTexels) / 2, cover: Float(RealityFrame.shadowCover) / 2), quarter = Float(RealityFrame.spotShadowTexels) / 2
         for (index, shadow) in frame.shadows.enumerated() {
             // Across the map in texels, and from 0 to 1 away from the light.
-            let place = float4x4(SIMD4(cover, 0, 0, 0), SIMD4(0, cover, 0, 0), SIMD4(0, 0, 0.5, 0), SIMD4(half, half, 0.5, 1)) * shadow.projection
+            let cover = shadow.isQuarter ? quarter : whole.cover, middle = shadow.isQuarter ? SIMD2(Float(shadow.corner.x), Float(shadow.corner.y)) + quarter : SIMD2(repeating: whole.half)
+            let place = float4x4(SIMD4(cover, 0, 0, 0), SIMD4(0, cover, 0, 0), SIMD4(0, 0, 0.5, 0), SIMD4(middle.x, middle.y, 0.5, 1)) * shadow.projection
             (head[end + index * 4], head[end + index * 4 + 1], head[end + index * 4 + 2], head[end + index * 4 + 3]) = place.columns
-            head[end + RealityFrame.maximumShadows * 4 + index].x = shadow.offset
+            head[end + RealityFrame.maximumShadows * 4 + index] = SIMD4(shadow.isQuarter ? 0 : shadow.offset, shadow.isQuarter ? shadow.offset : 0, Float(shadow.layer), shadow.isQuarter ? Float((shadow.corner.x + shadow.corner.y * 2) / RealityFrame.spotShadowTexels) : -1)
         }
         glBindBuffer(gl(GL_UNIFORM_BUFFER), frameBuffer?.name ?? 0)
         head.withUnsafeBytes { glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr($0.count), $0.baseAddress, gl(GL_STREAM_DRAW)) }
         glBindBufferBase(gl(GL_UNIFORM_BUFFER), Shaders.frameBinding, frameBuffer?.name ?? 0)
+
+        if frame.hasLocalLights { sendLocalLights(of: frame) }
 
         let alignment = abilities.uniformAlignment
         let stride = (DrawBlock.size + alignment - 1) / alignment * alignment
@@ -453,6 +458,31 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr(size), bytes.baseAddress, gl(GL_STREAM_DRAW))
         }
         return stride
+    }
+
+    /// The blocks are bound whole, and so sent whole.
+    private func sendLocalLights(of frame: RealityFrame) {
+        var values: [SIMD4<Float>] = []
+        values.reserveCapacity(Shaders.localValues)
+        for light in frame.localLights {
+            values.append(SIMD4(light.place, 1 / (light.radius * light.radius)))
+            values.append(SIMD4(light.color, -light.exponent / 2))
+            values.append(SIMD4(light.direction, 0))
+            values.append(SIMD4(light.outer, 1 / (light.inner - light.outer), Float(light.shadow ?? -1), 0))
+        }
+        values += [SIMD4<Float>](repeating: SIMD4(), count: Shaders.localValues - values.count)
+        values.append(SIMD4(frame.tile > 0 ? 1 / Float(frame.tile) : 0, Float(frame.tilesAcross), 0, 0))
+        let runs = frame.tiles + [UInt32](repeating: 0, count: RealityFrame.maximumTiles - frame.tiles.count)
+        let nearby = runs.withUnsafeBytes { Array($0) } + frame.nearby + [UInt8](repeating: 0, count: RealityFrame.maximumNearby - frame.nearby.count)
+        let local = localBuffer ?? GLObject(.buffer), near = nearbyBuffer ?? GLObject(.buffer)
+        (localBuffer, nearbyBuffer) = (local, near)
+        func send(_ bytes: UnsafeRawBufferPointer, to buffer: GLObject, _ binding: UInt32) {
+            glBindBuffer(gl(GL_UNIFORM_BUFFER), buffer.name)
+            glBufferData(gl(GL_UNIFORM_BUFFER), GLsizeiptr(bytes.count), bytes.baseAddress, gl(GL_STREAM_DRAW))
+            glBindBufferBase(gl(GL_UNIFORM_BUFFER), binding, buffer.name)
+        }
+        values.withUnsafeBytes { send($0, to: local, Shaders.localBinding) }
+        nearby.withUnsafeBytes { send($0, to: near, Shaders.nearbyBinding) }
     }
 
     private func sendPlaces(of frame: RealityFrame) {
@@ -580,6 +610,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         abilities = GLAbilities.current()
         frameBuffer = GLObject(.buffer)
         drawBuffer = GLObject(.buffer)
+        (localBuffer, nearbyBuffer) = (nil, nil)
         placeBuffer = GLObject(.buffer)
         emptyArray = GLObject(.vertexArray)
         coverFramebuffer = GLObject(.framebuffer)

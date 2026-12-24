@@ -32,7 +32,7 @@ final class GLProgram {
         var linked: GLint = 0
         glGetProgramiv(object.name, gl(GL_LINK_STATUS), &linked)
         guard linked != 0 else { throw RealityGLError("a program doesn't link: \(Self.log { glGetProgramInfoLog(object.name, $0, $1, $2) })") }
-        for (block, binding) in [("Frame", Shaders.frameBinding), ("Draw", Shaders.drawBinding)] {
+        for (block, binding) in [("Frame", Shaders.frameBinding), ("Draw", Shaders.drawBinding), ("Local", Shaders.localBinding), ("Nearby", Shaders.nearbyBinding)] {
             let index = glGetUniformBlockIndex(object.name, block)
             if index != GLuint.max { glUniformBlockBinding(object.name, index, binding) }
         }
@@ -67,7 +67,7 @@ final class GLProgram {
 /// The programs the port draws with, each built when it is first wanted.
 final class GLPrograms {
     enum Kind: Hashable {
-        case lit(hasShadows: Bool, Shaders.Way)
+        case lit(Shaders.Lights, Shaders.Way)
         case unlit(isToneMapped: Bool, Shaders.Way)
         /// One with textures, or a shader of the game's own.
         case surface(SurfaceLook)
@@ -87,7 +87,7 @@ final class GLPrograms {
     func program(_ kind: Kind) throws -> GLProgram {
         if let program = built[kind], !program.object.isLost { return program }
         let program = switch kind {
-        case let .lit(hasShadows, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(hasShadows: hasShadows))
+        case let .lit(lights, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.litFragment(lights))
         case let .unlit(isToneMapped, way): try GLProgram(vertex: Shaders.vertex(way), fragment: Shaders.unlitFragment(isToneMapped: isToneMapped))
         case let .surface(look): try surface(look)
         case let .composite(isToneMapped): try GLProgram(vertex: Shaders.coverVertex, fragment: Shaders.composite(isToneMapped: isToneMapped))

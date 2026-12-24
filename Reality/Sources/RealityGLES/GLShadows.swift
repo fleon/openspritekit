@@ -3,20 +3,20 @@ import CRealityGL
 import RealityKitShim
 import SpriteKitShim
 
-/// The lights' shadow maps, a layer each: how far from the light the first
-/// thing in its way is.
+/// The lights' shadow maps, a layer or a quarter of one each: how far from the
+/// light the first thing in its way is.
 final class GLShadows {
     private let maps: GLDepthLayers
     /// Maps of what stands still alone, once there is enough of it to be
     /// worth one: each frame then draws the rest over a copy.
     private var stillMaps: GLDepthLayers?
-    private var drawn: [Drawn?]
+    private var drawn = [Drawn?](repeating: nil, count: RealityFrame.maximumShadows)
     /// Where the alike ones stand.
     private let places = GLObject(.buffer)
     /// The frame it was last used in.
     var lastUsed = 0
 
-    var count: Int { drawn.count }
+    var layers: Int { maps.layers.count }
     var isLost: Bool { maps.texture.isLost }
     /// Whether any of what stands still is in a map of its own.
     var keepsSome: Bool { stillMaps != nil }
@@ -45,6 +45,7 @@ final class GLShadows {
         }
 
         var projection: float4x4
+        var area: Area
         var casters: [Caster]
         /// For how many of the maps drawn each has been as it is.
         var ages: [Int]
@@ -54,10 +55,17 @@ final class GLShadows {
         var held: [AnyObject]
     }
 
-    init(count: Int) throws {
-        maps = try GLDepthLayers(count: count)
-        drawn = [Drawn?](repeating: nil, count: count)
+    /// Where a map is.
+    struct Area: Equatable {
+        var layer: Int
+        var x: Int
+        var y: Int
+        var size: Int
+
+        init(_ shadow: RealityFrame.Shadow) { (layer, x, y, size) = (shadow.layer, shadow.corner.x, shadow.corner.y, shadow.isQuarter ? RealityFrame.spotShadowTexels : RealityFrame.shadowTexels) }
     }
+
+    init(layers: Int) throws { maps = try GLDepthLayers(count: layers) }
 
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
@@ -65,7 +73,10 @@ final class GLShadows {
     /// `joining` is `GLMesh.bindOutline`'s.
     func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
-        for index in frame.shadows.count..<max(count, frame.shadows.count) { drawn[index] = nil }
+        for index in frame.shadows.count..<drawn.count { drawn[index] = nil }
+        // One that couldn't be drawn may have been over where others are.
+        var isDone = false
+        defer { if !isDone { drawn = drawn.map { _ in nil } } }
         var block = frame.batches.count
         for (index, shadow) in frame.shadows.enumerated() {
             let first = block
@@ -80,30 +91,31 @@ final class GLShadows {
                 )
             }
             // The game's own shader may move its holes with the time or the eye.
-            let shifts = shadow.casters.map { $0.holes?.function?.readsMoment ?? false }, last = drawn[index]
+            let shifts = shadow.casters.map { $0.holes?.function?.readsMoment ?? false }, area = Area(shadow), last = drawn[index].flatMap { $0.area == area ? $0 : nil }
             if let last, last.projection == shadow.projection, last.casters == casters, !shifts.contains(true) { continue }
             drawn[index] = nil
             var now = Drawn(
-                projection: shadow.projection, casters: casters, ages: [Int](repeating: 0, count: casters.count),
+                projection: shadow.projection, area: area, casters: casters, ages: [Int](repeating: 0, count: casters.count),
                 held: shadow.casters.map(\.mesh) + shadow.casters.compactMap(\.instances) + shadow.casters.flatMap { $0.holes?.textures?.texels.map(\.storage) ?? [] }
             )
             if let last, last.projection == shadow.projection { now.follow(last, shifts: shifts) }
             let pass = Pass(shadow: shadow, frame: frame, program: program, prepare: prepare, first: first)
             if now.keepsMore() {
                 now.isKept = now.ages.map { $0 >= Drawn.settled }
-                let still = if let stillMaps, !stillMaps.texture.isLost { stillMaps } else { try GLDepthLayers(count: count) }
+                let still = if let stillMaps, !stillMaps.texture.isLost { stillMaps } else { try GLDepthLayers(count: layers) }
                 stillMaps = still
-                try draw(pass, now.isKept, into: still.layers[index], &joining)
+                try draw(pass, now.isKept, into: still.layers[area.layer], &joining)
             }
             if now.isKept.isEmpty {
-                try draw(pass, nil, into: maps.layers[index], &joining)
+                try draw(pass, nil, into: maps.layers[area.layer], &joining)
             } else if let stillMaps {
-                stillMaps.copy(index, to: maps)
-                try draw(pass, now.isKept.map { !$0 }, into: maps.layers[index], isOver: true, &joining)
+                stillMaps.copy(area, to: maps)
+                try draw(pass, now.isKept.map { !$0 }, into: maps.layers[area.layer], isOver: true, &joining)
             }
             drawn[index] = now
         }
         if !drawn.contains(where: { !($0?.isKept.isEmpty ?? true) }) { stillMaps = nil }
+        isDone = true
     }
 
     private struct Pass {
@@ -118,16 +130,20 @@ final class GLShadows {
     /// Draws all the casters or the `chosen`, over what the layer holds with
     /// `isOver`.
     private func draw(_ pass: Pass, _ chosen: [Bool]?, into layer: GLObject, isOver: Bool = false, _ joining: inout GLMesh.Joining) throws {
-        let texels = RealityFrame.shadowTexels, cover = RealityFrame.shadowCover, shadow = pass.shadow, frame = pass.frame
+        let shadow = pass.shadow, frame = pass.frame, area = Area(shadow), texels = area.size, cover = shadow.isQuarter ? texels : RealityFrame.shadowCover
         glBindFramebuffer(gl(GL_FRAMEBUFFER), layer.name)
-        if !isOver { glClear(GLbitfield(GL_DEPTH_BUFFER_BIT)) }
-        glViewport(0, 0, GLsizei(texels), GLsizei(texels))
-        // The rim, which begins and ends in the middle of a texel, stays empty.
-        // Of the texels on its line the left and the top ones are drawn.
-        let rim = (texels - cover) / 2
+        glViewport(GLint(area.x), GLint(area.y), GLsizei(texels), GLsizei(texels))
         glEnable(gl(GL_SCISSOR_TEST))
-        glScissor(GLint(rim), GLint(rim + 1), GLsizei(cover), GLsizei(cover))
         defer { glDisable(gl(GL_SCISSOR_TEST)) }
+        glScissor(GLint(area.x), GLint(area.y), GLsizei(texels), GLsizei(texels))
+        if !isOver { glClear(GLbitfield(GL_DEPTH_BUFFER_BIT)) }
+        if !shadow.isQuarter {
+            // The rim, which begins and ends in the middle of a texel, stays
+            // empty. Of the texels on its line the left and the top ones are
+            // drawn.
+            let rim = (texels - cover) / 2
+            glScissor(GLint(rim), GLint(rim + 1), GLsizei(cover), GLsizei(cover))
+        }
         let scale = Float(cover) / Float(texels), projection = float4x4(diagonal: SIMD4(scale, scale, 1, 1)) * shadow.projection
         let batches = shadow.batches.map { batch in batch.filter { chosen?[$0] ?? true } }
         var current: GLProgram?, block = pass.first
@@ -287,11 +303,11 @@ extension GLShadows.Drawn {
         }
     }
 
-    func copy(_ index: Int, to other: GLDepthLayers) {
-        let size = GLint(RealityFrame.shadowTexels)
-        glBindFramebuffer(gl(GL_READ_FRAMEBUFFER), layers[index].name)
-        glBindFramebuffer(gl(GL_DRAW_FRAMEBUFFER), other.layers[index].name)
-        glBlitFramebuffer(0, 0, size, size, 0, 0, size, size, GLbitfield(GL_DEPTH_BUFFER_BIT), gl(GL_NEAREST))
+    func copy(_ area: GLShadows.Area, to other: GLDepthLayers) {
+        let (x, y, right, top) = (GLint(area.x), GLint(area.y), GLint(area.x + area.size), GLint(area.y + area.size))
+        glBindFramebuffer(gl(GL_READ_FRAMEBUFFER), layers[area.layer].name)
+        glBindFramebuffer(gl(GL_DRAW_FRAMEBUFFER), other.layers[area.layer].name)
+        glBlitFramebuffer(x, y, right, top, x, y, right, top, GLbitfield(GL_DEPTH_BUFFER_BIT), gl(GL_NEAREST))
     }
 }
 

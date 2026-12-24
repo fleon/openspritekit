@@ -47,6 +47,10 @@ final class Stage {
     private let middle = Entity()
     private let ring = Entity()
     private let reeds: [ModelEntity]
+    /// Lamps that go round among the posts, and one from above that looks for
+    /// the ball.
+    private let lamps: [Entity]
+    private let spot = SpotLight()
     private let lean: AnimationResource
     /// What leans in the wind, by the reed.
     private var leaning: [Int: AnimationPlaybackController] = [:]
@@ -64,12 +68,12 @@ final class Stage {
         renderer.activeCamera = camera
 
         let sun = DirectionalLight()
-        sun.light = DirectionalLightComponent(color: SKColor(red: 1, green: 0.94, blue: 0.84, alpha: 1), intensity: 2600)
+        sun.light = DirectionalLightComponent(color: SKColor(red: 1, green: 0.94, blue: 0.84, alpha: 1), intensity: 1000)
         sun.look(at: SIMD3(0, 0, 0), from: SIMD3(4, 9, 5), relativeTo: nil)
         sun.shadow = .init(shadowProjection: .automatic(maximumDistance: 24), depthBias: 1)
         renderer.entities.append(sun)
         let sky = DirectionalLight()
-        sky.light = DirectionalLightComponent(color: SKColor(red: 0.6, green: 0.75, blue: 1, alpha: 1), intensity: 700)
+        sky.light = DirectionalLightComponent(color: SKColor(red: 0.6, green: 0.75, blue: 1, alpha: 1), intensity: 350)
         sky.look(at: SIMD3(0, 0, 0), from: SIMD3(-5, 6, 3), relativeTo: nil)
         renderer.entities.append(sky)
 
@@ -130,12 +134,31 @@ final class Stage {
         copies[partIndex: 0] = .init(data: data)
         post.components.set(copies)
         renderer.entities.append(post)
+
+        // Each lamp lights what is round it, and is a small ball that is as
+        // bright whatever lights it.
+        let bulb = MeshResource.generateSphere(radius: 0.09)
+        lamps = [SKColor(red: 1, green: 0.55, blue: 0.2, alpha: 1), SKColor(red: 0.3, green: 0.7, blue: 1, alpha: 1), SKColor(red: 1, green: 0.35, blue: 0.6, alpha: 1), SKColor(red: 0.5, green: 1, blue: 0.4, alpha: 1)].map { tint in
+            let lamp = PointLight()
+            lamp.light = PointLightComponent(color: tint, intensity: 45000, attenuationRadius: 3.6)
+            lamp.addChild(ModelEntity(mesh: bulb, materials: [UnlitMaterial(color: tint)]))
+            return lamp
+        }
+        renderer.entities.append(contentsOf: lamps)
+        spot.light = SpotLightComponent(color: SKColor(red: 1, green: 0.95, blue: 0.8, alpha: 1), intensity: 260000, innerAngleInDegrees: 16, outerAngleInDegrees: 26, attenuationRadius: 16)
+        spot.shadow = .init()
+        renderer.entities.append(spot)
     }
 
     /// Where everything is, `time` seconds in.
     func move(to time: TimeInterval) {
         ring.orientation = simd_quatf(angle: Float(time) * 0.5, axis: SIMD3(0, 1, 0))
         middle.orientation = simd_quatf(angle: Float(time) * -0.35, axis: SIMD3(0, 1, 0))
+        for (index, lamp) in lamps.enumerated() {
+            let angle = Float(time) * 0.7 + Float(index) * .pi / 2
+            lamp.position = SIMD3(cos(angle) * 4.5, 0.8 + 0.25 * sin(Float(time) * 2 + Float(index)), sin(angle) * 4.5)
+        }
+        spot.look(at: SIMD3(0, 0.6, 0), from: SIMD3(5 * sin(Float(time) * 0.6), 7, 4), relativeTo: nil)
         // The ball goes up every three seconds, and comes down again.
         let isUp = time.truncatingRemainder(dividingBy: 3) > 1.8
         if isUp != self.isUp, let ball = middle.children.first {

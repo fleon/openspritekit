@@ -101,6 +101,49 @@ import RealityKitShim
         }
     }
 
+    /// Local lights over plain ground that fills the view, where each pixel is
+    /// lit once: some that reach all of it, then small ones, of which three or
+    /// four reach any one place, and spot lights. Then the small ones, and the
+    /// shadows, with 1,000 models of 500 triangles on it.
+    static func runLights(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: point and spot lights beside a sun")
+        func points(_ count: Int, radius: Float, _ renderer: RealityRenderer) {
+            let across = Int((Float(count) * 1.2).squareRoot().rounded(.up)), down = (count + across - 1) / across
+            for index in 0..<count {
+                let light = PointLight()
+                light.light = PointLightComponent(color: color(1, 0.7, Double(index % 4) / 4), intensity: 6000, attenuationRadius: radius)
+                light.position = V3((Float(index % across) + 0.5) / Float(across) * 28 - 14, 0.8, (Float(index / across) + 0.5) / Float(down) * 16 - 8)
+                renderer.entities.append(light)
+            }
+        }
+        func spots(_ count: Int, shadow: Bool, _ renderer: RealityRenderer) {
+            for index in 0..<count {
+                let light = SpotLight(), x = (Float(index) + 0.5) / Float(count) * 28 - 14
+                light.light = SpotLightComponent(intensity: 60000, innerAngleInDegrees: 50, outerAngleInDegrees: 80, attenuationRadius: 20)
+                light.look(at: V3(x, 0, 0), from: V3(x - 1, 7, 2), relativeTo: nil)
+                light.shadow = shadow ? .init() : nil
+                renderer.entities.append(light)
+            }
+        }
+        for isCrowded in [false, true] {
+            print("\n\(isCrowded ? "with 1000 models" : "bare ground")")
+            func measure(_ name: String, _ light: (RealityRenderer) -> Void) throws {
+                let time = try self.measure(port, width: width, height: height, samples: 4) { renderer in
+                    if isCrowded { crowd(1000, .alike, shadow: false, renderer) } else { try land(triangles: 2000, renderer) }
+                    light(renderer)
+                }
+                print("  \(name): \(format(time))")
+            }
+            try measure("none") { _ in }
+            for count in isCrowded ? [1] : [1, 2, 4, 8] { try measure("\(count) all over") { points(count, radius: 60, $0) } }
+            // As far as it takes for a circle of each to add up to four views.
+            for count in [16, 64, 200] { try measure("\(count) small ones") { points(count, radius: (28 * 16 * 3.5 / Float(count) / .pi).squareRoot(), $0) } }
+            for count in [1, 4] {
+                for shadow in isCrowded ? [false, true] : [false] { try measure("\(count) spot\(count == 1 ? "" : "s")\(shadow ? " with shadows" : "")") { spots(count, shadow: shadow, $0) } }
+            }
+        }
+    }
+
     /// All over a floor in view.
     private static func characters(_ count: Int, _ mesh: MeshResource, isCopied: Bool, shadow: Bool, _ renderer: RealityRenderer) throws -> [ModelEntity] {
         renderer.orthographic(from: V3(0, 20, 14), height: 12)

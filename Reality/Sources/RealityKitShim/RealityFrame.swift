@@ -24,6 +24,26 @@ import SpriteKitShim
         public var shadow: Int?
     }
 
+    /// A point or a spot light.
+    public struct LocalLight {
+        public var place: SIMD3<Float>
+        /// Its colour times how bright it is a metre off, over 683.
+        public var color: SIMD3<Float>
+        /// None of it goes further.
+        public var radius: Float
+        /// The power of the distance it falls with.
+        public var exponent: Float
+        /// The way back to a spot light along its axis, and no way for a point
+        /// light.
+        public var direction = SIMD3<Float>()
+        /// The cosines of half its angles: from the outer one on it grows, till
+        /// it is all there at the inner.
+        public var outer: Float = -1
+        public var inner: Float = 0
+        /// Into `shadows`, if it has one.
+        public var shadow: Int?
+    }
+
     /// One part of a mesh, with one material.
     public struct Draw {
         /// Into `placements`.
@@ -64,11 +84,17 @@ import SpriteKitShim
 
     /// What one light sees: where its light ends, everything else is shaded.
     public struct Shadow {
+        /// Where its map is among the texels: a layer to itself for a
+        /// directional light, and a quarter of one for a spot light.
+        public var layer = 0
+        public var corner = SIMD2<Int>()
+        public var isQuarter = false
         /// From the world to what the map covers: −1 to 1 across it and up it,
         /// and −1 to 1 away from the light.
         public var projection: float4x4
         /// How far a surface is moved off itself before it is looked up, for
-        /// each of a texel's `depthBias`, in metres.
+        /// each of a texel's `depthBias`, in metres; for a spot light a metre
+        /// off it, and the further the more.
         public var offset: Float
         /// Alike ones together.
         public var casters: [Caster] = []
@@ -109,6 +135,22 @@ import SpriteKitShim
     public var time: Float
     public var cameraPosition = SIMD3<Float>()
     public var lights: [DirectionalLight] = []
+    /// Of the point and spot lights, those that may reach what is seen.
+    public var localLights: [LocalLight] = []
+    /// Whether there are any, in view or not and however dim: then the shaders
+    /// that look for them are used, rather than all change as one comes into
+    /// view or on.
+    public var hasLocalLights = false
+    /// The same of spot lights that ask for a shadow.
+    public var hasSpotShadows = false
+    /// The picture in squares, for each pixel to go through few of them: how many
+    /// pixels wide, how many side by side and, row by row from the top, which
+    /// lights may reach what is in each: how many, and 256 times where they
+    /// begin in `nearby`.
+    package var tile = 0
+    package var tilesAcross = 0
+    package var tiles: [UInt32] = []
+    package var nearby: [UInt8] = []
     public var shadows: [Shadow] = []
     public var placements: [Placement] = []
     /// What each joint of what is posed does to its vertices: three rows of
@@ -133,6 +175,15 @@ import SpriteKitShim
         var light: Int
         var place: float4x4
         var shadow: DirectionalLightComponent.Shadow
+    }
+
+    /// The same of a spot light, whose angle is all the way across.
+    private struct SpotLamp {
+        var light: Int
+        var place: float4x4
+        var angle: Float
+        var radius: Float
+        var shadow: SpotLightComponent.Shadow
     }
 
     /// What a draw is sorted by, in numbers alone: going over thousands of
@@ -163,6 +214,7 @@ import SpriteKitShim
     private var looks: [Look] = []
     private var candidates: [Candidate] = []
     private var lamps: [Lamp] = []
+    private var spotLamps: [SpotLamp] = []
     /// Whether what may cast a shadow is noted, which costs time.
     private var isGathering: Bool
     /// Whether a light asks for a shadow, and so whether the next frame is to
@@ -192,18 +244,21 @@ import SpriteKitShim
         projection = Self.projection(of: camera, aspect: Float(viewport.width) / Float(viewport.height))
         let view = View(frustum: Frustum(viewProjection), eye: cameraPosition, forward: -place.columns.2.xyz)
         for root in roots { add(root, at: .identity, view) }
-        if !isGathering, !lamps.isEmpty {
+        hasShadowLights = !lamps.isEmpty || !spotLamps.isEmpty
+        if hasShadowLights, !isGathering {
             // The first shadow since the last frame: once more, with an eye to
             // what casts it.
             isGathering = true
-            (lights, placements, joints, draws, fades, lamps) = ([], [], [], [], [], [])
+            (lights, localLights, placements, joints, draws, fades, lamps, spotLamps) = ([], [], [], [], [], [], [], [])
             for root in roots { add(root, at: .identity, view) }
         }
-        hasShadowLights = !lamps.isEmpty
+        for lamp in lamps { addShadow(of: lamp, camera, at: place) }
+        for lamp in spotLamps.prefix(max(0, Self.maximumShadows - lamps.count)) { addShadow(of: lamp, seenIn: view.frustum) }
+        if hasLocalLights { spreadLights(in: view) }
         sort()
         batches = Self.batches(of: draws.count) { draws[$0].isAlike(draws[$1]) }
-        for lamp in lamps { addShadow(of: lamp, camera, at: place) }
         lamps = []
+        spotLamps = []
         candidates = []
         looks = []
     }
@@ -268,6 +323,25 @@ import SpriteKitShim
                 lamps.append(Lamp(light: lights.count, place: Self.unscaled(world), shadow: shadow))
             }
             lights.append(DirectionalLight(direction: back, color: SIMD4(linear: light.color).xyz * (light.intensity / 683)))
+        }
+        if let light = entity.components[PointLightComponent.self] {
+            hasLocalLights = true
+            add(LocalLight(place: world.columns.3.xyz, color: SIMD4(linear: light.color).xyz * (light.intensity / (4 * .pi * 683)), radius: light.attenuationRadius, exponent: light.attenuationFalloffExponent))
+        }
+        if let light = entity.components[SpotLightComponent.self] {
+            hasLocalLights = true
+            if entity.components.has(SpotLightComponent.Shadow.self) { hasSpotShadows = true }
+            let (inner, outer) = (cos(light.innerAngleInDegrees * .pi / 360), cos(light.outerAngleInDegrees * .pi / 360))
+            // A cone all the way round is none, as on Apple.
+            if inner > outer, light.outerAngleInDegrees < 360, let back = direction(world.normalMatrix.columns.2), back.sum().isFinite {
+                let isAdded = add(LocalLight(
+                    place: world.columns.3.xyz, color: SIMD4(linear: light.color).xyz * (light.intensity / (.pi * 683)), radius: light.attenuationRadius, exponent: light.attenuationFalloffExponent,
+                    direction: back, outer: outer, inner: inner
+                ))
+                if isAdded, let shadow = entity.components[SpotLightComponent.Shadow.self] {
+                    spotLamps.append(SpotLamp(light: localLights.count - 1, place: Self.unscaled(world), angle: light.outerAngleInDegrees * .pi / 180, radius: light.attenuationRadius, shadow: shadow))
+                }
+            }
         }
         if let model = entity.modelComponent {
             add(model, of: entity, entity.components[MeshInstancesComponent.self], at: world, casts: isGathering && (entity.components[DynamicLightShadowComponent.self]?.castsShadow ?? true), view, opacity)
@@ -515,6 +589,124 @@ extension LowLevelMesh.Part {
     fileprivate func isAlike(_ other: Self) -> Bool { indexOffset == other.indexOffset && indexCount == other.indexCount && topology == other.topology }
 }
 
+// MARK: - Local lights
+
+extension RealityFrame {
+    /// The most that light one picture, of those that reach what it shows.
+    /// Apple's has no such end.
+    public nonisolated static let maximumLocalLights = 255
+    package nonisolated static let maximumTiles = 1024
+    /// How many places `nearby` has.
+    package nonisolated static let maximumNearby = 12288
+
+    /// Whether it gives any light.
+    @discardableResult private mutating func add(_ light: LocalLight) -> Bool {
+        var light = light
+        guard light.color.max() > 0, light.color.sum().isFinite, light.radius > 0, light.place.sum().isFinite, !light.exponent.isNaN else { return false }
+        light.exponent = min(max(light.exponent, 0), 64)
+        localLights.append(light)
+        return true
+    }
+
+    /// Leaves out the lights that reach nothing in view, and notes for each part
+    /// of the picture which may reach what is there.
+    private mutating func spreadLights(in view: View) {
+        let size = SIMD2(Float(viewport.width), Float(viewport.height))
+        var kept = localLights.compactMap { light -> (light: LocalLight, low: SIMD2<Float>, high: SIMD2<Float>)? in
+            let ball = light.ball
+            guard !ball.radius.isFinite || view.frustum.mayShow(BoundingBox(min: ball.middle - ball.radius, max: ball.middle + ball.radius)) else { return nil }
+            // A pixel more, for one that is a little in is shaded in its middle.
+            let (low, high) = span(ball.middle, ball.radius), top = (1 - high.y) / 2 * size.y - 1, bottom = (1 - low.y) / 2 * size.y + 1
+            let (left, right) = ((low.x + 1) / 2 * size.x - 1, (high.x + 1) / 2 * size.x + 1)
+            guard right >= 0, bottom >= 0, left < size.x, top < size.y else { return nil }
+            return (light, SIMD2(max(left, 0), max(top, 0)), SIMD2(min(right, size.x - 1), min(bottom, size.y - 1)))
+        }
+        if kept.count > Self.maximumLocalLights {
+            // Those that are brightest from the eye, in their order.
+            let bright = kept.map { $0.light.color.max() / max(dot($0.light.place - view.eye, $0.light.place - view.eye), 1e-4) }
+            kept = bright.indices.sorted { bright[$0] > bright[$1] }.prefix(Self.maximumLocalLights).sorted().map { kept[$0] }
+        }
+        localLights = kept.map(\.light)
+        guard !kept.isEmpty else { return }
+        let most = Int(Float(Self.maximumTiles).squareRoot())
+        tile = max(8, (max(viewport.width, viewport.height) + most - 1) / most)
+        // Wider ones, should there be too many different runs.
+        while !spread(kept.map { ($0.low, $0.high) }) { tile *= 2 }
+    }
+
+    /// Whether there was room for it.
+    private mutating func spread(_ spans: [(low: SIMD2<Float>, high: SIMD2<Float>)]) -> Bool {
+        tilesAcross = (viewport.width + tile - 1) / tile
+        // A bit for each light.
+        var reaching = [SIMD4<UInt64>](repeating: SIMD4(), count: tilesAcross * ((viewport.height + tile - 1) / tile))
+        for (number, span) in spans.enumerated() {
+            let bit = UInt64(1) << UInt64(number & 63)
+            for row in Int(span.low.y) / tile...Int(span.high.y) / tile {
+                for column in Int(span.low.x) / tile...Int(span.high.x) / tile { reaching[row * tilesAcross + column][number >> 6] |= bit }
+            }
+        }
+        var known: [SIMD4<UInt64>: UInt32] = [SIMD4(): 0]
+        tiles = []
+        nearby = []
+        tiles.reserveCapacity(reaching.count)
+        for lights in reaching {
+            if let run = known[lights] { tiles.append(run); continue }
+            let first = nearby.count
+            for part in 0..<4 {
+                var bits = lights[part]
+                while bits != 0 {
+                    nearby.append(UInt8(part * 64 + bits.trailingZeroBitCount))
+                    bits &= bits - 1
+                }
+            }
+            guard nearby.count <= Self.maximumNearby else { return false }
+            let run = UInt32((first << 8) + (nearby.count - first))
+            known[lights] = run
+            tiles.append(run)
+        }
+        return true
+    }
+
+    /// From where to where a ball is seen, from −1 to 1 across the picture and up it.
+    private func span(_ middle: SIMD3<Float>, _ radius: Float) -> (low: SIMD2<Float>, high: SIMD2<Float>) {
+        guard radius.isFinite else { return (SIMD2(-1, -1), SIMD2(1, 1)) }
+        let seen = view.transform(point: middle), scale = SIMD2(projection.columns.0.x, projection.columns.1.y)
+        var (low, high) = (SIMD2<Float>(-1, -1), SIMD2<Float>(1, 1))
+        /// A camera's scale or angle may be less than nothing, and mirror it.
+        func bound(_ axis: Int, _ from: Float, _ to: Float) {
+            let ends = (from * scale[axis], to * scale[axis])
+            guard !ends.0.isNaN, !ends.1.isNaN else { return }
+            // Of one that is all to one side both stay there, for it to be left
+            // out by.
+            (low[axis], high[axis]) = (max(-1, min(ends.0, ends.1)), min(1, max(ends.0, ends.1)))
+        }
+        if projection.columns.2.w == 0 {
+            for axis in 0..<2 { bound(axis, seen[axis] - radius, seen[axis] + radius) }
+            return (low, high)
+        }
+        let depth = -seen.z
+        for axis in 0..<2 {
+            // By the two lines from the eye that touch it; one that goes
+            // behind the eye doesn't bound it.
+            let off = seen[axis], touch = off * off + depth * depth - radius * radius
+            guard touch > 0 else { continue }
+            let along = touch.squareRoot(), (lower, upper) = (depth * along + off * radius, depth * along - off * radius)
+            bound(axis, lower > 0 ? (off * along - depth * radius) / lower : -.infinity, upper > 0 ? (off * along + depth * radius) / upper : .infinity)
+        }
+        return (low, high)
+    }
+}
+
+extension RealityFrame.LocalLight {
+    /// The ball round all it reaches.
+    fileprivate var ball: (middle: SIMD3<Float>, radius: Float) {
+        guard direction != SIMD3(), outer > 0, radius.isFinite else { return (place, radius) }
+        // Through a narrow cone's tip and rim, or as wide as a wide one's.
+        if outer * outer > 0.5 { return (place - direction * (radius / (2 * outer)), radius / (2 * outer)) }
+        return (place - direction * (radius * outer), radius * (1 - outer * outer).squareRoot())
+    }
+}
+
 // MARK: - Shadows
 
 extension RealityFrame {
@@ -524,7 +716,8 @@ extension RealityFrame {
     /// empty, so that past its edge there is light.
     public nonisolated static let shadowCover = 1019
     /// Lights past this many shine through everything, as on Apple: the first
-    /// ones, in the order of the entities, have the shadows.
+    /// ones have the shadows, directional ones before spot lights and otherwise
+    /// in the order of the entities.
     public nonisolated static let maximumShadows = 8
 
     private mutating func addShadow(of lamp: Lamp, _ camera: Entity, at cameraPlace: float4x4) {
@@ -568,8 +761,7 @@ extension RealityFrame {
         }
         var projection = project(near: near)
         let isAutomatic = if case .automatic = lamp.shadow.shadowProjection { true } else { false }
-        let frustum = Frustum(projection, ignoringNear: isAutomatic)
-        var found = candidates.filter { $0.box.map(frustum.mayShow) ?? true }
+        let found = found(in: Frustum(projection, ignoringNear: isAutomatic))
         if isAutomatic {
             // Whatever is between the box and the light casts, however far off.
             let nearest = found.reduce(near) { nearest, candidate in
@@ -578,10 +770,57 @@ extension RealityFrame {
             }
             if nearest < near, nearest.isFinite { projection = project(near: nearest - width * 1e-3) }
         }
-        if let culling = lamp.shadow.cullModeOverride?.resolved {
-            for index in found.indices { found[index].caster.culling = culling }
+        lights[lamp.light].shadow = shadows.count
+        add(Shadow(layer: shadows.count, projection: projection, offset: lamp.shadow.depthBias * width / Float(Self.shadowCover)), of: found, lamp.shadow.cullModeOverride)
+    }
+
+    /// How many texels a spot light's map is across, all of them covered: a
+    /// little more than its cone.
+    public nonisolated static let spotShadowTexels = 512
+    private static let spotShadowCover: Float = 1.023
+
+    /// As many layers as the maps take.
+    public var shadowLayers: Int { (shadows.last?.layer ?? -1) + 1 }
+
+    private mutating func addShadow(of lamp: SpotLamp, seenIn view: Frustum) {
+        func plane(_ plane: SpotLightComponent.Shadow.ShadowClippingPlane, _ automatic: Float) -> Float { if case let .fixed(distance) = plane { distance } else { automatic } }
+        var near = plane(lamp.shadow.zNear, 0.01)
+        // Past what 32 bits can work with it is as far as can be.
+        let end = plane(lamp.shadow.zFar, lamp.radius), far = end > 1e9 ? .infinity : end, half = tan(lamp.angle / 2) * Self.spotShadowCover
+        guard near > 0, near.isFinite, far > near, half > 0, half.isFinite, lamp.angle < .pi, lamp.shadow.depthBias.isFinite else { return }
+        let fromLight = lamp.place.inverse
+        // As a perspective camera's.
+        func project(near: Float) -> float4x4 {
+            let z: (Float, Float) = far.isFinite ? (-(far + near) / (far - near), -2 * far * near / (far - near)) : (-1, -2 * near)
+            return float4x4(SIMD4(1 / half, 0, 0, 0), SIMD4(0, 1 / half, 0, 0), SIMD4(0, 0, z.0, -1), SIMD4(0, 0, z.1, 0)) * fromLight
         }
-        var casters = found.map(\.caster)
+        let projection = project(near: near)
+        // One that ends before the camera's view begins isn't looked at.
+        guard far.isInfinite || view.mayShow([near, far].flatMap { z in [-1, 1].flatMap { x in [-1, 1].map { y in lamp.place.transform(point: SIMD3(x * half * z, y * half * z, -z)) } } }) else { return }
+        let found = found(in: Frustum(projection))
+        if case .automatic = lamp.shadow.zNear {
+            // The further the near plane, the finer the depths. In steps, for
+            // what stands still to stay in the map while something moves.
+            let nearest = found.reduce(Float.infinity) { nearest, candidate in candidate.box.map { min(nearest, -$0.transformed(by: fromLight).max.z) } ?? 0 }
+            near = max(near, exp2(log2(min(nearest * 0.99, far * 0.5, 1e6)).rounded(.down)))
+        }
+        // Four in a layer, after the directional lights'.
+        let place = shadows.last.map { last in last.isQuarter ? last.layer * 4 + last.corner.x / Self.spotShadowTexels + last.corner.y / Self.spotShadowTexels * 2 + 1 : (last.layer + 1) * 4 } ?? 0
+        localLights[lamp.light].shadow = shadows.count
+        add(Shadow(
+            layer: place / 4, corner: SIMD2(place & 1, place >> 1 & 1) &* Self.spotShadowTexels, isQuarter: true,
+            projection: project(near: near), offset: lamp.shadow.depthBias * 2 * half / Float(Self.spotShadowTexels)
+        ), of: found, lamp.shadow.cullModeOverride)
+    }
+
+    private func found(in frustum: Frustum) -> [Candidate] { candidates.filter { $0.box.map(frustum.mayShow) ?? true } }
+
+    /// With what casts it.
+    private mutating func add(_ shadow: Shadow, of found: [Candidate], _ cullMode: MaterialParameterTypes.FaceCulling?) {
+        var casters = found.map(\.caster), shadow = shadow
+        if let culling = cullMode?.resolved {
+            for index in casters.indices { casters[index].culling = culling }
+        }
         casters.sort { a, b in
             if (a.drawnHoles == nil) != (b.drawnHoles == nil) { return a.drawnHoles == nil }
             if a.culling != b.culling { return a.culling.rawValue < b.culling.rawValue }
@@ -591,11 +830,9 @@ extension RealityFrame {
             if let holes = a.drawnHoles?.hash, let others = b.drawnHoles?.hash, holes != others { return holes < others }
             return a.placement < b.placement
         }
-        lights[lamp.light].shadow = shadows.count
-        shadows.append(Shadow(
-            projection: projection, offset: lamp.shadow.depthBias * width / Float(Self.shadowCover), casters: casters,
-            batches: Self.batches(of: casters.count) { casters[$0].isAlike(casters[$1]) }
-        ))
+        shadow.batches = Self.batches(of: casters.count) { casters[$0].isAlike(casters[$1]) }
+        shadow.casters = casters
+        shadows.append(shadow)
     }
 }
 
@@ -629,6 +866,11 @@ struct Frustum {
             rows.columns.3 + rows.columns.1, rows.columns.3 - rows.columns.1,
             rows.columns.3 - rows.columns.2,
         ] + (ignoringNear ? [] : [near])
+    }
+
+    /// False only if all of what has these corners is outside one plane.
+    func mayShow(_ corners: [SIMD3<Float>]) -> Bool {
+        planes.allSatisfy { plane in corners.contains { dot(plane.xyz, $0) + plane.w >= 0 } }
     }
 
     /// False only if the whole box is outside one plane.

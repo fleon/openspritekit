@@ -151,6 +151,16 @@ import simd
             sun.shadow = each
             all += held()
         }
+        func plane(_ plane: SpotLightComponent.Shadow.ShadowClippingPlane) -> Float { if case let .fixed(distance) = plane { distance } else { -1 } }
+        let bulb = PointLight(), lamp = SpotLight()
+        record("a point light as it comes", [bulb.light, PointLightComponent(color: .red, intensity: 5)].flatMap { [$0.intensity, $0.attenuationRadius, $0.attenuationFalloffExponent] })
+        record("a spot light as it comes", [lamp.light, SpotLightComponent(color: .red, intensity: 5)].flatMap { [$0.intensity, $0.innerAngleInDegrees, $0.outerAngleInDegrees, $0.attenuationRadius, $0.attenuationFalloffExponent] })
+        var cast = [lamp.shadow == nil ? 0 : 1, lamp.components.has(SpotLightComponent.Shadow.self) ? 1 : 0, Float(1)]
+        if let shadow = lamp.shadow { cast += [shadow.depthBias, shadow.cullModeOverride == nil ? 0 : 1, plane(shadow.zNear), plane(shadow.zFar)] }
+        lamp.shadow = .init()
+        cast.append(lamp.components.has(SpotLightComponent.Shadow.self) ? 1 : 0)
+        lamp.shadow = nil
+        record("a spot light's shadow", cast + [lamp.shadow == nil ? 0 : 1, lamp.components.has(SpotLightComponent.Shadow.self) ? 1 : 0])
         record("a sun's shadow", all + [Shadow() == Shadow(maximumDistance: 5, depthBias: 1) ? 1 : 0, Shadow() == Shadow(maximumDistance: 6) ? 1 : 0])
 
         let place = LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0), other3 = LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: 0)
