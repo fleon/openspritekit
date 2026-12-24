@@ -33,6 +33,19 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
     /// what's baked at a density (blurs, cached textures) to redo.
     public var onDensityChange: ((SKScene) -> Void)?
 
+    /// Set, the scale is for a picture behind the view (`PlatformReality`'s
+    /// `RealityBackdrop.renderScale`), which is told it here, and the view
+    /// itself keeps all the screen's pixels: slow 3D never blurs an
+    /// interface. It is then the picture's frames that are timed
+    /// (`pictureWasDrawn`), and no longer the view's, which don't wait for
+    /// them.
+    public var onPictureScale: ((Double) -> Void)? {
+        didSet {
+            applied.map { onPictureScale?($0.scale) }
+            fitDrawable()
+        }
+    }
+
     private weak var view: SKView?
     private weak var forwarded: (any SKViewDelegate)?
     private var governor: RenderScaleGovernor
@@ -58,13 +71,22 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
 
     public func view(_ view: SKView, shouldRenderAtTime time: TimeInterval) -> Bool {
         let renders = forwarded?.view?(view, shouldRenderAtTime: time) ?? true
-        if renders, governs, !governor.isDecided, DisplaySettings.configuration.isMeasured(view.scene), let applied, let last = lastFrame, time > last,
-           governor.add(frame: time - last, budget: DisplaySettings.frameBudget(rate: applied.rate, refresh: view.window?.screen.maximumFramesPerSecond)) {
-            // Drawn from the next scene on (`apply`).
-            DisplaySettings.noteAutoChosen(governor.rung)
-        }
+        if renders, onPictureScale == nil, let last = lastFrame, time > last { measure(time - last) }
         lastFrame = renders ? time : lastFrame
         return renders
+    }
+
+    /// A picture behind the view was drawn this long after the last one
+    /// (`RealityBackdrop.onFrame`).
+    public func pictureWasDrawn(after elapsed: TimeInterval) {
+        if onPictureScale != nil { measure(elapsed) }
+    }
+
+    private func measure(_ frame: TimeInterval) {
+        guard governs, !governor.isDecided, let view, DisplaySettings.configuration.isMeasured(view.scene), let applied,
+              governor.add(frame: frame, budget: DisplaySettings.frameBudget(rate: applied.rate, refresh: view.window?.screen.maximumFramesPerSecond)) else { return }
+        // Drawn from the next scene on (`apply`).
+        DisplaySettings.noteAutoChosen(governor.rung)
     }
 
     /// The scale the governor stands at, for the next scene: called as a
@@ -75,9 +97,14 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
         applyRate(governor.rate)
         guard let view, view.window != nil, governor.scale != applied?.scale else { return }
         applied?.scale = governor.scale
+        setDensity(of: view)
+        DisplaySettings.running = governor.rung
+    }
+
+    private func setDensity(of view: SKView) {
+        onPictureScale?(governor.scale)
         view.contentScaleFactor = pixels(for: governor.scale)
         fitDrawable()
-        DisplaySettings.running = governor.rung
     }
 
     /// What the governor stands at, under the scene on screen, laid out
@@ -87,10 +114,9 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
         applyRate(governor.rate)
         guard rescaled, let view, view.window != nil else { return }
         applied?.scale = governor.scale
-        view.contentScaleFactor = pixels(for: governor.scale)
-        fitDrawable()
+        setDensity(of: view)
         DisplaySettings.running = governor.rung
-        if let scene = view.scene { densityChanged(in: scene) }
+        if onPictureScale == nil, let scene = view.scene { densityChanged(in: scene) }
     }
 
     private func applyRate(_ rate: Int) {
@@ -145,7 +171,7 @@ public final class RenderScaleController: NSObject, SKViewDelegate {
     /// The view's pixels a point at `scale` of the screen's.
     private func pixels(for scale: Double) -> CGFloat {
         let screen = view?.window?.screen.nativeScale ?? 1
-        return max(screen * CGFloat(scale), 1)
+        return max(screen * CGFloat(onPictureScale == nil ? scale : 1), 1)
     }
 }
 #endif

@@ -56,12 +56,16 @@ Reality/               A package of its own, which only a 3D game depends on
     CRealityGL/        The GLES 3 headers, by platform; on a Mac, ANGLE's
                        functions looked up at run time (tests and parity).
     RealityGLES/       Every GL call: programs, meshes, shadow maps, passes.
+    PlatformReality/   The picture behind an SKView, by one API: RealityGLES
+                       off Apple, a Metal view on it.
   Tests/               Host tests, against numbers and pictures of Apple's.
   Parity/              Neutral scenes, drawn by both sides and compared;
                        Apple's pictures; the probes that measured Apple's
                        light; the benchmark.
-  Demo/                A SpriteKit scene over a 3D one, for each shell.
-  Scripts/             parity.sh, on-device.sh, demo-android.sh, angle.sh.
+  Demo/                A SpriteKit scene over a 3D one, for each shell and
+                       for an iPhone.
+  Scripts/             parity.sh, shaders.sh, on-device.sh, demo-android.sh,
+                       demo-apple.sh, angle.sh.
   RealityModules/      A package that owns the module name `RealityKit` off
                        Apple, as Modules/ does SpriteKit's.
 ```
@@ -112,13 +116,20 @@ screen's, so slow 3D never blurs the interface. `RenderScaleGovernor` still
 chooses it once for a device: a game with 3D has it measure those scenes
 (`GameHost.isMeasured`), and one that adds 3D later has it choose again.
 
-`Reality/Demo` is all of this at its smallest, for Android, the web and
-Windows. Until `PlatformReality` is there, a game sets it up as the demo does:
+`PlatformReality` sets it up, with the same few lines on Apple's platforms:
 
 ```swift
-view.allowsTransparency = true
-view.backdrop = RealityBackdrop(renderer, gl: RealityGLRenderer())
+import PlatformReality
+
+let backdrop = RealityBackdrop(renderer)
+backdrop.postEffect = effect        // Nil shows the picture as it is, in sRGB.
+backdrop.show(behind: view)         // And `hide()`, which frees what it draws into.
 ```
+
+The renderer runs with the view: at its frame rate, still while it is paused.
+The game moves its entities in the scene's `update` and draws nothing itself.
+`Reality/Demo` is all of this at its smallest, one source for Android, the web,
+Windows and an iPhone.
 
 The pass is drawn upside down, so its first row is the top of the picture, as
 Metal's is. `screen_position`, `dfdy` and `CameraOutput.colorTextures` then
@@ -132,10 +143,30 @@ mean the same on both sides with no correction in a shader.
 | Anisotropic filtering | `GL_EXT_texture_filter_anisotropic` | Trilinear |
 | Float textures filtered | Half float: core in ES 3 | |
 
-**On Apple** the same arrangement is a view that draws `RealityRenderer`'s
-texture, under an `SKView` with `allowsTransparency`. A toolkit module,
-`PlatformReality`, will hold it for both sides, so a game writes neither: it
-hands over its `RealityRenderer`, a post effect and its `SKView`.
+**On Apple** the same arrangement is a view of its own right behind the
+`SKView`, in whatever holds that. `PlatformReality` keeps it where the `SKView`
+is and as see-through as it is, through animations too. It draws each of
+`RealityRenderer`'s textures there once the renderer says it is done. Two views
+are two layers, and nothing holds one back for the other: the 3D can be a frame
+or two behind the interface, and slow 3D doesn't slow the interface.
+
+**The render scale** is then the backdrop's (`renderScale`), and the interface
+keeps the screen's pixels. A game whose `RenderScaleController` chooses it says
+so once, and hands it the picture's own frames to choose by, for the view's say
+nothing of slow 3D:
+
+```swift
+scales.onPictureScale = { backdrop.renderScale = $0 }
+backdrop.onFrame = { scales.pictureWasDrawn(after: $0) }
+```
+
+Off Apple the shell's renderer does it by itself.
+
+**An app on Apple has to be linked with a current SDK**, as one Xcode builds is.
+RealityKit goes by the SDK the executable says it was linked with, and to an old
+one it plays `.autoReverse` once and stops. The port does what it does for a
+current one. SwiftPM writes the package's oldest iOS there for an executable of
+its own, which `Scripts/demo-apple.sh` puts right.
 
 **Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
 iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
@@ -248,9 +279,15 @@ void brick() {
 - **Lighting:** the function only describes the surface, as on Apple. The port
   adds its own vertex stage, lights and shadow round it and builds one program
   for each function, lighting model and kind of mesh.
-- **Checking:** a tool will hold the two sets of names together and compile
-  every GLSL function, so a missing or broken twin fails a build and not a
-  player.
+- **Checking:** `Reality/Scripts/shaders.sh <folder>...` holds the `.metal` and
+  `.glsl` files in a game's folders to each other, and compiles both, the GLSL
+  functions in each kind of program the port builds round one. A missing twin,
+  one of another kind and one that doesn't compile are named by file and line,
+  and the script fails: make it one of the game's checks. It needs a Mac with
+  Xcode's Metal toolchain, and its GLSL compiler is ANGLE's, as on Windows; a
+  phone's may still find something. It doesn't tell whether two twins look
+  alike. In GLSL, a function that takes nothing and returns nothing is one a
+  game can name: a helper that is one only by accident goes in `--except`.
 
 ### A post effect of the game's
 
@@ -263,6 +300,16 @@ pixels:
 void grade() {
     float3 color = texture(post_picture, post_uv()).rgb * post_value(0).x;
     post_set_color(pow(saturate(color), float3(1.0 / 2.2)));
+}
+```
+
+```metal
+struct Post { float4 position [[position]]; float2 uv [[user(post_uv)]]; };
+
+fragment float4 grade(Post in [[stage_in]], texture2d<float> picture [[texture(0)]], constant float4 *values [[buffer(0)]]) {
+    constexpr sampler smooth(filter::linear);
+    float3 color = picture.sample(smooth, in.uv).rgb * values[0].x;
+    return float4(pow(saturate(color), 1.0 / 2.2), 1.0);
 }
 ```
 
@@ -699,9 +746,12 @@ with its `scale` for half the height, and goes straight ahead.
 - **Depth is reversed** in `screen_position().z`: 1 at the near plane.
 - **Mirrored models** aren't turned back: a negative scale shows a model's
   insides, as it does the port's.
-- **The camera's scale** changes nothing. Setting `activeCamera` to nil, or to
-  an entity with no camera, keeps the last one, and a camera that isn't in the
-  renderer's `entities`, or is disabled, leaves the texture as it was.
+- **The camera's scale** changes nothing.
+- **With no camera nothing is drawn**, not even the background: the texture stays
+  as it was while `activeCamera` is nil, has no camera, is disabled or isn't in
+  the renderer's `entities`. Animations go on. When it is nil Apple's renderer
+  also never calls `onComplete` or runs `actionsAfterRender`: a queue that waits
+  for them waits for good.
 - **Part of a texture:** with a viewport smaller than the texture, the rest is
   cleared, even over `.outputTexture()`: to an alpha of 0 with tone mapping on
   and of 1 with it off.
@@ -954,7 +1004,7 @@ Each step draws something, and has its parity scenes and its tests:
 9. Skeletons, clips and blending. *Built.*
 10. Point and spot lights, picking, the rest of the subset. *All but geometry
     modifiers and image-based light is built.*
-11. `PlatformReality` and the shader pair checker.
+11. `PlatformReality` and the shader pair checker. *Built.*
 
 ## Not matched
 

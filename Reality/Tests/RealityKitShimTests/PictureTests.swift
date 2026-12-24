@@ -1,6 +1,8 @@
 import Foundation
+import PlatformReality
 import RealityKitShim
 @testable import RealityParity
+import SpriteKitShim
 import Testing
 
 /// Every parity scene drawn through ANGLE, against Apple's picture of it.
@@ -18,6 +20,21 @@ import Testing
     /// What is behind an `SKView` reaches the screen as sRGB, the right way up.
     @Test func aBackdropKeepsColoursAndPlaces() throws {
         #expect(try #require(Port()).misplaced(.shapes) == 0)
+    }
+
+    @Test func aBackdropIsBehindOneViewAtATime() throws {
+        let port = try #require(Port()), first = SKView(bounds: .zero), second = SKView(bounds: .zero)
+        let backdrop = RealityBackdrop(try RealityRenderer(), gl: port.renderer), other = RealityBackdrop(try RealityRenderer(), gl: port.renderer)
+        backdrop.show(behind: first)
+        backdrop.show(behind: second)
+        #expect(first.backdrop == nil && !first.allowsTransparency)
+        #expect(second.backdrop === backdrop && second.allowsTransparency)
+        // What another has taken the place of has nothing to take away.
+        other.show(behind: second)
+        backdrop.hide()
+        #expect(second.backdrop === other && second.allowsTransparency)
+        other.hide()
+        #expect(second.backdrop == nil && !second.allowsTransparency)
     }
 
     @Test func aSceneThatHasGoneLeavesNothing() throws {

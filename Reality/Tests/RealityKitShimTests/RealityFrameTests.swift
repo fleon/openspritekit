@@ -510,13 +510,18 @@ struct RealityFrameTests {
         #expect(!entity.isActive)
     }
 
-    @Test func keepsTheLastCamera() throws {
+    /// As Apple's draws nothing then, not even its background.
+    @Test func drawsNothingByNoCamera() throws {
         let renderer = try renderer()
-        let before = try frame(renderer).viewProjection
+        _ = try frame(renderer)
+        let camera = renderer.activeCamera, other = Entity()
         renderer.activeCamera = nil
-        #expect(try frame(renderer).viewProjection == before)
-        renderer.activeCamera = Entity()
-        #expect(try frame(renderer).viewProjection == before)
+        #expect(renderer.makeFrame(width: 100, height: 100) == nil)
+        renderer.entities.append(other)
+        renderer.activeCamera = other
+        #expect(renderer.makeFrame(width: 100, height: 100) == nil)
+        renderer.activeCamera = camera
+        _ = try frame(renderer)
     }
 
     @Test func cameraMustBeInTheScene() throws {

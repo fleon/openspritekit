@@ -1,4 +1,4 @@
-// The demo's shaders. A game has a Metal function of each name beside these.
+// The demo's shaders. `demo.metal` has a function of each name for Apple's.
 
 void bands() {
     float3 place = geometry_model_position();

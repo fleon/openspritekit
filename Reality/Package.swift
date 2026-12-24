@@ -7,7 +7,9 @@ import PackageDescription
 // As with the root package, a Mac builds the port itself, which is how it is
 // tested and compared with Apple's; iPhone, iPad, Apple TV and the Mac app
 // (Catalyst) build a passthrough to Apple's RealityKit.
-let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: [.android, .linux, .macOS, .windows, .wasi]))
+let shimPlatforms: [Platform] = [.android, .linux, .macOS, .windows, .wasi]
+let onShim = TargetDependencyCondition.when(platforms: shimPlatforms)
+let shimDefine = SwiftSetting.define("SPRITEKIT_SHIM", .when(platforms: shimPlatforms))
 let v5 = SwiftSetting.swiftLanguageMode(.v5)
 let mainActor = SwiftSetting.defaultIsolation(MainActor.self)
 let shim = Target.Dependency.product(name: "SpriteKitShim", package: "openspritekit")
@@ -18,6 +20,7 @@ let package = Package(
     products: [
         .library(name: "RealityKitShim", targets: ["RealityKitShim"]),
         .library(name: "RealityGLES", targets: ["RealityGLES"]),
+        .library(name: "PlatformReality", targets: ["PlatformReality"]),
     ],
     dependencies: [
         .package(path: ".."),
@@ -41,6 +44,17 @@ let package = Package(
             path: "Sources/RealityGLES",
             swiftSettings: [v5, shimDefine, mainActor]
         ),
+        // What puts a `RealityRenderer`'s picture behind an `SKView`, by one
+        // API on both sides: a Metal view of its own on Apple, `RealityGLES` in
+        // the shell's context elsewhere. The one module here that is the
+        // toolkit's, and here rather than in Platform/ because no 2D game has
+        // a use for it.
+        .target(
+            name: "PlatformReality",
+            dependencies: ["RealityKitShim", .target(name: "RealityGLES", condition: onShim), shim],
+            path: "Sources/PlatformReality",
+            swiftSettings: [v5, shimDefine, mainActor]
+        ),
         // The port's half of `Scripts/parity.sh`, and its benchmark; Apple's
         // half is built by the script, against Apple's RealityKit.
         .executableTarget(
@@ -54,7 +68,7 @@ let package = Package(
         ),
         .testTarget(
             name: "RealityKitShimTests",
-            dependencies: ["RealityKitShim", "RealityParity", shim],
+            dependencies: ["RealityKitShim", "PlatformReality", "RealityParity", shim],
             path: "Tests/RealityKitShimTests",
             swiftSettings: [v5, shimDefine, mainActor]
         ),

@@ -69,6 +69,8 @@ final class RuntimeLibrary: MTLLibrary, @unchecked Sendable {
 /// material can be drawn with, or a whole picture.
 public final class SurfaceFunction: Hashable, Sendable {
     public let name: String
+    /// Where its file names it.
+    package let line: Int
     /// Its file, without the functions it never comes to. What is left is on
     /// the lines it was.
     package let source: String
@@ -85,8 +87,9 @@ public final class SurfaceFunction: Hashable, Sendable {
     /// the time or the camera.
     package let readsMoment: Bool
 
-    private init(name: String, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
+    private init(name: String, line: Int, source: String, words: Set<String>, ownNames: Set<String>, samplers: [TextureSlot: SamplerSettings]) {
         self.name = name
+        self.line = line
         self.source = source
         self.words = words
         self.ownNames = ownNames
@@ -107,7 +110,7 @@ public final class SurfaceFunction: Hashable, Sendable {
 
     package static func named(_ name: String, in library: any MTLLibrary) -> SurfaceFunction? { (library as? RuntimeLibrary)?.function(named: name) }
 
-    static func all(in source: String) throws -> [SurfaceFunction] {
+    package static func all(in source: String) throws -> [SurfaceFunction] {
         if let functions = known.withLock({ $0[source] }) { return functions }
         // The byte order mark is one that Windows' editors put first.
         var source = source.replacingOccurrences(of: "\r\n", with: "\n")
@@ -115,6 +118,7 @@ public final class SurfaceFunction: Hashable, Sendable {
         let parts = Part.all(in: source)
         // Those an `#if` may leave out are taken from the port only there.
         let ownNames = Set(parts.flatMap { part in part.directives.filter { !$0.isInIf }.compactMap { macro($0.line) } + [part.isInIf ? nil : part.name].compactMap { $0 } })
+        let macros = parts.flatMap(\.macros)
         var functions: [SurfaceFunction] = [], met: [String: Bool] = [:], samplers: [TextureSlot: SamplerSettings] = [:]
         for part in parts {
             for directive in part.directives {
@@ -132,14 +136,20 @@ public final class SurfaceFunction: Hashable, Sendable {
             while isGrowing {
                 isGrowing = false
                 for (index, other) in parts.enumerated() where !isIn[index] {
-                    guard let called = other.name, words.contains(called) else { continue }
+                    // One that a macro names can be called anything.
+                    guard let called = other.name, words.contains(called) || macros.contains(where: { $0.name == called }) else { continue }
                     isIn[index] = true
                     isGrowing = true
                     words.formUnion(other.words)
                 }
+                // A macro comes to nothing where it isn't used.
+                for (name, comesTo) in macros where words.contains(name) && !words.isSuperset(of: comesTo) {
+                    isGrowing = true
+                    words.formUnion(comesTo)
+                }
             }
             let text = zip(parts, isIn).map { $0.text(of: source, isWhole: $1, besides: ownNames) }.joined()
-            functions.append(SurfaceFunction(name: name, source: text, words: words, ownNames: ownNames, samplers: samplers))
+            functions.append(SurfaceFunction(name: name, line: source[..<(part.named ?? part.range.lowerBound)].count { $0 == "\n" } + 1, source: text, words: words, ownNames: ownNames, samplers: samplers))
         }
         return known.withLock { known in
             if let functions = known[source] { return functions }
@@ -153,9 +163,13 @@ public final class SurfaceFunction: Hashable, Sendable {
         var range: Range<String.Index>
         /// Nil for what isn't a function.
         var name: String?
+        /// Where that stands.
+        var named: String.Index?
         /// Whether it takes nothing and returns nothing.
         var isSurface = false
         var words: Set<String> = []
+        /// What it defines, and what is in that.
+        var macros: [(name: String, words: Set<String>)] = []
         /// The lines before it that begin with #, or in it.
         var directives: [(line: String, range: Range<String.Index>, isInIf: Bool)] = []
         /// Whether an `#if` round it says if it is there.
@@ -190,7 +204,7 @@ public final class SurfaceFunction: Hashable, Sendable {
             // What has been read since the last thing ended.
             var start = source.startIndex, open = Part(range: start..<start), head: [Token.Kind] = []
             func isOpen(_ mark: Character) -> Bool { mark == "{" || mark == "(" || mark == "[" }
-            var isBody = false
+            var isBody = false, word: String.Index?
             // Where each `#if` not yet ended found it: the other side begins
             // from there too.
             var branches: [(depth: Int, head: [Token.Kind], isBody: Bool, name: String?, isSurface: Bool)] = []
@@ -200,7 +214,9 @@ public final class SurfaceFunction: Hashable, Sendable {
             for token in Token.all(in: source) {
                 switch token.kind {
                 case .word where skipped > 0, .mark where skipped > 0: continue
-                case let .word(word): open.words.insert(word)
+                case let .word(name):
+                    open.words.insert(name)
+                    word = token.range.lowerBound
                 case let .directive(line):
                     let words = line.split { !Token.isInWord($0) }.map(String.init)
                     if skipped > 0 {
@@ -212,7 +228,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                         skipped = 1
                     }
                     open.directives.append((line, token.range, !branches.isEmpty))
-                    open.words.formUnion(words)
+                    if let name = SurfaceFunction.macro(line) { open.macros.append((name, Set(words))) }
                     switch words.first {
                     case "if", "ifdef", "ifndef":
                         branches.append((depth, head, isBody, open.name, open.isSurface))
@@ -237,6 +253,7 @@ public final class SurfaceFunction: Hashable, Sendable {
                         let taken = head[(bracket + 1)...].dropLast()
                         open.isSurface = bracket == 2 && head[0] == .word("void") && (taken.isEmpty || Array(taken) == [.word("void")])
                     }
+                    if mark == "(", depth == 0, !isBody { open.named = word }
                     if isOpen(mark) { depth += 1 }
                     if mark == "}" || mark == ")" || mark == "]" { depth = max(0, depth - 1) }
                     if depth == 0, mark == ";" || (mark == "}" && isBody) {

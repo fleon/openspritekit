@@ -215,11 +215,12 @@ jobs:
             -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO | tail -200
           exit "${PIPESTATUS[0]}"
-      # Where the port steps aside for Apple's RealityKit.
+      # Where the port steps aside for Apple's RealityKit, and what shows
+      # either behind an SKView.
       - name: Build Reality
         working-directory: Reality
         run: |
-          xcodebuild build -scheme RealityKitShim \
+          xcodebuild build -scheme PlatformReality \
             -destination '${{ matrix.destination }}' \
             -skipMacroValidation -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO | tail -200

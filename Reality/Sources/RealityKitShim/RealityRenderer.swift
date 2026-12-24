@@ -133,10 +133,6 @@ public class RealityRenderer {
         if let index = roots.firstIndex(where: { $0 === root }) { takeRoot(at: index) }
     }
 
-    /// The camera last drawn from, which goes on being used while there is
-    /// no other, as Apple's does.
-    private var lastCamera: Entity?
-
     @MainActor public var entities: EntityCollection {
         get { EntityCollection(renderer: self) }
         set {
@@ -196,9 +192,8 @@ public class RealityRenderer {
     /// The frame as it stands, for an output of this many pixels. Nil with
     /// nothing to see it by.
     @MainActor public func makeFrame(width: Int, height: Int, viewport: CameraOutput.RelativeViewport = .init(originX: 0, originY: 0, width: 1, height: 1)) -> RealityFrame? {
-        if let activeCamera, activeCamera.hasCamera { lastCamera = activeCamera }
         // A camera has to be somewhere in the renderer's own hierarchy.
-        guard let camera = lastCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
+        guard let camera = activeCamera, camera.hasCamera, camera.root.renderer === self, camera.isEnabledInHierarchy else { return nil }
         let frame = RealityFrame(roots: roots, camera: camera, settings: cameraSettings, width: width, height: height, viewport: viewport, time: Float(time), expectsShadows: hadShadowLights)
         hadShadowLights = frame.hasShadowLights
         return frame
