@@ -80,7 +80,15 @@ import Testing
         #expect(try problems(brick + grade, excepted: ["glass"]) == [])
         #expect(try problems(brick + glass + grade + "// more()\nvoid\nmore() {}\n") == ["a.glsl:6: more has no twin in Metal"])
         #expect(try problems(brick + glass + "void grade() {}\n") == ["a.metal:8: grade is a post effect in Metal and a surface shader in a.glsl"])
-        #expect(try problems(brick + glass + grade, metal: "[[visible]] void wave(realitykit::geometry_parameters params) {}") == ["a.metal:10: wave is a geometry modifier, which there are none of off Apple"])
+        let wave = "[[visible]] void wave(realitykit::geometry_parameters params) {}"
+        #expect(try problems(brick + glass + grade, metal: wave) == ["a.metal:10: the geometry modifier wave has no twin in GLSL"])
+        #expect(try problems(brick + glass + grade + "void wave() { geometry_set_model_position_offset(float3(0.0, sin(uniforms_time()), 0.0)); }\n", metal: wave) == [])
+        #expect(try problems(brick + glass + grade + "void wave() { geometry_set_uv0(texture(textures_custom, geometry_uv0()).xy); }\n", metal: wave) == [])
+        #expect(try problems(brick + glass + grade + "void wave() { surface_set_opacity(1.0); }\n", metal: wave) == ["a.metal:10: wave is a geometry modifier in Metal and a surface shader in a.glsl"])
+        // What tells neither can be both.
+        #expect(try problems(brick + glass + grade + "void wave() { uniforms_time(); }\n", metal: wave) == [])
+        let torn = try problems(brick + glass + grade + "void wave() {\n    geometry_set_normal(nothing);\n}\n", metal: wave)
+        #expect(!torn.isEmpty && torn.allSatisfy { $0.hasPrefix("a.glsl:5: ") && $0.hasSuffix("(in wave)") }, "\(torn)")
         // A name of the game's own isn't the port's.
         #expect(try problems("float post_sharpness() { return 1.0; }\nvoid brick() { surface_set_roughness(post_sharpness()); }\n" + glass + grade) == [])
         // Nor does a macro make one of all that is in its file.

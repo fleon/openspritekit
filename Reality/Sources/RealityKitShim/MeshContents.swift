@@ -276,17 +276,18 @@ extension MeshResource {
         let skeletons = content.skeletons.filter(\.isUsable)
         var instances = content.instances.filter { content.models[$0.model] != nil }
         if instances.isEmpty { instances = content.models.map { Instance(id: "\($0.id)_instance", model: $0.id) } }
-        var data: [MeshData] = [], models: [Named] = [], details: [LowLevelMesh.Detail] = [], first = 0
+        var data: [MeshData] = [], models: [Named] = [], details: [LowLevelMesh.Detail] = [], first = 0, placed = 0
         for model in content.models {
             var parts = try model.parts.compactMap { part in try MeshData(part, skeletons).map { (id: part.id, data: $0) } }
             // Apple's poses no part of a model unless all of them have joints.
             if parts.contains(where: { $0.data.influences == nil }) { for index in parts.indices { parts[index].data.influences = nil } }
             models.append(Named(id: model.id, parts: parts.map(\.id)))
             for (number, instance) in instances.filter({ $0.model == model.id }).enumerated() {
+                defer { placed += 1 }
                 let place = instance.transform == .identity ? nil : instance.transform
                 for (index, part) in parts.enumerated() {
                     details.append(.init(
-                        data: data.count + index, index: first + index, local: index, isRepeat: number > 0, place: place,
+                        data: data.count + index, index: first + index, local: index, isRepeat: number > 0, instance: placed, place: place,
                         skin: part.data.influences.map { .init(skeleton: part.data.skeleton, boxes: $0.boxes, sums: $0.sums, lacks: part.data.lacks) }
                     ))
                 }

@@ -11,8 +11,10 @@ struct RealityGLError: Error, CustomStringConvertible {
 final class GLProgram {
     let object = GLObject(.program)
     private var places: [String: GLint] = [:]
-    /// The textures it reads, for a surface's.
+    /// The textures it reads, for a surface's, and those its geometry modifier
+    /// does.
     private(set) var slots: [TextureSlot] = []
+    private(set) var modifierSlots: [TextureSlot] = []
 
     init(vertex: String, fragment: String) throws {
         for (type, source) in [(GL_VERTEX_SHADER, vertex), (GL_FRAGMENT_SHADER, fragment)] {
@@ -42,10 +44,15 @@ final class GLProgram {
             if place >= 0 { glUniform1i(place, unit) }
         }
         for slot in TextureSlot.allCases {
-            let place = glGetUniformLocation(object.name, "textures_\(slot.name)")
-            guard place >= 0 else { continue }
-            glUniform1i(place, Shaders.unit(of: slot))
-            slots.append(slot)
+            let place = glGetUniformLocation(object.name, "textures_\(slot.name)"), modifiers = glGetUniformLocation(object.name, "port_texture_\(slot.name)")
+            if place >= 0 {
+                glUniform1i(place, Shaders.unit(of: slot))
+                slots.append(slot)
+            }
+            if modifiers >= 0 {
+                glUniform1i(modifiers, Shaders.modifierUnit(of: slot))
+                modifierSlots.append(slot)
+            }
         }
     }
 
@@ -54,6 +61,29 @@ final class GLProgram {
         let place = glGetUniformLocation(object.name, uniform)
         places[uniform] = place
         return place
+    }
+
+    /// How a geometry modifier counts what is drawn next, if it does.
+    func count(_ counts: SIMD2<Int32>, areCopies: Bool) {
+        let at = place(of: "u_counts")
+        if at >= 0 { glUniform3i(at, counts.x, counts.y, areCopies ? 1 : 0) }
+    }
+
+    /// Who looks at what is drawn next, for a shader that asks.
+    func look(from view: float4x4, _ projection: float4x4) {
+        func set(_ name: String, _ matrix: () -> float4x4) {
+            let at = place(of: name)
+            guard at >= 0 else { return }
+            var matrix = matrix()
+            withUnsafeBytes(of: &matrix) { glUniformMatrix4fv(at, 1, 0, $0.bindMemory(to: GLfloat.self).baseAddress) }
+        }
+        set("u_lightView") { view }
+        set("u_lightProjection") { projection }
+        set("u_lightUnprojection") { projection.inverse }
+        let at = place(of: "u_lightPlace")
+        guard at >= 0 else { return }
+        let from = view.inverse.columns.3
+        glUniform3f(at, from.x, from.y, from.z)
     }
 
     private static func log(_ read: (GLsizei, UnsafeMutablePointer<GLsizei>, UnsafeMutablePointer<GLchar>) -> Void) -> String {
@@ -114,10 +144,10 @@ final class GLPrograms {
     /// of the picture is as it was.
     private func surface(_ look: SurfaceLook) throws -> GLProgram {
         do {
-            return try GLProgram(vertex: Shaders.surfaceVertex(look), fragment: Shaders.surfaceFragment(look))
+            return try GLProgram(vertex: Shaders.surfaceVertex(look), fragment: look.isWhole ? Shaders.shadowFragment : Shaders.surfaceFragment(look))
         } catch {
-            guard let function = look.function else { throw error }
-            print("Shaders: \(function.name): \(error)")
+            guard look.isOwn else { throw error }
+            print("Shaders: \([look.function, look.modifier].compactMap { $0?.name }.joined(separator: " with ")): \(error)")
             return look.isCaster ? try program(.shadow(look.way.placesOnly)) : try GLProgram(vertex: Shaders.vertex(look.way), fragment: Shaders.missingFragment(isBlended: look.isBlended))
         }
     }

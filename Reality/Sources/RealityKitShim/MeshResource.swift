@@ -51,7 +51,7 @@ import SpriteKitShim
     public static func generate(from descriptors: [MeshDescriptor]) throws -> MeshResource {
         let parts = try descriptors.map { try MeshData.parts(of: $0) }
         var details: [LowLevelMesh.Detail] = []
-        if parts.count > 1 { for model in parts { for index in model.indices { details.append(.init(data: details.count, index: details.count, local: index)) } } }
+        if parts.count > 1 { for (number, model) in parts.enumerated() { for index in model.indices { details.append(.init(data: details.count, index: details.count, local: index, instance: number)) } } }
         let mesh = try MeshResource(parts.flatMap { $0 }, details: details)
         mesh.made = zip(descriptors, parts).reduce(into: []) { models, made in
             let (descriptor, parts) = made
@@ -199,11 +199,14 @@ import SpriteKitShim
                 first += UInt32(part.positions.count)
             }
         }
-        var start = 0, laid: [LowLevelMesh.Part] = []
+        var start = 0, first = 0, laid: [LowLevelMesh.Part] = [], firsts: [Int] = []
         for part in parts {
             laid.append(.init(indexOffset: start * indexSize, indexCount: part.indices.count, materialIndex: part.material, bounds: part.bounds))
+            firsts.append(first)
             start += part.indices.count
+            first += part.positions.count
         }
+        storage.counts = details.isEmpty ? firsts.map { SIMD2(Int32($0), 0) } : details.map { SIMD2(Int32(firsts[$0.data]), Int32($0.instance)) }
         storage.parts.append(contentsOf: details.isEmpty ? laid : details.map { laid[$0.data] })
         storage.details = details
         if !skeletons.isEmpty { storage.skin = MeshSkin(parts, skeletons: skeletons) }

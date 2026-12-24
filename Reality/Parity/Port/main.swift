@@ -6,6 +6,7 @@
 //   RealityParity characters [width height]
 //   RealityParity clips [width height]
 //   RealityParity lights [width height]
+//   RealityParity modifiers [width height]
 //   RealityParity picking
 //   RealityParity shaders <folder>...    checks a game's (`Scripts/shaders.sh`)
 //
@@ -20,7 +21,7 @@ import Foundation
     if mode == "compare", folders.count >= 2 { return try compare(folders[0], sheets: folders[1], drawn: folders.count > 2 ? folders[2] : nil) }
     #endif
     if mode == "shaders", !folders.isEmpty { return try ShaderCheck.run(Array(arguments.dropFirst())) }
-    guard ["draw", "bench", "characters", "clips", "lights", "picking"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters | clips | lights | picking"); return false }
+    guard ["draw", "bench", "characters", "clips", "lights", "modifiers", "picking"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters | clips | lights | modifiers | picking"); return false }
     if mode == "picking" {
         try Benchmark.runPicking()
         return true
@@ -33,6 +34,8 @@ import Foundation
         try Benchmark.runClips(port, width: width, height: height)
     } else if mode == "lights" {
         try Benchmark.runLights(port, width: width, height: height)
+    } else if mode == "modifiers" {
+        try Benchmark.runModifiers(port, width: width, height: height)
     } else if mode == "bench" {
         try Benchmark.run(port, width: width, height: height, models: arguments.count > 3 ? Int(arguments[3]) : nil)
     } else if let folder = folders.first {

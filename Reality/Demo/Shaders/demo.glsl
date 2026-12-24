@@ -12,6 +12,14 @@ void post() {
     surface_set_roughness(0.7);
 }
 
+// A geometry modifier: a flag in the wind, held where x is 0.
+void flag() {
+    float3 at = geometry_model_position();
+    float phase = at.x * 4.5 + at.y - uniforms_time() * 5.0, loose = at.x * 0.16;
+    geometry_set_model_position_offset(float3(0.0, -0.06 * at.x * at.x, sin(phase) * loose));
+    geometry_set_normal(normalize(float3(-cos(phase) * loose * 4.5 - sin(phase) * 0.16, -cos(phase) * loose, 1.0)));
+}
+
 // From the picture to the screen: `post_value(0)` is the exposure, and how
 // much darker the corners are.
 void grade() {

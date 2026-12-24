@@ -34,7 +34,7 @@ final class GLShadows {
             var instances: ObjectIdentifier?
             var instanceCount: Int
             var culling: SurfaceDescription.Culling
-            var holes: SurfaceDescription?
+            var surface: SurfaceDescription?
             var texels: [Texels]
         }
 
@@ -69,7 +69,7 @@ final class GLShadows {
 
     /// Draws the maps that changed. Depth testing and writing are on, with
     /// nearer or as near passing.
-    /// `prepare` readies one with holes, of which `block` is the uniforms, and
+    /// `prepare` readies one its own shaders shape, of which `block` is the uniforms, and
     /// `joining` is `GLMesh.bindOutline`'s.
     func draw(_ frame: RealityFrame, with program: @escaping (GLPrograms.Kind) throws -> GLProgram, joining: inout GLMesh.Joining, _ prepare: @escaping (_ program: GLProgram, _ surface: SurfaceDescription, _ block: Int) -> Void) throws {
         // A map no one reads needn't keep its meshes.
@@ -80,23 +80,23 @@ final class GLShadows {
         var block = frame.batches.count
         for (index, shadow) in frame.shadows.enumerated() {
             let first = block
-            block += shadow.batches.count { shadow.casters[$0.lowerBound].holes != nil }
+            block += shadow.batches.count { shadow.casters[$0.lowerBound].surface != nil }
             let casters = shadow.casters.map { caster in
                 Drawn.Caster(
                     world: frame.placements[caster.placement].world, mesh: ObjectIdentifier(caster.mesh),
                     version: caster.mesh.version &+ (caster.instances?.bytes.version ?? 0),
                     offset: caster.part.indexOffset, count: caster.part.indexCount, topology: caster.part.topology, pose: caster.poseVersion,
                     instances: caster.instances.map(ObjectIdentifier.init), instanceCount: caster.instances?.drawnCount ?? 1, culling: caster.culling,
-                    holes: caster.holes, texels: caster.holes?.textures?.texels.map { .init(storage: ObjectIdentifier($0.storage), version: $0.version) } ?? []
+                    surface: caster.surface, texels: caster.surface?.textures?.texels.map { .init(storage: ObjectIdentifier($0.storage), version: $0.version) } ?? []
                 )
             }
-            // The game's own shader may move its holes with the time or the eye.
-            let shifts = shadow.casters.map { $0.holes?.function?.readsMoment ?? false }, area = Area(shadow), last = drawn[index].flatMap { $0.area == area ? $0 : nil }
+            // The game's own shaders may move it, or its holes, with the time.
+            let shifts = shadow.casters.map { $0.surface?.readsTime ?? false }, area = Area(shadow), last = drawn[index].flatMap { $0.area == area ? $0 : nil }
             if let last, last.projection == shadow.projection, last.casters == casters, !shifts.contains(true) { continue }
             drawn[index] = nil
             var now = Drawn(
                 projection: shadow.projection, area: area, casters: casters, ages: [Int](repeating: 0, count: casters.count),
-                held: shadow.casters.map(\.mesh) + shadow.casters.compactMap(\.instances) + shadow.casters.flatMap { $0.holes?.textures?.texels.map(\.storage) ?? [] }
+                held: shadow.casters.map(\.mesh) + shadow.casters.compactMap(\.instances) + shadow.casters.flatMap { $0.surface?.textures?.texels.map(\.storage) ?? [] }
             )
             if let last, last.projection == shadow.projection { now.follow(last, shifts: shifts) }
             let pass = Pass(shadow: shadow, frame: frame, program: program, prepare: prepare, first: first)
@@ -123,7 +123,7 @@ final class GLShadows {
         var frame: RealityFrame
         var program: (GLPrograms.Kind) throws -> GLProgram
         var prepare: (GLProgram, SurfaceDescription, Int) -> Void
-        /// Where the uniforms of those with holes begin.
+        /// Where the uniforms of those their own shaders shape begin.
         var first: Int
     }
 
@@ -145,6 +145,8 @@ final class GLShadows {
             glScissor(GLint(rim), GLint(rim + 1), GLsizei(cover), GLsizei(cover))
         }
         let scale = Float(cover) / Float(texels), projection = float4x4(diagonal: SIMD4(scale, scale, 1, 1)) * shadow.projection
+        /// What a shader is told, which knows nothing of the map's rim.
+        let sight = RealityGLRenderer.reversed * shadow.projection * shadow.view.inverse
         let batches = shadow.batches.map { batch in batch.filter { chosen?[$0] ?? true } }
         var current: GLProgram?, block = pass.first
         var mesh: LowLevelMesh?, bound: GLMesh?, wasInstanced = false, hadOutline = false, culling: SurfaceDescription.Culling?, placement = -1
@@ -156,16 +158,20 @@ final class GLShadows {
         }
         var next = 0
         for (batch, some) in zip(shadow.batches, batches) {
-            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.holes == nil, way = caster.mesh.way(isInstanced: isInstanced, pose: caster.pose, caster.lacks)
+            let caster = shadow.casters[batch.lowerBound], isInstanced = caster.instances != nil || batch.count > 1, isWhole = caster.surface == nil, way = caster.mesh.way(isInstanced: isInstanced, pose: caster.pose, caster.lacks)
             defer { if !isWhole { block += 1 } }
             guard !some.isEmpty else { continue }
-            let wanted = try pass.program(caster.holes.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way.placesOnly))
+            let wanted = try pass.program(caster.surface.map { .surface(SurfaceLook(caster: $0, way)) } ?? .shadow(way.placesOnly))
             if wanted !== current {
                 current = wanted
                 placement = -1
                 glUseProgram(wanted.object.name)
+                if !isWhole { wanted.look(from: shadow.view, sight) }
             }
-            if let surface = caster.holes { pass.prepare(wanted, surface, block) }
+            if let surface = caster.surface {
+                pass.prepare(wanted, surface, block)
+                if surface.modifier != nil { wanted.count(caster.counts, areCopies: caster.instances != nil) }
+            }
             // Joints need all of a vertex.
             let hasOutline = isWhole && way.joints == 0
             if caster.mesh !== mesh || isInstanced != wasInstanced || hasOutline != hadOutline {
@@ -231,9 +237,9 @@ extension GLShadows.Drawn {
         var mesh: ObjectIdentifier
         var offset: Int
         var culling: SurfaceDescription.Culling
-        var hasHoles: Bool
+        var isShaped: Bool
 
-        init(_ caster: Caster) { (mesh, offset, culling, hasHoles) = (caster.mesh, caster.offset, caster.culling, caster.holes != nil) }
+        init(_ caster: Caster) { (mesh, offset, culling, isShaped) = (caster.mesh, caster.offset, caster.culling, caster.surface != nil) }
     }
 
     /// Takes over from the last map how long each has stood still, and what

@@ -48,40 +48,58 @@ public struct SurfaceDescription: Equatable, Sendable {
     /// The game's own shader, which says what the surface is: the values above
     /// are then only what it can ask for.
     public var function: SurfaceFunction?
+    /// The game's own too, which moves the mesh's vertices. Without a
+    /// `function` the surface is the standard one, by the values above.
+    public var modifier: SurfaceFunction?
     public var custom = SIMD4<Float>()
 
     /// Light goes through what isn't lit itself, what is seen through and what
     /// leaves no depth. A shader of the game's own casts even when it is seen
     /// through.
-    public var castsShadow: Bool { shading == .lit && writesDepth && (!isBlended || function != nil) }
+    public var castsShadow: Bool { shading == .lit && writesDepth && (!isBlended || isOwn) }
+
+    /// Whether any of it is the game's own shaders'.
+    package var isOwn: Bool { function != nil || modifier != nil }
 
     /// Whether it is one colour all over, and covers all it is on.
-    package var isPlain: Bool { textures == nil && function == nil && !isCutOut }
+    package var isPlain: Bool { textures == nil && !isOwn && !isCutOut }
 
     /// Whether a threshold leaves some of it out. A shader of the game's own
     /// does that itself.
-    package var isCutOut: Bool { opacityThreshold != nil && function == nil && (opacity < 1 || (textures?.haveOpacity ?? false)) }
+    package var isCutOut: Bool { opacityThreshold != nil && !isOwn && isPartial }
+
+    /// Whether its values or textures say less than whole of its opacity.
+    private var isPartial: Bool { opacity < 1 || (textures?.haveOpacity ?? false) }
 
     /// Whether there may be holes in its shadow: where nothing at all is left
-    /// of it, whatever the threshold, or where the game's shader says so.
-    package var hasHoles: Bool { function.map(\.discards) ?? (opacityThreshold != nil && textures?.haveOpacity ?? false) }
+    /// of it, whatever the threshold, or where the game's shader says so. The
+    /// standard surface under a modifier has them wherever it is under it.
+    package var hasHoles: Bool {
+        if let function { return function.discards }
+        if modifier != nil { return (opacityThreshold ?? 0) > 0 && isPartial }
+        return opacityThreshold != nil && textures?.haveOpacity ?? false
+    }
+
+    /// Whether its shadow may change with nothing but the time. Of one without
+    /// holes only the modifier has a say in it.
+    package var readsTime: Bool { modifier?.readsTime ?? false || hasHoles && function?.readsTime ?? false }
 
     /// Whether the background shows through it, though nothing else behind it
     /// does: so it is on Apple with a shader of the game's own on what is
     /// opaque, if its opacity is less than whole or the shader sets one.
-    package var letsBackgroundThrough: Bool { !isBlended && (function.map { opacity < 1 || $0.setsOpacity } ?? false) }
+    package var letsBackgroundThrough: Bool { !isBlended && isOwn && (function.map { opacity < 1 || $0.setsOpacity } ?? isPartial) }
 
     /// Which are drawn before which, as measured of Apple's: the game's own lit
     /// ones, plain lit ones, unlit ones, cut-outs, the game's own unlit ones
     /// and unlit cut-outs.
     var drawnKind: Int {
-        if function != nil { return shading == .lit ? 0 : 4 }
+        if isOwn { return shading == .lit ? 0 : 4 }
         return shading == .lit ? (opacityThreshold == nil ? 1 : 3) : (opacityThreshold == nil ? 2 : 5)
     }
     static let drawnKinds = 6
 
     /// Whether nothing of it shows or casts.
-    var isGone: Bool { function == nil && opacityThreshold != nil && opacity <= 0 }
+    var isGone: Bool { !isOwn && opacityThreshold != nil && opacity <= 0 }
 
     /// A number for its values, to sort alike ones together. Quicker than
     /// Swift's own hash, which thousands of draws a frame would feel.
@@ -130,8 +148,11 @@ final class DrawnSurface: Equatable, Sendable {
     let hash: UInt64
     // What sorting thousands of draws asks of each, where taking the
     // description along would count its references too.
-    let kind: Int, state: Int, function: UInt, textures: UInt
-    let isBlended: Bool, usesDepth: Bool, castsShadow: Bool, hasHoles: Bool, isGone: Bool
+    let kind: Int, state: Int, function: UInt, modifier: UInt, textures: UInt
+    let isOwn: Bool, isBlended: Bool, usesDepth: Bool, castsShadow: Bool, isGone: Bool
+    /// Whether only its own shaders know what it hides from a light: which of
+    /// it is there, or where.
+    let shapesItself: Bool
 
     init(_ description: SurfaceDescription) {
         func number(_ object: AnyObject?) -> UInt { object.map { UInt(bitPattern: ObjectIdentifier($0)) } ?? 0 }
@@ -139,10 +160,11 @@ final class DrawnSurface: Equatable, Sendable {
         hash = description.valuesHash
         kind = description.drawnKind
         state = Int(description.culling.rawValue) << 1 | (description.isToneMapped ? 0 : 1)
-        (function, textures) = (number(description.function), number(description.textures))
+        (function, modifier, textures) = (number(description.function), number(description.modifier), number(description.textures))
+        isOwn = description.isOwn
         isBlended = description.isBlended
         usesDepth = description.readsDepth && description.writesDepth
-        (castsShadow, hasHoles, isGone) = (description.castsShadow, description.hasHoles, description.isGone)
+        (castsShadow, shapesItself, isGone) = (description.castsShadow, description.hasHoles || modifier != 0, description.isGone)
     }
 
     static let missing = DrawnSurface(.missing)

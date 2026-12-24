@@ -45,7 +45,7 @@ private typealias Shadow = DirectionalLightComponent.Shadow
     commands.commit()
 }
 
-@MainActor private func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba8Unorm, levels: Int = 1, _ texel: (_ x: Int, _ y: Int) -> SIMD4<Float>) throws -> TextureResource {
+@MainActor func texture(_ width: Int, _ height: Int, _ format: MTLPixelFormat = .rgba8Unorm, levels: Int = 1, _ texel: (_ x: Int, _ y: Int) -> SIMD4<Float>) throws -> TextureResource {
     let texture = try LowLevelTexture(descriptor: .init(pixelFormat: format, width: width, height: height, mipmapLevelCount: levels, textureUsage: [.shaderRead]))
     try fill(texture, texel)
     return try TextureResource(from: texture)
@@ -550,7 +550,7 @@ extension ParityScene {
 
 /// Two metres across, facing +z, with only what is given besides a normal and
 /// uvs.
-@MainActor private func sheet(tangent: V3? = nil, bitangent: V3? = nil, color: SIMD4<Float>? = nil, uv1: SIMD2<Float>? = nil, uv2: SIMD4<Float>? = nil, uvs: ClosedRange<Float> = 0...1) throws -> MeshResource {
+@MainActor func sheet(tangent: V3? = nil, bitangent: V3? = nil, color: SIMD4<Float>? = nil, uv1: SIMD2<Float>? = nil, uv2: SIMD4<Float>? = nil, uvs: ClosedRange<Float> = 0...1) throws -> MeshResource {
     var attributes: [LowLevelMesh.Attribute] = [
         .init(semantic: .position, format: .float3, offset: 0), .init(semantic: .normal, format: .float3, offset: 12), .init(semantic: .uv0, format: .float2, offset: 24),
     ]

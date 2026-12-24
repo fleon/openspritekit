@@ -30,7 +30,7 @@ public SDK interfaces and headers, published papers, and those measurements.
 |---|---|---|
 | `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
 | `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | | AR, anchors, `ARView`, `RealityView` |
-| `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers | Reality Composer files, USD loading |
+| `CustomMaterial` surface shaders and geometry modifiers, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `EnvironmentResource` | Shader graph materials |
 | `DirectionalLightComponent`, `PointLightComponent`, `SpotLightComponent` and their `Shadow`s | | Spatial audio, video |
 | `MeshInstancesComponent`, `LowLevelInstanceData` | | Particle emitters |
@@ -328,6 +328,50 @@ backdrop.postEffect = try RealityPostEffect(named: "grade", in: library, values:
 - One that doesn't compile is named once in the log, and the picture is shown as
   without it.
 
+### A geometry modifier
+
+A geometry modifier moves a mesh's vertices as it is drawn: grass in the wind, a
+flag, water. Its twin is written as a surface's is, and a file may hold both
+kinds:
+
+```metal
+[[visible]] void sway(realitykit::geometry_parameters params) {
+    float3 at = params.geometry().model_position();
+    params.geometry().set_model_position_offset(float3(sin(params.uniforms().time() + at.x) * at.y * 0.1, 0.0, 0.0));
+}
+```
+
+```glsl
+void sway() {
+    float3 at = geometry_model_position();
+    geometry_set_model_position_offset(float3(sin(uniforms_time() + at.x) * at.y * 0.1, 0.0, 0.0));
+}
+```
+
+```swift
+let sway = CustomMaterial.GeometryModifier(named: "sway", in: library)
+var grass = try CustomMaterial(from: PhysicallyBasedMaterial(), geometryModifier: sway)
+let brick = try CustomMaterial(surfaceShader: brickShader, geometryModifier: sway, lightingModel: .lit)
+```
+
+- **It can read** the vertex (`geometry_model_position`, `geometry_world_position`,
+  `geometry_normal`, `geometry_bitangent`, `geometry_color`, `geometry_uv0` to
+  `geometry_uv2`, `geometry_vertex_id`, `geometry_instance_id`), and the uniforms,
+  constants and textures a surface shader can, with `uniforms_world_to_model`
+  and `uniforms_normal_to_world` besides.
+- **It can set** an offset (`geometry_set_model_position_offset` or
+  `geometry_set_world_position_offset`), the normal, the bitangent, the colour, the uvs and
+  `geometry_set_custom_attribute`, which the surface's shader reads as
+  `geometry_custom_attribute()`.
+- **Set the normal too** if the light is to follow: an offset doesn't change it.
+- **Give the model a `boundsMargin`** as large as the furthest offset. What is in
+  view, and what casts, is asked of the mesh as it lies.
+- **`init(from:geometryModifier:)`** keeps the material's own surface, so that no
+  surface shader has to be written. Its textures are then read as "Materials"
+  below says.
+- **Its textures** need a `#pragma sampler` like a surface's. Each of the two
+  functions has its own, even for one slot.
+
 ## What Apple's renderer does
 
 ### Light
@@ -482,6 +526,32 @@ any keeps the programs it had, to the letter.
 - **`TextureResource.replace(with:)`** ends the decoding of plain bytes in the
   colour slots: what was read as sRGB is read as stored from then on. Give both
   textures an sRGB format.
+
+### Geometry modifiers
+
+- **It runs after a skeleton's pose:** `geometry_model_position` is the posed
+  place, and the normal is posed and 1 long. Without a skeleton it reads the
+  normal and the bitangent as the mesh has them, whatever their length.
+- **`geometry_model_position`** stays without the offset in the modifier. The
+  surface's shader reads its places and its view direction with it.
+- **What it sets isn't clamped,** and a normal can have any length.
+- **`set_world_position_offset`** goes back through `world_to_model`, so a model
+  flattened to nothing isn't drawn by one. `world_position_offset` answers in
+  the frame of `normal_to_world`: under a scale it isn't what was set.
+- **`vertex_id`** counts from each part's first vertex, and in a mesh from a
+  `LowLevelMesh` from the buffer's. **`instance_id`** is the copy's number under
+  a `MeshInstancesComponent`, and otherwise which of the mesh's `instances` the
+  part is of. It is 0 for each of many alike entities.
+- **It casts as it moved,** and in the shadow map the light is who looks: the view, the
+  projection and the view direction are the light's. That goes for a surface
+  shader that leaves holes as well.
+- **A material's own surface** (`init(from:geometryModifier:)`) becomes a shader of
+  the game's in all but name. It is drawn in their order, casts from each copy
+  and casts whole where it is seen through. It reads its textures linear and
+  repeating, whatever their samplers say, multiplies no emissive intensity, and
+  takes the third part of a normal map as it is. `opacityThreshold` cuts at once
+  rather than by samples, and its shadow has the same holes.
+- **`init(from:surfaceShader:)`** drops a modifier that the material had.
 
 ### Shadows
 
@@ -928,6 +998,22 @@ each pixel is lit once (`on-device.sh <serial> lights`):
 - **A spot light's shadow** took 10 to 16 ms more with those models, more than
   half of it the CPU's, which goes through all that casts.
 
+Tufts of 500 triangles, one entity's copies, on a lit floor, still and swayed by
+a geometry modifier (`on-device.sh <serial> modifiers`), in milliseconds a frame
+on the faster clock:
+
+| Tufts | 1600 × 720 | Swaying | In shadow | Swaying | 1120 × 503 | Swaying | In shadow | Swaying |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 9.4 | 9.6 | 15.2 | 16.1 | 5.2 | 5.3 | 8.3 | 9.2 |
+| 400 | 14.0 | 14.8 | 22.2 | 25.0 | 9.0 | 9.6 | 14.2 | 16.4 |
+| 1,000 | 28.2 | 29.4 | 41.5 | 47.7 | 19.3 | 20.2 | 28.4 | 32.6 |
+| 2,000 | 43.3 | 44.2 | 66.3 | 74.5 | 31.7 | 32.8 | 47.5 | 55.0 |
+
+- **Moving vertices costs next to nothing** in view: a millisecond at most in
+  these. With a shadow it is 1 to 8 ms more, because the map is drawn
+  again each frame, where one of still things is kept.
+- **The CPU** does nothing for it, however many sway.
+
 ### Picking
 
 In milliseconds of the CPU's on the M31, for a ray across a scene of so many
@@ -1002,8 +1088,8 @@ Each step draws something, and has its parity scenes and its tests:
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
 9. Skeletons, clips and blending. *Built.*
-10. Point and spot lights, picking, the rest of the subset. *All but geometry
-    modifiers and image-based light is built.*
+10. Point and spot lights, picking, geometry modifiers, the rest of the subset.
+    *All but image-based light is built.*
 11. `PlatformReality` and the shader pair checker. *Built.*
 
 ## Not matched
@@ -1042,9 +1128,9 @@ Each step draws something, and has its parity scenes and its tests:
   the next frame, and a pose set while the model is nil is kept for the next one.
 - **A ball flattened to exactly nothing** is black here and lit by half on
   Apple, and so is a flattened box that is turned. Such a model has no normals.
-- **Not in a `CustomMaterial`:** geometry modifiers, clearcoat,
-  `textureCoordinateTransform`, choosing the uvs of a plain material and
-  swizzles on its slots. None of it compiles.
+- **Not in a `CustomMaterial`:** clearcoat, `textureCoordinateTransform`, choosing
+  the uvs of a plain material and swizzles on its slots, and in its shaders `uv3`
+  to `uv7` and the hover state. None of it compiles.
 - **Bumps finer than a pixel** come out as each GPU rounds them.
 - **A model with no material** is striped magenta on Apple, plain magenta
   here.

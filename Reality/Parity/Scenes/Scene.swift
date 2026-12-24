@@ -27,7 +27,7 @@ typealias V3 = SIMD3<Float>
     /// What happens once it has been drawn, before the picture that counts.
     var change: ((RealityRenderer) throws -> Void)?
 
-    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, flatFittedShadows, manyShadows] + materials + instancing + skeletons + lights
+    static let all = [spheres, shapes, sides, toned, lowLevel, glass, bent, window, plainWindow, shadows, shadowLimits, fittedShadows, flatFittedShadows, manyShadows] + materials + instancing + skeletons + lights + modifiers
 }
 
 /// In sRGB, as every colour here is.

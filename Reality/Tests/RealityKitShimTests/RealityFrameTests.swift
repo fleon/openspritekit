@@ -223,6 +223,43 @@ struct RealityFrameTests {
         #expect(shadow.casters.count == 2 && shadow.batches.count == 2 && shadow.casters.filter { $0.instances === data }.count == 1)
     }
 
+    /// The frame can't know where a shader puts things: only the margin tells,
+    /// for the picture and for a shadow, as on Apple.
+    @Test func aModifierMovesWhatCasts() throws {
+        let renderer = try renderer(), box = MeshResource.generateBox(size: 0.5), library = try RuntimeLibrary(["void up() {}\nvoid sway() { uniforms_time(); }"])
+        sun(.init(shadowProjection: .fixed(zNear: 0.5, zFar: 8, orthographicScale: 10), depthBias: 2), from: SIMD3(5, 0, 0), in: renderer)
+        func moving(_ name: String) throws -> CustomMaterial { try CustomMaterial(from: SimpleMaterial(), geometryModifier: .init(named: name, in: library)) }
+        let plain = add(box, SimpleMaterial(), at: SIMD3(0, 0, 0), to: renderer), up = add(box, try moving("up"), at: SIMD3(0, 0, 0), to: renderer)
+        let casters = try #require(try frame(renderer).shadows.first).casters
+        #expect(casters.count == 2 && casters.count { $0.surface == nil } == 1 && casters.compactMap(\.surface?.modifier?.name) == ["up"])
+        up.position.y = 6
+        #expect(try frame(renderer).shadows[0].casters.count == 1 && frame(renderer).draws.count == 1)
+        up.model?.boundsMargin = 2
+        #expect(try frame(renderer).shadows[0].casters.count == 2)
+        up.model?.boundsMargin = 6
+        #expect(try frame(renderer).draws.count == 2)
+        // Its copies cast each from its own place.
+        let data = try LowLevelInstanceData(instanceCount: 3)
+        data.withMutableTransforms { for i in 0..<3 { $0[i] = .identity } }
+        for model in [plain, up] { model.components.set(try MeshInstancesComponent(mesh: box, instances: data)) }
+        #expect(try frame(renderer).shadows[0].casters.map { $0.instances?.drawnCount ?? 1 }.sorted() == [1, 3])
+    }
+
+    /// `geometry_instance_id` is which of its mesh's places a part is of, so
+    /// those that differ in it can't go together.
+    @Test func aModifierIsToldWhichInstanceItIs() throws {
+        let renderer = try renderer(), library = try RuntimeLibrary(["void up() {}"])
+        var contents = MeshResource.Contents()
+        contents.models = .init([.init(id: "tile", parts: [MeshResource.Part(id: "all", materialIndex: 0).filled()])])
+        contents.instances = .init([Float(-0.3), 0, 0.3].enumerated().map { .init(id: "tile \($0.offset)", model: "tile", at: Transform(translation: SIMD3($0.element, 0, 0)).matrix) })
+        let mesh = try MeshResource.generate(from: contents), own = try CustomMaterial(from: SimpleMaterial(), geometryModifier: .init(named: "up", in: library))
+        let model = add(mesh, own, at: SIMD3(0, 0, 0), to: renderer)
+        #expect(try frame(renderer).draws.map(\.counts.y).sorted() == [0, 1, 2] && frame(renderer).batches.count == 3)
+        // Nobody else asks.
+        model.model?.materials = [SimpleMaterial()]
+        #expect(try frame(renderer).draws.allSatisfy { $0.counts == SIMD2() } && frame(renderer).batches.count == 1)
+    }
+
     private func sun(_ shadow: DirectionalLightComponent.Shadow?, from: SIMD3<Float>, in renderer: RealityRenderer) {
         let sun = DirectionalLight()
         sun.shadow = shadow
@@ -559,5 +596,14 @@ struct RealityFrameTests {
         outlived?.addChild(child)
         outlived = nil
         #expect(child.parent == nil)
+    }
+}
+
+extension MeshResource.Part {
+    fileprivate func filled() -> MeshResource.Part {
+        var part = self
+        part.positions = .init([SIMD3(0, 0, 0), SIMD3(0.2, 0, 0), SIMD3(0, 0.2, 0)])
+        part.triangleIndices = .init([0, 1, 2])
+        return part
     }
 }

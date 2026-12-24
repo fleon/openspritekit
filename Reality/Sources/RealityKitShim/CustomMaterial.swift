@@ -26,6 +26,22 @@ public struct CustomMaterial: Material {
         }
     }
 
+    /// Moves the mesh's vertices, and changes what they carry, before they are
+    /// drawn and wherever they cast.
+    public struct GeometryModifier: Hashable, @unchecked Sendable {
+        public var name: String
+        public var library: any MTLLibrary
+
+        public init(named name: String, in library: any MTLLibrary) { (self.name, self.library) = (name, library) }
+
+        public static func == (lhs: GeometryModifier, rhs: GeometryModifier) -> Bool { lhs.name == rhs.name && lhs.library === rhs.library }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(name)
+            hasher.combine(ObjectIdentifier(library))
+        }
+    }
+
     public enum LightingModel: Hashable, Sendable {
         case lit
         /// Shows the emissive colour alone.
@@ -183,20 +199,44 @@ public struct CustomMaterial: Material {
     public var faceCulling = FaceCulling.back
     public var readsDepth = true
     public var writesDepth = true
-    private var function: SurfaceFunction
+    /// Nil for the standard surface, which only a modifier comes with.
+    private var function: SurfaceFunction?
+    private var modifier: SurfaceFunction?
     private var textures: SurfaceTextures?
 
-    public init(surfaceShader: CustomMaterial.SurfaceShader, lightingModel: CustomMaterial.LightingModel) throws {
+    public init(surfaceShader: CustomMaterial.SurfaceShader, geometryModifier: CustomMaterial.GeometryModifier? = nil, lightingModel: CustomMaterial.LightingModel) throws {
         guard let function = SurfaceFunction.named(surfaceShader.name, in: surfaceShader.library) else { throw CustomMaterialError.surfaceShaderFunctionNotFound }
         self.function = function
+        modifier = try geometryModifier.map(Self.function)
         self.lightingModel = lightingModel
+    }
+
+    private static func function(of modifier: CustomMaterial.GeometryModifier) throws -> SurfaceFunction {
+        guard let function = SurfaceFunction.named(modifier.name, in: modifier.library) else { throw CustomMaterialError.geometryModifierFunctionNotFound }
+        return function
     }
 
     /// Takes over what the other says, but for an emissive colour's intensity
     /// and, as on Apple, an unlit one's threshold and its blending's scale,
     /// whose place the tint's alpha takes.
-    public init(from material: any Material, surfaceShader: CustomMaterial.SurfaceShader) throws {
-        try self.init(surfaceShader: surfaceShader, lightingModel: material._surface.shading == .lit ? .lit : .unlit)
+    public init(from material: any Material, surfaceShader: CustomMaterial.SurfaceShader, geometryModifier: CustomMaterial.GeometryModifier? = nil) throws {
+        try self.init(surfaceShader: surfaceShader, geometryModifier: geometryModifier, lightingModel: material._surface.shading == .lit ? .lit : .unlit)
+        takeOver(material)
+    }
+
+    /// Keeps the other's surface: a shader of the game's own, or what the
+    /// values and textures it takes over say. As on Apple that surface is one
+    /// of the game's own in all but who wrote it: its shadow is whole even
+    /// where it is seen through, its textures' samplers don't count, and an
+    /// emissive colour's intensity is 1.
+    public init(from material: any Material, geometryModifier: CustomMaterial.GeometryModifier) throws {
+        modifier = try Self.function(of: geometryModifier)
+        lightingModel = material._surface.shading == .lit ? .lit : .unlit
+        function = (material as? CustomMaterial)?.function
+        takeOver(material)
+    }
+
+    private mutating func takeOver(_ material: any Material) {
         switch material {
         case let material as PhysicallyBasedMaterial:
             baseColor = .init(material.baseColor)
@@ -218,9 +258,9 @@ public struct CustomMaterial: Material {
             blending = .init(blending: material.blending)
             if blending != .opaque { opacityScale = baseColor.alpha }
         case let material as CustomMaterial:
-            let function = function
+            let (function, modifier) = (function, modifier)
             self = material
-            self.function = function
+            (self.function, self.modifier) = (function, modifier)
         default: break
         }
         let surface = material._surface
@@ -243,6 +283,7 @@ public struct CustomMaterial: Material {
         var surface = SurfaceDescription()
         surface.shading = lightingModel == .lit ? .lit : .unlit
         surface.function = function
+        surface.modifier = modifier
         surface.textures = textures
         surface.custom = custom.value
         surface.baseColor = baseColor.linear

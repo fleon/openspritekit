@@ -170,6 +170,43 @@ import RealityKitShim
         return made
     }
 
+    /// Tufts of 500 triangles, copies of one entity's, that a geometry modifier
+    /// moves with the time, beside such as stand still.
+    static func runModifiers(_ port: Port, width: Int, height: Int) throws {
+        print("on \(port.renderer.gpu), \(width) × \(height), 4 samples: copies of 500 triangles on a floor")
+        guard let device = MTLCreateSystemDefaultDevice() else { return }
+        let library = try device.makeLibrary(source: """
+        void leaf() { surface_set_base_color(half3(material_constants_base_color_tint())); surface_set_roughness(half(0.7)); }
+        void sway() {
+            float3 at = geometry_model_position();
+            float up = at.y + 0.5, by = sin(uniforms_time() * 2.0 + uniforms_model_to_world()[3].x) * 0.2;
+            geometry_set_model_position_offset(float3(by * up * up, 0.0, 0.0));
+            geometry_set_normal(geometry_normal() - float3(0.0, 2.0 * by * up * geometry_normal().x, 0.0));
+        }
+        """, options: nil)
+        for shadow in [false, true] {
+            for isMoved in [false, true] {
+                print("\n\(isMoved ? "swaying" : "still")\(shadow ? ", in shadow" : "")")
+                for count in [100, 400, 1000, 2000] {
+                    let time = try measure(port, width: width, height: height, samples: 4) { renderer in
+                        let reed = Reed(height: 1, radius: 0.12, sides: 10, rings: 25), mesh = try reed.mesh(), across = Int(Float(count * 2).squareRoot().rounded(.up)), leaf = CustomMaterial.SurfaceShader(named: "leaf", in: library)
+                        renderer.orthographic(from: V3(0, 9, 9), height: 11)
+                        renderer.sun(from: V3(-3, 6, 3), lux: 1500, shadow: shadow ? .init(shadowProjection: .fixed(zNear: -20, zFar: 40, orthographicScale: 30), depthBias: 1) : nil)
+                        renderer.add(.generatePlane(width: 40, depth: 40), [surface(color(0.5, 0.6, 0.5), roughness: 0.9)])
+                        var material = try CustomMaterial(surfaceShader: leaf, geometryModifier: isMoved ? .init(named: "sway", in: library) : nil, lightingModel: .lit)
+                        material.baseColor.tint = color(0.4, 0.75, 0.3)
+                        let model = renderer.add(mesh, [material]), data = try LowLevelInstanceData(instanceCount: count)
+                        data.withMutableTransforms { places in
+                            for i in 0..<count { places[i] = Transform(scale: V3(1, 0.8, 1), translation: V3((Float(i % across) + 0.5) / Float(across) * 22 - 11, 0, (Float(i / across) + 0.5) / Float(across) * 26 - 7)).matrix }
+                        }
+                        model.components.set(try MeshInstancesComponent(mesh: mesh, instances: data))
+                    }
+                    print("  \(count): \(format(time))")
+                }
+            }
+        }
+    }
+
     /// Local lights over plain ground that fills the view, where each pixel is
     /// lit once: some that reach all of it, then small ones, of which three or
     /// four reach any one place, and spot lights. Then the small ones, and the

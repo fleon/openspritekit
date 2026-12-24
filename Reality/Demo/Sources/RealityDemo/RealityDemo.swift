@@ -135,6 +135,21 @@ final class Stage {
         post.components.set(copies)
         renderer.entities.append(post)
 
+        // Two flags whose vertices a shader of the game's own moves, their
+        // surface RealityKit's own.
+        let cloth = try Self.cloth(), pole = MeshResource.generateCylinder(height: 3.4, radius: 0.04), wood = Self.plain(SKColor(red: 0.75, green: 0.72, blue: 0.68, alpha: 1), roughness: 0.6)
+        for (x, tint) in [(Float(-4), SKColor(red: 0.95, green: 0.4, blue: 0.3, alpha: 1)), (2.7, SKColor(red: 0.3, green: 0.6, blue: 0.95, alpha: 1))] {
+            var waving = try CustomMaterial(from: Self.plain(tint, roughness: 0.8), geometryModifier: .init(named: "flag", in: library))
+            waving.faceCulling = .none
+            let flag = ModelEntity(mesh: cloth, materials: [waving]), stand = ModelEntity(mesh: pole, materials: [wood])
+            stand.position = SIMD3(x, 1.7, -3.2)
+            flag.position = SIMD3(0.04, 0.8, 0)
+            // It goes further than its mesh does.
+            flag.model?.boundsMargin = 0.3
+            stand.addChild(flag)
+            renderer.entities.append(stand)
+        }
+
         // Each lamp lights what is round it, and is a small ball that is as
         // bright whatever lights it.
         let bulb = MeshResource.generateSphere(radius: 0.09)
@@ -248,6 +263,22 @@ final class Stage {
             )
         })]
         return try .generate(from: contents)
+    }
+
+    /// Of squares small enough to wave, from x = 0 on.
+    private static func cloth() throws -> MeshResource {
+        let across = 30, up = 12
+        var descriptor = MeshDescriptor(name: "cloth"), indices: [UInt32] = []
+        descriptor.positions = .init((0...up).flatMap { y in (0...across).map { x in SIMD3(Float(x) / Float(across) * 1.5, Float(y) / Float(up) * 0.8, 0) } })
+        descriptor.normals = .init([SIMD3<Float>](repeating: SIMD3(0, 0, 1), count: (across + 1) * (up + 1)))
+        for y in 0..<up {
+            for x in 0..<across {
+                let a = UInt32(y * (across + 1) + x), over = a + UInt32(across) + 1
+                indices += [a, a + 1, over + 1, a, over + 1, over]
+            }
+        }
+        descriptor.primitives = .triangles(indices)
+        return try .generate(from: [descriptor])
     }
 
     private static func plain(_ tint: SKColor, roughness: Float) -> PhysicallyBasedMaterial {

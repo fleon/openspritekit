@@ -15,6 +15,14 @@ using namespace metal;
     params.surface().set_roughness(0.7);
 }
 
+// A geometry modifier: a flag in the wind, held where x is 0.
+[[visible]] void flag(realitykit::geometry_parameters params) {
+    float3 at = params.geometry().model_position();
+    float phase = at.x * 4.5 + at.y - params.uniforms().time() * 5.0, loose = at.x * 0.16;
+    params.geometry().set_model_position_offset(float3(0.0, -0.06 * at.x * at.x, sin(phase) * loose));
+    params.geometry().set_normal(normalize(float3(-cos(phase) * loose * 4.5 - sin(phase) * 0.16, -cos(phase) * loose, 1.0)));
+}
+
 struct Post { float4 position [[position]]; float2 uv [[user(post_uv)]]; };
 
 // From the picture to the screen: `values[0]` is the exposure, and how much
