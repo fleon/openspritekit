@@ -266,12 +266,16 @@ extension HasHierarchy {
     public func removeFromParent(preservingWorldTransform: Bool = false) {
         // A renderer's root comes out of the renderer, as on Apple.
         guard parentEntity != nil || renderer != nil else { return }
-        if preservingWorldTransform { transform = Transform(matrix: transformMatrix(relativeTo: nil)) }
+        let world = preservingWorldTransform ? transformMatrix(relativeTo: nil) : nil
         let (parent, holder) = (parentEntity, renderer)
+        var hasLeft = false
         betweenScenes(to: nil) {
             // Who heard of its clips may have put it somewhere else.
-            if parentEntity === parent, renderer === holder { leaveHierarchy() }
+            guard parentEntity === parent, renderer === holder else { return }
+            leaveHierarchy()
+            hasLeft = true
         }
+        if hasLeft, let world { transform = Transform(matrix: world) }
     }
 
     /// Runs what takes it, and all under it, to a place in this renderer, or
@@ -281,7 +285,7 @@ extension HasHierarchy {
         guard AnimationPlayer.isAnyPlaying else { return change() }
         let before = root.renderer
         guard next !== before else { return change() }
-        let gone = before.map { AnimationPlayer.leave(self, $0) } ?? []
+        let gone = before.map { AnimationPlayer.leave([self], $0) } ?? []
         change()
         AnimationPlayer.settle(self, gone, from: before)
     }
@@ -309,7 +313,8 @@ extension HasHierarchy {
         precondition(!isUnder(entity), "an entity can't be its own descendant")
         // One that is here already keeps its place.
         guard entity.parentEntity !== self else { return }
-        let world = preservingWorldTransform ? entity.transformMatrix(relativeTo: nil) : nil
+        // Set first, as on Apple: who hears of its clips finds it so.
+        if preservingWorldTransform { entity.transform = Transform(matrix: transformMatrix(relativeTo: nil).inverse * entity.transformMatrix(relativeTo: nil)) }
         entity.betweenScenes(to: root.renderer) {
             // Who heard of its clips may have put this under it.
             guard !isUnder(entity) else { return }
@@ -317,7 +322,6 @@ extension HasHierarchy {
             childEntities.insert(entity, at: min(index, childEntities.count))
             entity.parentEntity = self
         }
-        if let world { entity.setTransformMatrix(world, relativeTo: nil) }
     }
 }
 

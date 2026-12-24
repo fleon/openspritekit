@@ -175,6 +175,45 @@ struct ClipTests {
         #expect(added.ended == ["first", "second"])
     }
 
+    /// Children before what they are under. Of all there are the first root,
+    /// and then from the last on.
+    @Test func whoIsHeardOfFirst() throws {
+        let renderer = try RealityRenderer(), clip = try AnimationResource.generate(with: SampledAnimation<Transform>(frames: [Transform()], frameInterval: 1, bindTarget: .transform)).repeat()
+        func grow(_ name: String, _ children: [Entity] = []) -> Entity {
+            let entity = Entity()
+            entity.name = name
+            for child in children { entity.addChild(child) }
+            return entity
+        }
+        let below = grow("below"), all = [grow("0", [grow("a", [below]), grow("b")]), grow("1"), grow("2"), grow("3")]
+        var ended: [String] = []
+        let told = renderer.subscribe(to: AnimationEvents.PlaybackTerminated.self) { event in
+            ended.append(event.playbackController.entity?.name ?? "")
+            // Out of a root still to come: heard of all the same.
+            if ended.count == 1 { all[1].addChild(all[2]) }
+        }
+        defer { told.cancel() }
+        renderer.entities.append(contentsOf: all)
+        for name in ["0", "a", "below", "b", "1", "2", "3"] { all.lazy.compactMap { $0.findEntity(named: name) }.first?.playAnimation(clip) }
+        try renderer.update(0.1)
+        renderer.entities.removeAll()
+        #expect(ended == ["below", "a", "b", "0", "3", "2", "1"])
+        #expect(renderer.entities.isEmpty)
+    }
+
+    /// Where it is to be is worked out before its clips are heard of. It is put
+    /// there after, or before if that is under another.
+    @Test func whatKeepsItsPlaceAsItLeaves() throws {
+        for isUnderAnother in [false, true] {
+            let pair = try Pair { $0.first?.position.x = 7 }, outside = Entity()
+            pair.parent.position.x = 10
+            outside.position.x = 1000
+            if isUnderAnother { pair.first.map { outside.addChild($0, preservingWorldTransform: true) } } else { pair.first?.removeFromParent(preservingWorldTransform: true) }
+            #expect(pair.ended == ["first"])
+            #expect(pair.first?.position.x == (isUnderAnother ? 7 : 10))
+        }
+    }
+
     /// Heard of even if whoever hears of another lets go of it.
     @Test func whatIsLetGoMeanwhileIsHeardOf() throws {
         let pair = try Pair { $0.second?.removeFromParent(); $0.second = nil }

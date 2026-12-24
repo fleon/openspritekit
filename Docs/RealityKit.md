@@ -877,6 +877,9 @@ Each step draws something, and has its parity scenes and its tests:
 - **An eased clip with both a trim and an offset** is eased a little otherwise.
 - **As a clip is heard to have ended,** what other clips move may still be where it
   was a frame before; on Apple all are in this frame's place by then.
+- **Moved within the scene and played on as what it was under leaves,** by who
+  hears of that, an entity hangs on the new clip's first frame on Apple. Here it
+  plays.
 - **A root's `parent`** is nil; on Apple it is an anchor of the renderer's.
 - **Not there yet, of animation:** `OrbitAnimation`, `BlendTreeAnimation`, clips
   of parameters, `AnimationLibraryComponent` and `store(in:)`,

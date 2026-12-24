@@ -49,6 +49,10 @@ import SpriteKitShim
     /// Whether it was played while its entity was in no scene: it hasn't left
     /// one, then.
     fileprivate var isFromOutside = false
+    /// Under what its entity was then.
+    fileprivate let place: ObjectIdentifier?
+    /// Whether it was playing when it was stopped.
+    fileprivate var hadBegun = false
     /// What it comes in and fades by: `now`, but a frame late when that is
     /// set.
     fileprivate var clock: TimeInterval = 0
@@ -102,6 +106,7 @@ import SpriteKitShim
         self.handoff = handoff
         self.target = target
         isApart = target != nil
+        place = entity.parentEntity.map(ObjectIdentifier.init)
         isBare = handoff.composes(at: layer) || handoff.kind == .replace
         moved = clip.moves
         targets = moved
@@ -111,7 +116,7 @@ import SpriteKitShim
 
     /// One that never was.
     fileprivate init() {
-        (transition, layer, isHeld, isBare, isApart, moved, targets, state) = (0, 0, false, false, false, [], [], .gone)
+        (transition, layer, isHeld, isBare, isApart, moved, targets, place, state) = (0, 0, false, false, false, [], [], nil, .gone)
     }
 
     private var isOutside: Bool { entity?.root.renderer == nil }
@@ -123,7 +128,7 @@ import SpriteKitShim
         }
     }
     /// Whether its end is still to be told.
-    fileprivate var hadStarted: Bool { state == .started || hasBeenSeen && (state == .stopped || state == .takenOver) }
+    fileprivate var hadStarted: Bool { state == .started || (hasBeenSeen || hadBegun) && (state == .stopped || state == .takenOver) }
     private var hasLeft: Bool { state == .left || state == .started && entity?.root.renderer == nil }
 
     public var isPaused: Bool { !isOver && !hasLeft && fade == nil && (isHeld || entity?.isActive != true) }
@@ -156,6 +161,7 @@ import SpriteKitShim
     /// What it moves stays where it is, unless another clip moves it too.
     public func stop() {
         guard !isOver || state == .takenOver else { return }
+        hadBegun = hadBegun || state == .started
         state = .stopped
     }
 
@@ -371,25 +377,29 @@ extension Entity {
     /// and those clips.
     typealias Gone = (entity: Entity, clips: [AnimationPlaybackController])
 
-    /// This and all under it are leaving a scene. Their clips are over at once,
-    /// and they are where their own transforms have them.
-    static func leave(_ entity: Entity, _ renderer: RealityRenderer) -> [Gone] {
+    /// These and all under them are leaving a scene. Their clips are over at
+    /// once, and they are where their own transforms have them.
+    static func leave(_ entities: [Entity], _ renderer: RealityRenderer) -> [Gone] {
         var leaving: [Gone] = []
         func find(_ entity: Entity) {
-            if let player = entity.player, player.isListed, player.renderer === renderer, !player.hasLeft { leaving.append((entity, [])) }
             for child in entity.childEntities { find(child) }
+            if let player = entity.player, player.isListed, player.renderer === renderer, !player.hasLeft { leaving.append((entity, player.clips)) }
         }
-        find(entity)
+        for entity in entities { find(entity) }
         for index in leaving.indices {
+            let (entity, had) = leaving[index]
+            leaving[index].clips = []
             // Who heard of the last may have taken this one away before.
-            guard let player = leaving[index].entity.player, player.renderer === renderer, !player.hasLeft else { continue }
+            guard let player = entity.player, player.renderer === renderer, !player.hasLeft else { continue }
             if player.isBusy {
-                player.restore(leaving[index].entity)
+                player.restore(entity)
                 // Those just played are none of them.
                 player.leaving = player.clips.filter { $0.handoff == nil }
             } else {
-                leaving[index].clips = player.clips
-                player.leave(renderer)
+                // What was played on it since goes on where that was.
+                let place = entity.parentEntity.map(ObjectIdentifier.init), clips = player.clips
+                leaving[index].clips = clips.filter { clip in clip.handoff == nil || clip.place != place || had.contains { $0 === clip } }
+                player.leave(renderer, leaving[index].clips)
             }
         }
         return leaving
@@ -398,13 +408,17 @@ extension Entity {
     /// They have left. The clips of what is back already are over for good, as
     /// Apple's, and those of what has come into another scene start again.
     static func settle(_ entity: Entity, _ gone: [Gone], from renderer: RealityRenderer?) {
-        for (entity, clips) in gone where !clips.isEmpty && entity.root.renderer === renderer { entity.player?.finish(clips) }
+        finish(gone, in: renderer)
         guard entity.root.renderer != nil else { return }
         func start(_ entity: Entity) {
             if let player = entity.player, player.renderer == nil { for clip in player.clips where clip.state == .left { clip.state = .waiting } }
             for child in entity.childEntities { start(child) }
         }
         start(entity)
+    }
+
+    static func finish(_ gone: [Gone], in renderer: RealityRenderer?) {
+        for (entity, clips) in gone where !clips.isEmpty && entity.root.renderer === renderer { entity.player?.finish(clips) }
     }
 
     /// They won't start again.
@@ -611,7 +625,7 @@ extension Entity {
                 clip.state = .started
                 renderer.tell(AnimationEvents.PlaybackStarted(playbackController: clip), of: entity)
             case .stopped:
-                if wasSeen { end(clip, renderer) } else { forget(clip) }
+                if wasSeen || clip.hadBegun { end(clip, renderer) } else { forget(clip) }
             case .takenOver:
                 if !wasSeen, clip.clip?.hasBegun(by: 0) == true { renderer.tell(AnimationEvents.PlaybackStarted(playbackController: clip), of: entity) }
                 (clip.state, clip.now) = (.told, 0)

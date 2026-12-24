@@ -47,11 +47,12 @@ public class RealityRenderer {
         }
 
         public mutating func removeAll() {
-            let gone = AnimationPlayer.isAnyPlaying ? renderer.roots.reversed().map { ($0, AnimationPlayer.leave($0, renderer)) } : []
+            // The first, and the others from the last on, as Apple's.
+            let all = renderer.roots, gone = AnimationPlayer.isAnyPlaying ? AnimationPlayer.leave(all.prefix(1) + all.dropFirst().reversed(), renderer) : []
             // With those that whoever heard of it has added.
             for entity in renderer.roots { entity.renderer = nil }
             renderer.roots = []
-            for (entity, clips) in gone { AnimationPlayer.settle(entity, clips, from: renderer) }
+            AnimationPlayer.finish(gone, in: renderer)
         }
 
         public mutating func replaceAll<S>(_ children: S) where S: Sequence, S.Element: Entity {
