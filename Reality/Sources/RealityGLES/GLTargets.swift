@@ -73,6 +73,8 @@ final class GLTarget {
         var height: Int
         var pixels: GLPixels
         var samples: Int
+        /// Whether they are resolved in the GPU's own tile memory.
+        var resolvesInTiles = false
     }
 
     let shape: Shape
@@ -82,17 +84,16 @@ final class GLTarget {
     private let resolved: GLObject?
     private let color: GLObject?
     private let depth = GLObject(.renderbuffer)
-    let resolvesInTiles: Bool
+    var resolvesInTiles: Bool { shape.resolvesInTiles }
     /// The frame it was last drawn in.
     var lastUsed = 0
     private var output: UInt64 = 0
 
     var isLost: Bool { drawn.isLost }
 
-    init(_ shape: Shape, _ abilities: GLAbilities) {
+    init(_ shape: Shape) {
         self.shape = shape
-        let isSampled = shape.samples > 1
-        resolvesInTiles = isSampled && abilities.tileResolve
+        let isSampled = shape.samples > 1, resolvesInTiles = shape.resolvesInTiles
         let width = GLsizei(shape.width), height = GLsizei(shape.height), samples = GLsizei(shape.samples)
         glBindFramebuffer(gl(GL_FRAMEBUFFER), drawn.name)
         if isSampled, !resolvesInTiles {

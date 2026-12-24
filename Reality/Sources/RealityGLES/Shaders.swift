@@ -270,15 +270,27 @@ nonisolated enum Shaders {
     }
     """
 
+    /// Where a pixel is in the picture. One shown pixel for pixel is read at the
+    /// very middle of its texels: a phone's GPU rounds what lies beside it
+    /// enough to let the next one through, which shows beside black.
+    static let place = """
+    uniform sampler2D u_layer;
+    in vec2 v_place;
+    vec2 port_place() {
+        vec2 size = vec2(textureSize(u_layer, 0)), texel = v_place * size;
+        bool isWhole = all(lessThan(abs(fwidth(texel) - 1.0), vec2(0.001)));
+        return isWhole ? (floor(texel) + 0.5) / size : v_place;
+    }
+
+    """
+
     /// A picture for the screen: from linear Display P3, which Apple's light is
     /// worked out in, to sRGB, which the 2D renderer and the display take the
     /// window for.
-    static let present = header + """
-    uniform sampler2D u_layer;
-    in vec2 v_place;
+    static let present = header + place + """
     out vec4 o_color;
     void main() {
-        vec3 p3 = texture(u_layer, v_place).rgb;
+        vec3 p3 = texture(u_layer, port_place()).rgb;
         vec3 color = clamp(mat3(1.224940, -0.0420569, -0.0196376, -0.224940, 1.0420569, -0.0786361, 0.0, 0.0, 1.0982735) * p3, 0.0, 1.0);
         o_color = vec4(mix(color * 12.92, 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, color)), 1.0);
     }

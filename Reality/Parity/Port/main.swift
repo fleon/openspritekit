@@ -22,7 +22,8 @@ import Foundation
         for scene in ParityScene.all { try port.draw(scene).write(to: folder.appendingPathComponent("\(scene.name).picture")) }
         print("drew \(ParityScene.all.count) scenes on \(port.renderer.gpu)")
         let isShown = try isPresented(port)
-        return try isKeptClean(port) && isShown
+        let isClean = try isKeptClean(port)
+        return try isUnstrained(port) && isClean && isShown
     }
     return true
 }
@@ -42,6 +43,13 @@ import Foundation
     print("\(left == 0 ? "alike    " : "DIFFERENT") once a scene has gone: \(left) buffers and textures left")
     print("\(outlives ? "alike    " : "DIFFERENT") in the next context")
     return left == 0 && outlives
+}
+
+/// Whether edges stay smooth in a pass too heavy for a tiled GPU's memory.
+@MainActor func isUnstrained(_ port: Port) throws -> Bool {
+    let changed = try port.strained()
+    print("\(changed == 0 ? "alike    " : "DIFFERENT") with eight million triangles out of sight: \(changed) pixels off")
+    return changed == 0
 }
 
 #if os(macOS)
@@ -67,6 +75,7 @@ import Foundation
     if let port {
         isAlike = try isPresented(port) && isAlike
         isAlike = try isKeptClean(port) && isAlike
+        isAlike = try isUnstrained(port) && isAlike
     }
     return isAlike
 }

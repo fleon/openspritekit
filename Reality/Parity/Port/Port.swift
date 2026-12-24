@@ -127,6 +127,32 @@ import SpriteKitShim
         return count
     }
 
+    /// How many pixels change when eight million triangles are drawn out of
+    /// sight, in `hidden` balls between what has edges and what is behind
+    /// them.
+    func strained(hidden: Int = 1000) throws -> Int {
+        func picture(hidden: Int) throws -> Picture {
+            try draw(ParityScene(name: "strained", width: 512, height: 384) { renderer in
+                renderer.cameraSettings.colorBackground = .color(gray(0))
+                renderer.orthographic(from: V3(0, 0, 10), height: 4)
+                renderer.sun(from: V3(1, 2, 4), lux: 1000)
+                for i in 0..<24 {
+                    let bar = renderer.add(.generateBox(width: 0.1, height: 3.4, depth: 0.1), [surface(color(0.1, 0.1, 0.1), roughness: 1)], at: V3(Float(i) * 0.2 - 2.3, 0, 2))
+                    bar.orientation = Transform(roll: 0.15).rotation
+                }
+                if hidden > 0 {
+                    let ball = MeshResource.generateSphere(radius: 1.2)
+                    let places = try LowLevelInstanceData(instanceCount: hidden)
+                    places.withMutableTransforms { for i in 0..<hidden { $0[i] = Transform(translation: V3(Float(i % 16) * 0.1 - 0.75, 0, 0)).matrix } }
+                    renderer.add(ball, [surface(color(0.9, 0.1, 0.1), roughness: 1)], at: V3(0, 0, -4)).components.set(try MeshInstancesComponent(mesh: ball, instances: places))
+                }
+                renderer.add(.generatePlane(width: 8, height: 6), [UnlitMaterial(color: .white)], at: V3(0, 0, -1))
+            })
+        }
+        let light = try picture(hidden: 0).values, heavy = try picture(hidden: hidden).values
+        return stride(from: 0, to: light.count, by: 4).count { i in (0..<3).contains { abs(light[i + $0] - heavy[i + $0]) > 0.01 } }
+    }
+
     /// How many buffers and textures stay behind once a scene and its backdrop
     /// have gone.
     func leftBehind(_ scene: ParityScene) throws -> Int {

@@ -199,14 +199,12 @@ nonisolated extension Shaders {
 
     /// The game's way from the picture to the screen, in place of `present`.
     static func post(_ function: SurfaceFunction) -> String {
-        header + """
-        uniform sampler2D u_layer;
+        header + place + """
         uniform vec4 u_values[\(RealityPostEffect.valueCount)];
-        in vec2 v_place;
         out vec4 o_color;
         vec3 port_shown = vec3(0.0);
         #define post_picture u_layer
-        vec2 post_uv() { return v_place; }
+        vec2 post_uv() { return port_place(); }
         vec4 post_value(int index) { return u_values[index]; }
         void post_set_color(vec3 value) { port_shown = value; }
         void \(function.name)();

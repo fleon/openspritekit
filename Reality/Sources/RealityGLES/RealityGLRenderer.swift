@@ -92,9 +92,10 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         let needsLayer = frame.isToneMapped || frame.background.map { $0.w < 1 } ?? true || !isWhole || frame.batches.contains { frame.draws[$0.lowerBound].surface.letsBackgroundThrough }
         let pixels = needsLayer ? (abilities.floatTargets ? GLPixels.float : .encodedBytes) : output.format
         let most = pixels == .float ? abilities.floatSamples : abilities.byteSamples
-        let shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
-        var target = target(shape)
+        var shape = GLTarget.Shape(width: view.width, height: view.height, pixels: pixels, samples: min(frame.samples, most))
         let layer = needsLayer ? layer(shape) : output
+        shape.resolvesInTiles = shape.samples > 1 && abilities.tileResolve && frame.indexCount <= Self.mostIndicesInTiles
+        var target = target(shape)
 
         // First, as it binds what it sends.
         textures.send(frame)
@@ -107,6 +108,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
             // Promised by the driver and not kept: the usual way, from now on.
             abilities.tileResolve = false
             targets = [:]
+            shape.resolvesInTiles = false
             target = self.target(shape)
             try target.begin(into: layer.object)
         }
@@ -398,6 +400,15 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
     /// How many frames a target that nothing draws into any more is kept.
     private static let keptFrames = 8
 
+    /// The most indices a pass draws with its samples resolved in tile memory.
+    /// A phone's GPU that has no room left for a pass's triangles draws what
+    /// it has and goes on, and there, as the extension allows, from the
+    /// resolved picture: edges drawn so far then show what was behind them,
+    /// whatever comes there later. A Mali-G72 does so somewhere between 3.2
+    /// and 3.5 million. Renderbuffers keep their samples, for about 3 ms a
+    /// frame on it.
+    private static let mostIndicesInTiles = 900_000
+
     private func target(_ shape: GLTarget.Shape) -> GLTarget {
         if let target = targets[shape], !target.isLost {
             target.lastUsed = frames
@@ -405,7 +416,7 @@ public final class RealityGLRenderer: RealityExecutor, SKViewBackdropDevice {
         }
         // Sizes change while a window does, and each target is large.
         targets = targets.filter { $0.value.lastUsed + Self.keptFrames > frames }
-        let target = GLTarget(shape, abilities)
+        let target = GLTarget(shape)
         target.lastUsed = frames
         targets[shape] = target
         return target

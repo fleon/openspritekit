@@ -124,7 +124,7 @@ mean the same on both sides with no correction in a shader.
 | Wanted | Asked for | Without it |
 |---|---|---|
 | Linear, unclamped colour | `GL_EXT_color_buffer_half_float` or `_float` (RGBA16F) | SRGB8_ALPHA8, which keeps the dark end smooth; light over 1 clips |
-| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit, always so in WebGL 2 |
+| 4 samples, resolved in tile memory | `GL_EXT_multisampled_render_to_texture` | Multisampled renderbuffers and a blit, always so in WebGL 2 and in a pass of over 300,000 triangles (`mostIndicesInTiles`), where a phone may run out of room, resolve halfway and spoil edges |
 | 4 samples in RGBA16F | `glGetInternalformativ` | 2, or none |
 | Anisotropic filtering | `GL_EXT_texture_filter_anisotropic` | Trilinear |
 | Float textures filtered | Half float: core in ES 3 | |
