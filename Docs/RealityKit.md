@@ -821,9 +821,9 @@ with its `scale` for half the height, and goes straight ahead.
 - **The camera's scale** changes nothing.
 - **With no camera nothing is drawn**, not even the background: the texture stays
   as it was while `activeCamera` is nil, has no camera, is disabled or isn't in
-  the renderer's `entities`. Animations go on. When it is nil Apple's renderer
-  also never calls `onComplete` or runs `actionsAfterRender`: a queue that waits
-  for them waits for good.
+  the renderer's `entities`. Animations go on. When it is nil neither
+  `whenScheduled` nor `onComplete` is called, and Apple's renderer doesn't run
+  `actionsAfterRender`: a queue that waits for them waits for good.
 - **Part of a texture:** with a viewport smaller than the texture, the rest is
   cleared, even over `.outputTexture()`: to an alpha of 0 with tone mapping on
   and of 1 with it off.

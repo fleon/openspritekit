@@ -178,7 +178,9 @@ public class RealityRenderer {
     ) throws {
         guard let executor = RealityExecution.executor else { throw RealityRendererError("nothing draws in 3D: no executor is registered") }
         try update(deltaTime)
-        // With no camera the texture is left as it is.
+        // As Apple's, which then tells nobody either.
+        guard activeCamera != nil else { return }
+        // With no camera in it the texture is left as it is.
         if let texture = cameraOutput.colorTextures[0] as? RuntimeTexture,
            let frame = makeFrame(width: texture.width, height: texture.height, viewport: cameraOutput.viewports[0]) {
             try executor.draw(frame, into: texture)
