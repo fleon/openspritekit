@@ -138,7 +138,7 @@ final class Stage {
         var copies = MeshInstancesComponent()
         copies[partIndex: 0] = .init(data: data)
         post.components.set(copies)
-        renderer.entities.append(post)
+        renderer.entities.append(Stones.count > 0 ? try Stones.field() : post)
 
         // Two flags whose vertices a shader of the game's own moves, their
         // surface RealityKit's own.
@@ -307,7 +307,7 @@ final class Stage {
         return try EnvironmentResource(equirectangular: sheet)
     }
 
-    private static func plain(_ tint: SKColor, roughness: Float, metallic: Float = 0) -> PhysicallyBasedMaterial {
+    static func plain(_ tint: SKColor, roughness: Float, metallic: Float = 0) -> PhysicallyBasedMaterial {
         var material = PhysicallyBasedMaterial()
         material.baseColor = .init(tint: tint)
         material.roughness = .init(scale: roughness)
@@ -322,7 +322,7 @@ final class InterfaceScene: SKScene {
     private let stage: Stage
     private var start: TimeInterval?
     /// `-HoldAt <seconds>`: when everything stops, for a picture of one moment.
-    private let hold = CommandLine.arguments.firstIndex(of: "-HoldAt").flatMap { CommandLine.arguments.dropFirst($0 + 1).first }.flatMap(TimeInterval.init)
+    private let hold = argument("-HoldAt").flatMap(TimeInterval.init)
 
     init(size: CGSize, title heading: String, subtitle line: String, stage: Stage) {
         self.stage = stage

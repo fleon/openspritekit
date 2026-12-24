@@ -149,14 +149,21 @@ jobs:
           cp "$prefix"/bin/*.dll "$bin/"
           Reality/Scripts/demo-files.sh "$bin"
           cd "$bin"
-          status=0
-          timeout 300 ./RealityDesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/reality.png" -QuitAfter 60 \
-            > "$GITHUB_WORKSPACE/out/reality.log" 2>&1 || status=$?
-          cat "$GITHUB_WORKSPACE/out/reality.log"
-          echo "exit status $status"
-          [ -s "$GITHUB_WORKSPACE/out/reality.png" ]
-          # What the port says of a shader or a target it can't have.
-          if grep -E "(RealityKit|Shaders): " "$GITHUB_WORKSPACE/out/reality.log"; then exit 1; fi
+          # As it is, and with a field of 4,000 stones: over three million
+          # triangles in view.
+          draw() {
+            local name="$1" status=0
+            shift
+            timeout 300 ./RealityDesktopDemo.exe -Capture "$GITHUB_WORKSPACE/out/$name.png" "$@" \
+              > "$GITHUB_WORKSPACE/out/$name.log" 2>&1 || status=$?
+            cat "$GITHUB_WORKSPACE/out/$name.log"
+            echo "exit status $status"
+            [ -s "$GITHUB_WORKSPACE/out/$name.png" ]
+            # What the port says of a shader or a target it can't have.
+            if grep -E "(RealityKit|Shaders): " "$GITHUB_WORKSPACE/out/$name.log"; then return 1; fi
+          }
+          draw reality -QuitAfter 60
+          draw stones -Stones 4000 -QuitAfter 240
       # The soundtrack's decoder (Media Foundation), without an audio device.
       - name: Decode a music file
         run: |
