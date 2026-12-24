@@ -267,15 +267,23 @@ extension HasHierarchy {
         // A renderer's root comes out of the renderer, as on Apple.
         guard parentEntity != nil || renderer != nil else { return }
         if preservingWorldTransform { transform = Transform(matrix: transformMatrix(relativeTo: nil)) }
-        betweenScenes { leaveHierarchy() }
+        let (parent, holder) = (parentEntity, renderer)
+        betweenScenes(to: nil) {
+            // Who heard of its clips may have put it somewhere else.
+            if parentEntity === parent, renderer === holder { leaveHierarchy() }
+        }
     }
 
-    /// Runs what takes it, and all under it, to another place in a hierarchy.
-    func betweenScenes(_ change: () -> Void) {
+    /// Runs what takes it, and all under it, to a place in this renderer, or
+    /// in none. As on Apple, whoever listens hears of its clips' end while it
+    /// is where it was.
+    func betweenScenes(to next: RealityRenderer?, _ change: () -> Void) {
         guard AnimationPlayer.isAnyPlaying else { return change() }
         let before = root.renderer
+        guard next !== before else { return change() }
+        let gone = before.map { AnimationPlayer.leave(self, $0) } ?? []
         change()
-        if root.renderer !== before { AnimationPlayer.settle(self) }
+        AnimationPlayer.settle(self, gone, from: before)
     }
 
     /// Out of the parent or the renderer that has it, on its way to another.
@@ -288,16 +296,23 @@ extension HasHierarchy {
         renderer?.take(self)
     }
 
-    fileprivate func insertChild(_ entity: Entity, at index: Int, preservingWorldTransform: Bool) {
+    private func isUnder(_ entity: Entity) -> Bool {
         var above: Entity? = self
         while let each = above {
-            precondition(each !== entity, "an entity can't be its own descendant")
+            if each === entity { return true }
             above = each.parentEntity
         }
+        return false
+    }
+
+    fileprivate func insertChild(_ entity: Entity, at index: Int, preservingWorldTransform: Bool) {
+        precondition(!isUnder(entity), "an entity can't be its own descendant")
         // One that is here already keeps its place.
         guard entity.parentEntity !== self else { return }
         let world = preservingWorldTransform ? entity.transformMatrix(relativeTo: nil) : nil
-        entity.betweenScenes {
+        entity.betweenScenes(to: root.renderer) {
+            // Who heard of its clips may have put this under it.
+            guard !isUnder(entity) else { return }
             entity.leaveHierarchy()
             childEntities.insert(entity, at: min(index, childEntities.count))
             entity.parentEntity = self
@@ -383,7 +398,10 @@ extension Entity {
         }
 
         public func removeAll(keepCapacity: Bool = false, preservingWorldTransforms: Bool = false) {
-            for child in entity.childEntities { child.removeFromParent(preservingWorldTransform: preservingWorldTransforms) }
+            // Twice, as who hears of one's clips may put another back.
+            for _ in 0..<2 where !entity.childEntities.isEmpty {
+                for child in entity.childEntities { entity.removeChild(child, preservingWorldTransform: preservingWorldTransforms) }
+            }
         }
 
         public func replaceAll<S>(_ children: S, preservingWorldTransforms: Bool = false) where S: Sequence, S.Element: Entity {

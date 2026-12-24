@@ -593,6 +593,9 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
   one to the other over the time they share.
 - **Taken out of its scene as a clip completes,** an entity plays that clip again
   when it is back, unless it is told to `stopAllAnimations()` as it goes.
+- **Taking an entity away tells of its clips' end first,** and of those under it,
+  while it is still in its place: put it back from there and nothing happens, as
+  it hasn't left yet. Do that a frame later.
 - **Disabling an entity,** or taking it out of the scene, starts its clips again
   from 0 when it is back. A paused one is lost when its entity is taken out.
   One paused while its entity is in no scene, `startsPaused` too, plays once it is
