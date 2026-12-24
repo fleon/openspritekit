@@ -29,7 +29,7 @@ public SDK interfaces and headers, published papers, and those measurements.
 | First | Soon after | Not planned |
 |---|---|---|
 | `Entity`, `ModelEntity`, `Transform`, `Component`, custom components | | Physics, collision response |
-| `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | Picking | AR, anchors, `ARView`, `RealityView` |
+| `ModelComponent`, `OpacityComponent`, `MeshResource` (`from:`, `generate…`), `LowLevelMesh` | | AR, anchors, `ARView`, `RealityView` |
 | `CustomMaterial` surface shaders, `UnlitMaterial`, `PhysicallyBasedMaterial` without image-based light | Geometry modifiers | Reality Composer files, USD loading |
 | `LowLevelTexture`, `TextureResource` | `EnvironmentResource` | Shader graph materials |
 | `DirectionalLightComponent`, `PointLightComponent`, `SpotLightComponent` and their `Shadow`s | | Spatial audio, video |
@@ -37,6 +37,7 @@ public SDK interfaces and headers, published papers, and those measurements.
 | `MeshResource.Contents`, skeletons, `SkeletalPosesComponent`, `jointTransforms` | | |
 | `SampledAnimation`, `FromToByAnimation`, `AnimationGroup`, `AnimationView`, `AnimationResource`, `playAnimation` and its controller, `move(to:relativeTo:duration:timingFunction:)`, `AnimationEvents` | | |
 | `OrthographicCameraComponent`, `PerspectiveCameraComponent`, `RealityRenderer` | | |
+| Picking: `Scene.raycast`, `CollisionComponent` and its filter, `ShapeResource`, `generateCollisionShapes` | | `Scene.convexCast`, collision events |
 
 Models arrive through `LowLevelMesh` and `MeshResource.Contents`, both of which
 take plain arrays: a game brings its own file format, or shares one through
@@ -635,6 +636,56 @@ for a character, `SampledAnimation<Transform>` for a whole entity, and
 - **Name every joint, with all of its parts, in a clip that fades** or is
   blended: see "Not matched".
 
+### Picking
+
+`entity.scene?.raycast(origin:direction:)` tells what a ray meets, by the shapes
+in the entities' `CollisionComponent`s, not by what is drawn. An entity without
+one is never met: give it shapes of its own, or the box round its model with
+`generateCollisionShapes(recursive:)`.
+
+`RealityRenderer` has no call for a place on the screen, on Apple either. For a
+tap at `x` and `y`, from -1 to 1 each way and up being positive, under a
+perspective camera whose field of view is the vertical one:
+
+```swift
+let reach = tan(camera.camera.fieldOfViewInDegrees * .pi / 360)
+let direction = SIMD3(x * aspect * reach, y * reach, -1)
+let hit = camera.scene?.raycast(origin: .zero, direction: direction, query: .nearest, relativeTo: camera).first
+```
+
+Under an orthographic one the ray begins at `SIMD3(x * aspect * scale, y * scale, 0)`,
+with its `scale` for half the height, and goes straight ahead.
+
+- **At once:** a ray finds everything where it is now, with no frame in between.
+- **Its length** is 100 unless it is given, and counts in lengths of the
+  direction: a direction 2 long and a length of 3 reach 6.
+- **With `relativeTo`,** the ray, the places and the distances are all in that
+  entity's space. The normal is then as long as its scale makes it, not 1. Under
+  a disabled entity, or one that is in no scene, nothing is met.
+- **From inside** a solid the ray meets it at once: distance 0, and a normal
+  straight back along the ray.
+- **A static mesh** (`generateStaticMesh`) is met only from the front, and with
+  the query `.all` once for each triangle on the way. It alone has a
+  `triangleHit`.
+- **A mirrored entity is never met,** by a scale below 0 of its own or of what it
+  is under, nor is one that is flat along an axis. With a flat `relativeTo`
+  nothing is met.
+- **A stretched ball or capsule** stays round: it takes the scale along x for all
+  of it. So do all other shapes of an entity that has one: give a ball an entity
+  of its own if the others are to be stretched.
+- **Groups:** a ray meets what is in a group of its `mask`. An entity's own mask
+  doesn't count, but an empty one hides it from every ray. Triggers are met.
+- **`generateCollisionShapes`** leaves an entity alone that has a
+  `CollisionComponent`, even one with no shapes.
+- **A hull** (`generateConvex`) has some 255 faces at the most: a round mesh's
+  lies up to 3% inside it. Points flat along an axis get a box, a twentieth of
+  its shorter side thick each way, and four or more in a slanted plane a solid
+  that is barely thick. Of three in a slanted plane, or any number in a slanted
+  line, there is none: the call that can throw does, and the other one stops the
+  game, as on Apple.
+- **Things equally far** come in no order to rely on, and `.any` gives one of
+  them.
+
 ### Things that surprise
 
 - **Texture slots differ:** `base_color` and `emissive_color` decode sRGB even
@@ -827,7 +878,26 @@ each pixel is lit once (`on-device.sh <serial> lights`):
 - **A spot light's shadow** took 10 to 16 ms more with those models, more than
   half of it the CPU's, which goes through all that casts.
 
-What the design already leans on:
+### Picking
+
+In milliseconds of the CPU's on the M31, for a ray across a scene of so many
+entities (`on-device.sh <serial> picking`):
+
+| Entities | Boxes | Capsules | Hulls of 250 faces |
+|---|---|---|---|
+| 100 | 0.11 | 0.05 | 0.05 |
+| 1,000 | 0.58 | 0.45 | 0.45 |
+| 5,000 | 2.3 | 2.3 | 2.3 |
+
+- **A ray goes through every entity,** and most of its time is spent getting past
+  those that have nothing to meet. A tap can afford it; hundreds of rays a frame
+  through thousands of entities can't.
+- **One static mesh** of 20,000 triangles takes 0.004 ms a ray.
+- **Making shapes takes longer:** 4 ms for a hull of 500 points on a ball, 9 for
+  that of a mesh of 20,000 triangles and 63 for such a static mesh. The `async`
+  calls do it off the main actor.
+
+### What it leans on
 
 - Instance transforms go to the GPU as they lie in `LowLevelInstanceData`.
 - Skinning happens in the vertex shader, from a texture that holds
@@ -882,8 +952,8 @@ Each step draws something, and has its parity scenes and its tests:
 8. A whole scene of over a million triangles, on every platform. *Drawn on
    Android and the web.*
 9. Skeletons, clips and blending. *Built.*
-10. Point and spot lights, picking, the rest of the subset. *All but picking,
-    geometry modifiers and image-based light are built.*
+10. Point and spot lights, picking, the rest of the subset. *All but geometry
+    modifiers and image-based light is built.*
 11. `PlatformReality` and the shader pair checker.
 
 ## Not matched
@@ -892,6 +962,27 @@ Each step draws something, and has its parity scenes and its tests:
   Apple's has no such end. Not there at all is what came with version 27:
   `ProjectiveTexture`, `SurroundingsLight`, `layers`, a spot light's size and its
   shadow's quality.
+- **Picking:** of 1,500 random scenes with 24 rays each, 19 had one that came out
+  otherwise: a triangle given twice is met once on Apple, and a hull's faces that
+  are almost in one plane differ by a millimetre or two. In two of them
+  Apple's met something it shouldn't have, or missed it. Asked for all, a ray
+  through an edge that two triangles share mostly meets both on Apple, and here
+  as often one of them. Here no ray gets through
+  a mesh between two triangles; on Apple 3% of those aimed at such an edge from
+  30 m do, and more from farther off.
+- **Thin hulls:** Apple's of points almost in one plane, or a millimetre across,
+  often leaves out some of their rim, or can't be made at all. Here they hold
+  all their points.
+- **An entity scaled to nothing** along all three axes can still be met on Apple.
+- **A static mesh of a `LowLevelMesh`** is made on Apple as if each part began at
+  the first index and a strip never began again, is empty if its positions have
+  four floats, and stops the game if a part's numbers reach past the index
+  buffer. Here a part is the triangles it draws, as far as there are indices. An
+  index past the vertices is an error here, and on Apple only that triangle is
+  lost.
+- **`Scene.convexCast`,** `ModelEntity`'s initializers with a `collisionShape`
+  and `mass`, and a `LowLevelMesh`'s shapes from positions other than floats
+  aren't there.
 - **`MeshResource.contents`** can't be read back, nor its contents be replaced.
 - **From joints to none:** an entity whose mesh had a skeleton and is given one
   without goes on showing the old mesh on Apple. A second change of mesh to

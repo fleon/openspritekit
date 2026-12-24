@@ -101,6 +101,75 @@ import RealityKitShim
         }
     }
 
+    /// What a ray costs, by how many entities have shapes and which, and what
+    /// it costs to make those that have to be worked out. No GPU has a part in
+    /// it.
+    static func runPicking() throws {
+        func spent(_ times: Int, _ work: () throws -> Void) rethrows -> Double {
+            let start = DispatchTime.now().uptimeNanoseconds
+            for _ in 0..<times { try work() }
+            return Double(DispatchTime.now().uptimeNanoseconds - start) / Double(times) / 1000
+        }
+        var chance = Clips.Chance(state: 3)
+        func number() -> Float { Float(chance.next() % 2001) / 1000 - 1 }
+        let round = (0..<500).map { _ -> V3 in
+            let v = V3(number(), number(), number()) + V3(0.001, 0, 0)
+            return v / (v * v).sum().squareRoot()
+        }
+        let ball = try MeshResource.generate(from: [heights(100)])
+        print("made in microseconds: a hull of 500 points on a ball \(Int(spent(5) { _ = ShapeResource.generateConvex(from: round) })), a hull of a mesh of 20,000 triangles \(Int(spent(3) { _ = ShapeResource.generateConvex(from: ball) }))")
+        var ground: ShapeResource?
+        let made = spent(1) { ground = waitFor { try await .generateStaticMesh(from: ball) } }
+        print("  a static mesh of 20,000 triangles \(Int(made))")
+        guard let ground else { return }
+        for (name, shape) in [("boxes", ShapeResource.generateBox(size: V3(0.6, 0.6, 0.6))), ("capsules", .generateCapsule(height: 1, radius: 0.3)), ("hulls of 250 faces", .generateConvex(from: round.map { $0 * 0.3 }))] {
+            for count in [100, 1000, 5000] {
+                let renderer = try RealityRenderer(), root = Entity(), across = Int(Double(count).squareRoot().rounded(.up))
+                for index in 0..<count {
+                    let entity = Entity()
+                    entity.position = V3(Float(index % across - across / 2), 0, Float(index / across - across / 2))
+                    entity.components.set(CollisionComponent(shapes: [shape]))
+                    root.addChild(entity)
+                }
+                renderer.entities.append(root)
+                guard let scene = root.scene else { return }
+                var hits = 0
+                let time = spent(200) { hits += scene.raycast(origin: V3(number() * 3, 12, 9), direction: V3(number(), -4, -3)).count }
+                print("  \(count) \(name): \(Int(time)) microseconds a ray, \(Float(hits) / 200) hits")
+            }
+        }
+        let renderer = try RealityRenderer(), entity = Entity()
+        entity.components.set(CollisionComponent(shapes: [ground]))
+        renderer.entities.append(entity)
+        guard let scene = entity.scene else { return }
+        var hits = 0
+        let time = spent(2000) { hits += scene.raycast(origin: V3(number() * 4, 12, 9), direction: V3(number(), -4, -3)).count }
+        print("  a static mesh of 20,000 triangles: \(Int(time)) microseconds a ray, \(Float(hits) / 2000) hits")
+    }
+
+    /// Rough ground, of as many squares along each side.
+    private static func heights(_ sides: Int) -> MeshDescriptor {
+        var descriptor = MeshDescriptor(name: "ground"), indices: [UInt32] = []
+        descriptor.positions = .init((0...sides).flatMap { z in (0...sides).map { x in V3(Float(x) / Float(sides) * 20 - 10, sin(Float(x) * 0.3) * cos(Float(z) * 0.2), Float(z) / Float(sides) * 20 - 10) } })
+        for z in 0..<sides { for x in 0..<sides {
+            let a = UInt32(z * (sides + 1) + x), b = a + UInt32(sides) + 1
+            indices += [a, b, a + 1, a + 1, b, b + 1]
+        } }
+        descriptor.primitives = .triangles(indices)
+        return descriptor
+    }
+
+    /// For what is only made without blocking.
+    private static func waitFor(_ work: @escaping @MainActor () async throws -> ShapeResource) -> ShapeResource? {
+        var made: ShapeResource?, isOver = false
+        Task { @MainActor in
+            made = try? await work()
+            isOver = true
+        }
+        while !isOver { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.001)) }
+        return made
+    }
+
     /// Local lights over plain ground that fills the view, where each pixel is
     /// lit once: some that reach all of it, then small ones, of which three or
     /// four reach any one place, and spot lights. Then the small ones, and the

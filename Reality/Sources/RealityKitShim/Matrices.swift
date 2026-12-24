@@ -192,6 +192,23 @@ extension Quaternion {
         self.init(simd_float3x3(SIMD3(a.x, a.y, a.z), SIMD3(b.x, b.y, b.z), SIMD3(c.x, c.y, c.z)))
     }
 
+    /// The shortest turn that takes one direction to another, both of length 1.
+    /// Of opposite ones any is as short.
+    public init(from: SIMD3<Float>, to: SIMD3<Float>) {
+        func cross(_ p: SIMD3<Float>, _ q: SIMD3<Float>) -> SIMD3<Float> {
+            SIMD3(p.y * q.z - p.z * q.y, p.z * q.x - p.x * q.z, p.x * q.y - p.y * q.x)
+        }
+        // By way of the direction halfway, where nothing cancels out.
+        let sum = from + to, size = (sum * sum).sum()
+        if size > 1e-6 {
+            let half = sum / size.squareRoot()
+            self.init(vector: SIMD4(cross(from, half), (from * half).sum()))
+        } else {
+            let aside = cross(from, abs(from.x) < 0.6 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0))
+            self.init(vector: SIMD4(aside / (aside * aside).sum().squareRoot(), 0))
+        }
+    }
+
     public var length: Float { (vector * vector).sum().squareRoot() }
     public var conjugate: Quaternion { Quaternion(vector: vector * SIMD4(-1, -1, -1, 1)) }
     public var inverse: Quaternion { Quaternion(vector: conjugate.vector / (vector * vector).sum()) }

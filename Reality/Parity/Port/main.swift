@@ -6,6 +6,7 @@
 //   RealityParity characters [width height]
 //   RealityParity clips [width height]
 //   RealityParity lights [width height]
+//   RealityParity picking
 //
 // `compare` needs a Mac; the others run on an Android device too, from its
 // shell (`Scripts/on-device.sh`).
@@ -17,7 +18,11 @@ import Foundation
     #if os(macOS)
     if mode == "compare", folders.count >= 2 { return try compare(folders[0], sheets: folders[1], drawn: folders.count > 2 ? folders[2] : nil) }
     #endif
-    guard ["draw", "bench", "characters", "clips", "lights"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters | clips | lights"); return false }
+    guard ["draw", "bench", "characters", "clips", "lights", "picking"].contains(mode) else { print("usage: RealityParity compare | draw | bench | characters | clips | lights | picking"); return false }
+    if mode == "picking" {
+        try Benchmark.runPicking()
+        return true
+    }
     guard let port = Port() else { print("nothing to draw with"); return false }
     let width = arguments.count > 2 ? Int(arguments[1]) ?? 1600 : 1600, height = arguments.count > 2 ? Int(arguments[2]) ?? 720 : 720
     if mode == "characters" {

@@ -156,6 +156,8 @@ public class RealityRenderer {
 
     var subscribers = EventSubscribers()
 
+    @MainActor private(set) lazy var scene = Scene(self)
+
     /// Moves everything that is animated on.
     @MainActor public func update(_ deltaTime: TimeInterval) throws {
         time += deltaTime

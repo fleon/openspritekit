@@ -155,6 +155,7 @@ package final class MeshBytes: MTLBuffer, @unchecked Sendable {
                 throw LowLevelMeshError("attribute \(attribute.semantic) reads layout \(attribute.layoutIndex), of \(descriptor.vertexLayouts.count)")
             }
             guard attribute.format != .invalid else { throw LowLevelMeshError("attribute \(attribute.semantic) has no format") }
+            guard attribute.offset >= 0 else { throw LowLevelMeshError("attribute \(attribute.semantic) is at \(attribute.offset)") }
         }
         for layout in descriptor.vertexLayouts where layout.bufferIndex < 0 || layout.bufferStride <= 0 || layout.bufferOffset < 0 {
             throw LowLevelMeshError("a layout's buffer index, stride or offset is out of range")
