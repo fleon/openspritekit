@@ -40,15 +40,24 @@ private final class Harness {
         change { $0.play(name, rate: rate, share: share, pan: pan, id: id, repeats: repeats) }
     }
 
-    /// Changes what is heard, and renders a few frames at a time until it is:
-    /// for a quarter of a second, as it may sound no different.
+    /// Changes what is heard, and renders a few frames at a time until it has
+    /// changed and stays as it is: for half a second at most, as it may sound
+    /// no different.
     func change(_ act: (SoundVoices) -> Void) {
         let before = last
+        var steady = 0
         queue.sync { act(voices) }
-        for _ in 0..<250 {
-            guard (try? render(4)) == true, abs(last.left - before.left) < 0.005, abs(last.right - before.right) < 0.005 else { return }
+        for _ in 0..<500 {
+            let previous = last
+            guard (try? render(2)) == true else { return }
+            steady = Self.isSame(last, previous, within: 0.0005) ? steady + 1 : 0
+            if steady >= 40, !Self.isSame(last, before, within: 0.005) { return }
             usleep(1_000)
         }
+    }
+
+    private static func isSame(_ a: (left: Float, right: Float), _ b: (left: Float, right: Float), within most: Float) -> Bool {
+        abs(a.left - b.left) < most && abs(a.right - b.right) < most
     }
 
     /// Whether the engine runs, and so rendered the next `count` frames.
@@ -96,7 +105,8 @@ private func expect(_ heard: (left: Float, right: Float), _ left: Float, _ right
     #expect(abs(heard.left - left) < 0.01 && abs(heard.right - right) < 0.01, "\(heard) rather than \((left, right))", sourceLocation: place)
 }
 
-struct SoundVoicesTests {
+/// One at a time: side by side they keep a node's queue waiting.
+@Suite(.serialized) struct SoundVoicesTests {
     @Test func aSoundIsAsLoudAsItsFileAtItsVolumeAndEnds() throws {
         let harness = try Harness()
         harness.prepare("Tone", at: try harness.file("Tone"), volume: 0.6)
