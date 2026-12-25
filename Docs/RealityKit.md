@@ -465,9 +465,9 @@ was done):
 
 | Crowd | Instances | Merged | An entity each |
 |---|---|---|---|
-| 16 meshes of 1,500 triangles, 24 of each | 0.7, 1.6 | 0.9, 2.0 | 2.9, 6.4 |
-| 16 of 1,000, 100 of each | 0.8, 2.9 | 0.9, 3.3 | 9.9, 19.5 |
-| 60 of 1,000, 10 of each | 1.1, 2.8 | 1.0, 2.7 | 4.0, 8.3 |
+| 16 meshes of 1,500 triangles, 24 of each | 0.7, 2.3 | 0.9, 2.8 | 3.1, 7.0 |
+| 16 of 1,000, 100 of each | 1.0, 4.4 | 1.1, 4.9 | 11.4, 24.4 |
+| 60 of 1,000, 10 of each | 1.3, 3.3 | 1.3, 4.1 | 4.5, 10.4 |
 
 **Not seen on iOS 18 itself:** Xcode 27.3 no longer fetches its simulator. A
 modifier beside one that calls what the system lacks was drawn right on both
