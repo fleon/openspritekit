@@ -61,7 +61,7 @@ let package = Package(
             name: "RealityParity",
             dependencies: ["RealityKitShim", "RealityGLES", "CRealityGL", shim],
             path: "Parity",
-            exclude: ["Apple", "Pictures", "Probes"],
+            exclude: ["Apple", "Copies", "Pictures", "Probes"],
             sources: ["Scenes", "Port"],
             swiftSettings: [v5, shimDefine],
             linkerSettings: [.linkedLibrary("GLESv3", .when(platforms: [.android])), .linkedLibrary("EGL", .when(platforms: [.android]))]

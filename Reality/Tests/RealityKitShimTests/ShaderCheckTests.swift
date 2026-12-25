@@ -64,6 +64,18 @@ import Testing
         #expect(found == ["game::inside surface a.metal:11", "grade post a.metal:14", "made surface a.metal:5", "shared surface shared.h:1", "taken surface a.metal:9", "wave geometry a.metal:12"])
     }
 
+    /// The one for older systems has no twin, and needs none.
+    @Test func copiesHaveOneTwin() throws {
+        _ = try #require(Port())
+        let header = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Metal/MeshCopies.h").standardizedFileURL.path
+        let metal = try write("copies.metal", """
+        #include "\(header)"
+        static void swayAt(realitykit::geometry_parameters params, uint copy) { params.geometry().set_model_position_offset(float3(copy)); }
+        MESH_COPIES(sway)
+        """)
+        #expect(ShaderCheck.problems(metal: [metal], glsl: [.init(name: "a.glsl", text: "void sway() { geometry_set_model_position_offset(float3(float(geometry_instance_id()))); }")]) == [])
+    }
+
     @Test func namesFilesAsTheyAre() throws {
         let file = try write("caf\u{E9} \"one\".metal", metal)
         #expect(try ShaderCheck.metal(at: file).map(\.place) == [6, 7, 8].map { "\(file):\($0)" })
