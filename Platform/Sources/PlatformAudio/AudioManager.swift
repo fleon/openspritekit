@@ -260,7 +260,8 @@ public final class AudioManager {
         return Float.random(in: variation, using: &rates)
     }
 
-    /// Loads sounds not loaded yet into the backend, a call for each pool
+    /// Loads sounds not loaded yet into the backend, in their order (one may
+    /// make only the first ready ahead), a call for each run of the same pool
     /// size and volume. A variant takes the options of the sound it's a
     /// variant of.
     private func prepare(_ files: [String], like name: String? = nil) {
@@ -270,8 +271,8 @@ public final class AudioManager {
             let spec = spec(of: file, like: name ?? file)
             let poolSize = spec?.poolSize ?? configuration.poolSize
             let volume = spec?.volume ?? configuration.soundVolume
-            if let index = groups.firstIndex(where: { $0.poolSize == poolSize && $0.volume == volume }) {
-                groups[index].names.append(file)
+            if let last = groups.last, last.poolSize == poolSize, last.volume == volume {
+                groups[groups.count - 1].names.append(file)
             } else {
                 groups.append((poolSize, volume, [file]))
             }
