@@ -5,7 +5,9 @@ import Testing
 @testable import PlatformAudio
 
 /// Plays sounds into memory instead of an audio device: the engine renders
-/// when asked, at a clock moved on by as much as it rendered.
+/// when asked, at a clock moved on by as much as it rendered. A player node
+/// takes what it's told on a queue of its own, so whatever changes what is
+/// heard waits until it has.
 private final class Harness {
     static let rate = 44_100.0
     let queue = DispatchQueue(label: "sounds")
@@ -13,6 +15,7 @@ private final class Harness {
     private let engine = AVAudioEngine()
     private let time = Locked<TimeInterval>(100)
     private let folder: URL
+    private var last: (left: Float, right: Float) = (0, 0)
 
     init(cacheLimit: Int = SoundVoices.cacheBytes) throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -34,24 +37,42 @@ private final class Harness {
     }
 
     func play(_ name: String, rate: Float = 1, share: Float = 1, pan: Float = 0, id: Int? = nil, repeats: Bool = false) {
-        queue.sync { voices.play(name, rate: rate, share: share, pan: pan, id: id, repeats: repeats) }
+        change { $0.play(name, rate: rate, share: share, pan: pan, id: id, repeats: repeats) }
+    }
+
+    /// Changes what is heard, and renders a few frames at a time until it is:
+    /// for a quarter of a second, as it may sound no different.
+    func change(_ act: (SoundVoices) -> Void) {
+        let before = last
+        queue.sync { act(voices) }
+        for _ in 0..<250 {
+            guard (try? render(4)) == true, abs(last.left - before.left) < 0.005, abs(last.right - before.right) < 0.005 else { return }
+            usleep(1_000)
+        }
+    }
+
+    /// Whether the engine runs, and so rendered the next `count` frames.
+    private func render(_ count: AVAudioFrameCount) throws -> Bool {
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: count))
+        let isRunning = try queue.sync {
+            voices.stepFades()
+            guard engine.isRunning else { return false }
+            let status = try engine.renderOffline(count, to: buffer)
+            #expect(status == .success)
+            return true
+        }
+        let sides = try #require(buffer.floatChannelData), end = Int(count) - 1
+        last = isRunning ? (sides[0][end], sides[1][end]) : (0, 0)
+        time.withLock { $0 += Double(count) / Self.rate }
+        return isRunning
     }
 
     /// What's heard over the next `seconds`: each side's level at their end.
     @discardableResult
     func heard(after seconds: Double = 0.1) throws -> (left: Float, right: Float) {
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 512))
-        var last: (left: Float, right: Float) = (0, 0)
         var frames = Int(seconds * Self.rate)
         while frames > 0 {
-            try queue.sync {
-                voices.stepFades()
-                guard engine.isRunning else { return }
-                #expect(try engine.renderOffline(512, to: buffer) == .success)
-                let sides = try #require(buffer.floatChannelData)
-                last = (sides[0][511], sides[1][511])
-            }
-            time.withLock { $0 += 512 / Self.rate }
+            _ = try render(512)
             frames -= 512
         }
         return last
@@ -71,8 +92,8 @@ private func writeTone(_ url: URL, level: Float, seconds: Double, rate: Double, 
     return url
 }
 
-private func near(_ heard: (left: Float, right: Float), _ left: Float, _ right: Float) -> Bool {
-    abs(heard.left - left) < 0.01 && abs(heard.right - right) < 0.01
+private func expect(_ heard: (left: Float, right: Float), _ left: Float, _ right: Float, at place: SourceLocation = #_sourceLocation) {
+    #expect(abs(heard.left - left) < 0.01 && abs(heard.right - right) < 0.01, "\(heard) rather than \((left, right))", sourceLocation: place)
 }
 
 struct SoundVoicesTests {
@@ -80,8 +101,8 @@ struct SoundVoicesTests {
         let harness = try Harness()
         harness.prepare("Tone", at: try harness.file("Tone"), volume: 0.6)
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0.3, 0.3))
-        #expect(near(try harness.heard(after: 0.6), 0, 0))
+        expect(try harness.heard(), 0.3, 0.3)
+        expect(try harness.heard(after: 0.6), 0, 0)
     }
 
     @Test func aStereoSoundIsAsLoudAsItsFileToo() throws {
@@ -89,9 +110,9 @@ struct SoundVoicesTests {
         harness.prepare("Wide", at: try harness.file("Wide", channels: 2))
         harness.prepare("Tone", at: try harness.file("Tone", level: 0.25))
         harness.play("Wide")
-        #expect(near(try harness.heard(), 0.5, 0.5))
+        expect(try harness.heard(), 0.5, 0.5)
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0.75, 0.75))
+        expect(try harness.heard(), 0.75, 0.75)
     }
 
     @Test func aFileOfAnotherRateLastsAsLongAndPlaysWithTheRest() throws {
@@ -102,16 +123,16 @@ struct SoundVoicesTests {
         harness.prepare("Tone", at: try harness.file("Tone", level: 0.25))
         harness.play("Low")
         harness.play("Tone")
-        #expect(near(try harness.heard(after: 0.4), 0.75, 0.75))
-        #expect(near(try harness.heard(after: 0.2), 0, 0))
+        expect(try harness.heard(after: 0.4), 0.75, 0.75)
+        expect(try harness.heard(after: 0.2), 0, 0)
     }
 
     @Test func aFasterPlayIsOverSooner() throws {
         let harness = try Harness()
         harness.prepare("Tone", at: try harness.file("Tone"))
         harness.play("Tone", rate: 2)
-        #expect(near(try harness.heard(after: 0.2), 0.5, 0.5))
-        #expect(near(try harness.heard(after: 0.1), 0, 0))
+        expect(try harness.heard(after: 0.2), 0.5, 0.5)
+        expect(try harness.heard(after: 0.1), 0, 0)
     }
 
     @Test func aPlayMayBeQuieterAndToOneSide() throws {
@@ -122,7 +143,7 @@ struct SoundVoicesTests {
         #expect(right.left < 0.01 && right.right > 0.25)
         // The next one is as loud as ever, in the middle.
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0.5, 0.5))
+        expect(try harness.heard(), 0.5, 0.5)
     }
 
     @Test func theLevelTurnsWhatPlaysAndWhatComesDown() throws {
@@ -131,9 +152,9 @@ struct SoundVoicesTests {
         harness.play("Tone")
         try harness.heard()
         harness.queue.sync { harness.voices.setLevel(0.5) }
-        #expect(near(try harness.heard(), 0.2, 0.2))
+        expect(try harness.heard(), 0.2, 0.2)
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0.2, 0.2))
+        expect(try harness.heard(), 0.2, 0.2)
     }
 
     @Test func soundsOverlapUpToTheirLimit() throws {
@@ -142,10 +163,10 @@ struct SoundVoicesTests {
         harness.play("Tone")
         try harness.heard()
         for _ in 0..<4 { harness.play("Tone") }
-        #expect(near(try harness.heard(), 0.2, 0.2))
+        expect(try harness.heard(), 0.2, 0.2)
         // One of its own doesn't count among them.
         harness.play("Tone", id: 1)
-        #expect(near(try harness.heard(), 0.3, 0.3))
+        expect(try harness.heard(), 0.3, 0.3)
     }
 
     @Test func withEveryVoiceTakenTheOldestGivesWayButNotWhatRepeats() throws {
@@ -155,23 +176,23 @@ struct SoundVoicesTests {
         harness.play("Hum", id: 1, repeats: true)
         for _ in 0..<SoundVoices.voicesPerBank + 5 { harness.play("Tick") }
         let all = 0.5 + 0.01 * Float(SoundVoices.voicesPerBank - 1)
-        #expect(near(try harness.heard(), all, all))
+        expect(try harness.heard(), all, all)
     }
 
     @Test func whatRepeatsGoesOnUntilItIsStoppedAndFades() throws {
         let harness = try Harness()
         harness.prepare("Hum", at: try harness.file("Hum", seconds: 0.2))
         harness.play("Hum", id: 7, repeats: true)
-        #expect(near(try harness.heard(after: 2), 0.5, 0.5))
+        expect(try harness.heard(after: 2), 0.5, 0.5)
         harness.queue.sync { harness.voices.stop(7, over: 1) }
-        #expect(near(try harness.heard(after: 0.5), 0.25, 0.25))
-        #expect(near(try harness.heard(after: 0.6), 0, 0))
+        expect(try harness.heard(after: 0.5), 0.25, 0.25)
+        expect(try harness.heard(after: 0.6), 0, 0)
         // Its voice plays on, as loud as before.
         harness.play("Hum")
-        #expect(near(try harness.heard(), 0.5, 0.5))
+        expect(try harness.heard(), 0.5, 0.5)
         harness.play("Hum", id: 8, repeats: true)
-        harness.queue.sync { harness.voices.stop(8, over: 0) }
-        #expect(near(try harness.heard(after: 0.3), 0, 0))
+        harness.change { $0.stop(8, over: 0) }
+        expect(try harness.heard(after: 0.3), 0, 0)
     }
 
     @Test func whatRepeatsComesBackAfterTheBackground() throws {
@@ -180,12 +201,12 @@ struct SoundVoicesTests {
         harness.prepare("Tone", at: try harness.file("Tone", level: 0.1))
         harness.play("Hum", id: 1, repeats: true)
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0.6, 0.6))
-        harness.queue.sync { harness.voices.suspend() }
+        expect(try harness.heard(), 0.6, 0.6)
+        harness.change { $0.suspend() }
         harness.play("Tone")
-        #expect(near(try harness.heard(), 0, 0))
-        harness.queue.sync { harness.voices.resume() }
-        #expect(near(try harness.heard(), 0.5, 0.5))
+        expect(try harness.heard(), 0, 0)
+        harness.change { $0.resume() }
+        expect(try harness.heard(), 0.5, 0.5)
     }
 
     /// Two of them have room; a third takes that of the one not played for longest.
@@ -202,7 +223,7 @@ struct SoundVoicesTests {
         harness.play("B")
         #expect(decoded() == ["B", "C"])
         // Those that lost their place still play.
-        #expect(near(try harness.heard(), 1.5, 1.5))
+        expect(try harness.heard(), 1.5, 1.5)
     }
 }
 
