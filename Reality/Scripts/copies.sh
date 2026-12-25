@@ -32,14 +32,14 @@ fi
 status=0
 for crowd in "16 24 1500" "16 100 1000" "60 10 1000"; do
     name="${crowd// /-}"
-    # shellcheck disable=SC2086 — three numbers
+    read -ra numbers <<< "$crowd"
     {
-        if ! "${run[@]}" instances $crowd "$out/$name-instances"; then
+        if ! "${run[@]}" instances "${numbers[@]}" "$out/$name-instances"; then
             echo "  held to this Mac's instances:"
-            "$out/mac" "$out/mac.metallib" instances $crowd "$out/$name-instances"
+            "$out/mac" "$out/mac.metallib" instances "${numbers[@]}" "$out/$name-instances"
         fi
-        "${run[@]}" merged $crowd "$out/$name-merged"
-        "${run[@]}" entities $crowd "$out/$name-entities"
+        "${run[@]}" merged "${numbers[@]}" "$out/$name-merged"
+        "${run[@]}" entities "${numbers[@]}" "$out/$name-entities"
     }
     if cmp -s "$out/$name-instances" "$out/$name-merged"; then echo "  the same picture"; else
         echo "  the pictures differ"
