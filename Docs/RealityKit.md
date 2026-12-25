@@ -58,15 +58,18 @@ Reality/               A package of its own, which only a 3D game depends on
                        functions looked up at run time (tests and parity).
     RealityGLES/       Every GL call: programs, meshes, shadow maps, passes.
     PlatformReality/   The picture behind an SKView, by one API: RealityGLES
-                       off Apple, a Metal view on it.
+                       off Apple, a Metal view on it. And copies of a mesh,
+                       on Apple's systems before instancing too.
+  Metal/               `MeshCopies.h`, which a game's Metal shaders include
+                       for those copies.
   Tests/               Host tests, against numbers and pictures of Apple's.
   Parity/              Neutral scenes, drawn by both sides and compared;
                        Apple's pictures; the probes that measured Apple's
                        light; the benchmark.
   Demo/                A SpriteKit scene over a 3D one, for each shell and
                        for an iPhone.
-  Scripts/             parity.sh, shaders.sh, on-device.sh, demo-android.sh,
-                       demo-apple.sh, angle.sh.
+  Scripts/             parity.sh, shaders.sh, copies.sh, on-device.sh,
+                       demo-android.sh, demo-apple.sh, angle.sh.
   RealityModules/      A package that owns the module name `RealityKit` off
                        Apple, as Modules/ does SpriteKit's.
 ```
@@ -203,7 +206,8 @@ current one. SwiftPM writes the package's oldest iOS there for an executable of
 its own, which `Scripts/demo-apple.sh` puts right.
 
 **Versions:** `RealityRenderer`, `LowLevelMesh` and `LowLevelTexture` need
-iOS 18 or macOS 15, `MeshInstancesComponent` iOS 26 or macOS 26, and on Apple TV
+iOS 18 or macOS 15, `MeshInstancesComponent` and a shader's `instance_id` iOS 26
+or macOS 26 ("Copies before iOS 26" is the way round that), and on Apple TV
 all of it needs tvOS 26. Of `EnvironmentResource`, `init(equirectangular:options:)`
 and `init(skybox:specular:diffuse:)` came with the 27 systems, the others with
 18. The toolkit's other modules keep their lower floor:
@@ -407,6 +411,73 @@ let brick = try CustomMaterial(surfaceShader: brickShader, geometryModifier: swa
   below says.
 - **Its textures** need a `#pragma sampler` like a surface's. Each of the two
   functions has its own, even for one slot.
+
+### Copies before iOS 26
+
+`MeshInstancesComponent`, `LowLevelInstanceData` and a Metal shader's
+`instance_id` came with iOS 26. All else a crowd is drawn with, iOS 18 and Mac
+Catalyst 18 (macOS 15) have. A game whose geometry modifier places each copy by
+itself, from the copy's number, draws its crowds through `RepeatedMesh`
+(`PlatformReality`) and runs on both, from one app:
+
+```metal
+#include "<the runtime>/Reality/Metal/MeshCopies.h"     // In place of <RealityKit/RealityKit.h>.
+
+static void reedAt(realitykit::geometry_parameters params, uint copy) {
+    float4 stands = float4(params.textures().custom().read(uint2(copy, 0)));
+    params.geometry().set_model_position_offset(stands.xyz);
+}
+MESH_COPIES(reed)
+```
+
+```swift
+material = try CustomMaterial(surfaceShader: look, geometryModifier: RepeatedMesh.modifier(named: "reed", in: library), lightingModel: .lit)
+let reeds = try RepeatedMesh(lowLevelMesh, capacity: 64, bounds: reach)
+let group = try reeds.makeGroup(materials: [material])
+root.addChild(group.entity)
+try group.show(40)                  // Copies 0 to 39. In any frame, as the crowd changes.
+```
+
+- **From iOS 26 on, and off Apple,** it is a `MeshInstancesComponent` of unmoved
+  copies whose `instanceCount` changes, and the modifier is `reed`, which asks
+  for `instance_id`. In GLSL a game writes `reed` with `geometry_instance_id()`.
+- **Before,** a group is one mesh with the copies laid one after another, each
+  vertex with its copy's number in `uv7`, and the modifier is `reedMerged`, which
+  `MESH_COPIES` makes and `shaders.sh` doesn't ask a twin of. It is one draw a
+  part, as with instances, and showing fewer draws less of it.
+- **It costs memory:** the vertices and indices times the copies. Full groups of
+  one mesh share theirs. One that isn't full has room for 4, 8, 16 and so on, and
+  is made anew when it outgrows that, so a mesh of 2,000 vertices of 36 bytes
+  takes 5 MB of vertices for 64 copies and 0.3 for the first four.
+- **Nothing else may be asked of a copy:** it has no transform, so a plain
+  material draws them all in one place, and `vertex_id` counts on through the
+  copies. A mesh may not use `uv7`, nor strips, nor change afterwards.
+- **`capacity`** is what the game's own shader has room for. Many small groups
+  are as good before iOS 26 as large ones, and 10,000,000 indices the most
+  ("Instances").
+
+`Scripts/copies.sh` draws a crowd both ways with Apple's own renderer and holds
+one to the other: shadows, a part that is seen through, numbers that changed.
+On macOS 27.2 and in the iOS 26.0 simulator they are the same to the last bit.
+The time of a frame there, in milliseconds on an M4 Max that had other work,
+with every copy moved in every frame (the main thread's, then until the picture
+was done):
+
+| Crowd | Instances | Merged | An entity each |
+|---|---|---|---|
+| 16 meshes of 1,500 triangles, 24 of each | 0.7, 1.6 | 0.9, 2.0 | 2.9, 6.4 |
+| 16 of 1,000, 100 of each | 0.8, 2.9 | 0.9, 3.3 | 9.9, 19.5 |
+| 60 of 1,000, 10 of each | 1.1, 2.8 | 1.0, 2.7 | 4.0, 8.3 |
+
+**Not seen on iOS 18 itself:** Xcode 27.3 no longer fetches its simulator. A
+modifier beside one that calls what the system lacks was drawn right on both
+systems above, which is what a metal library with both of them asks of iOS 18.
+
+**Before iOS 18** there is no `RealityRenderer`, `LowLevelMesh`,
+`LowLevelTexture`, `OrthographicCameraComponent`, `DynamicLightShadowComponent`,
+`ModelSortGroupComponent`, nor a shader's `uv2` to `uv7`. There the port itself
+would have to draw, through OpenGL ES or ANGLE, with every shader in GLSL and a
+game's own Metal passes done again. Every iPhone that runs iOS 17 runs iOS 18.
 
 ## What Apple's renderer does
 
