@@ -26,6 +26,7 @@ public final class AudioManager {
     private var variants = Random("sound-variants")
 
     // Sounds
+    private var specs: [String: AudioConfiguration.Sound] = [:]
     private var prepared: Set<String> = []
     /// When each sound asked to `skipIfPlaying` is done playing.
     private var busyUntil: [String: TimeInterval] = [:]
@@ -66,6 +67,7 @@ public final class AudioManager {
 
     public func configure(_ configuration: AudioConfiguration) {
         self.configuration = configuration
+        specs = Dictionary(configuration.sounds.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         #if !SPRITEKIT_SHIM
         if backend is NullAudioBackend {
             use(AppleAudioBackend(soundExtensions: configuration.soundExtensions, musicExtensions: configuration.musicExtensions))
@@ -250,7 +252,7 @@ public final class AudioManager {
     }
 
     private func spec(of file: String, like name: String) -> AudioConfiguration.Sound? {
-        configuration.sounds.first { $0.name == file } ?? configuration.sounds.first { $0.name == name }
+        specs[file] ?? specs[name]
     }
 
     private func rate(of file: String, like name: String) -> Float {
