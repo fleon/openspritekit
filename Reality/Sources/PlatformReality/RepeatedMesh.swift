@@ -1,4 +1,7 @@
+#if !SPRITEKIT_SHIM
 import Metal
+import simd
+#endif
 import RealityKitShim
 import SpriteKitShim
 
@@ -42,12 +45,12 @@ public final class RepeatedMesh {
     /// after this, and has triangles, lines or points, not strips. It may not
     /// use `uv7`.
     public init(_ mesh: LowLevelMesh, capacity: Int, bounds: BoundingBox) throws {
-        guard capacity > 0 else { throw RealityBackdropError("a mesh can't be repeated \(capacity) times") }
+        guard capacity > 0 else { throw RepeatedMeshError("a mesh can't be repeated \(capacity) times") }
         source = mesh
         self.capacity = capacity
         self.bounds = bounds
-        guard !mesh.descriptor.vertexAttributes.contains(where: { $0.semantic == .uv7 }) else { throw RealityBackdropError("uv7 is for the copies' numbers") }
-        guard mesh.parts.allSatisfy({ [.triangle, .line, .point].contains($0.topology) }) else { throw RealityBackdropError("strips can't be repeated") }
+        guard !mesh.descriptor.vertexAttributes.contains(where: { $0.semantic == .uv7 }) else { throw RepeatedMeshError("uv7 is for the copies' numbers") }
+        guard mesh.parts.allSatisfy({ [.triangle, .line, .point].contains($0.topology) }) else { throw RepeatedMeshError("strips can't be repeated") }
         single = try MeshResource(from: mesh)
     }
 
@@ -208,4 +211,9 @@ public final class MeshCopies {
         }
         if !isAll, let merged { mesh.show(count, of: merged) }
     }
+}
+
+nonisolated struct RepeatedMeshError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
 }

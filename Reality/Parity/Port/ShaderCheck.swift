@@ -122,9 +122,8 @@ struct ShaderCheck {
             } catch let error as CompilerError { problems += error.lines } catch { problems.append("\(path): \(error)") }
         }
         // What `MESH_COPIES` makes for systems of Apple's with no instancing.
-        functions.removeAll { function in
-            function.name.hasSuffix("Merged") && functions.contains { $0.place == function.place && $0.name + "Merged" == function.name }
-        }
+        let merged = Set(functions.map { "\($0.place) \($0.name)Merged" })
+        functions.removeAll { merged.contains("\($0.place) \($0.name)") }
         // A twin can't be missed in what can't be read.
         let isReadable = problems.isEmpty
         for function in functions {

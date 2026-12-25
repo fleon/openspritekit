@@ -12,7 +12,7 @@ import Metal
 import RealityKit
 import simd
 
-struct RealityBackdropError: Error {
+private struct Failure: Error {
     let description: String
     init(_ description: String) { self.description = description }
 }
@@ -58,10 +58,10 @@ private func middle(_ values: [Double]) -> String { String(format: "%.2f", value
 @MainActor private func run() throws {
     let arguments = CommandLine.arguments, way = arguments[2]
     guard arguments.count == 7, let models = Int(arguments[3]), let each = Int(arguments[4]), let triangles = Int(arguments[5]),
-          let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let event = device.makeEvent() else { throw RealityBackdropError("no Metal device, or too few arguments") }
+          let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let event = device.makeEvent() else { throw Failure("no Metal device, or too few arguments") }
     let library = try device.makeLibrary(URL: URL(fileURLWithPath: arguments[1])), painted = CustomMaterial.SurfaceShader(named: "painted", in: library)
     RepeatedMesh.isMergedForTests = way == "merged"
-    if way == "instances", !RepeatedMesh.isInstanced { throw RealityBackdropError("this system has no instancing") }
+    if way == "instances", !RepeatedMesh.isInstanced { throw Failure("this system has no instancing") }
 
     let renderer = try RealityRenderer(), camera = Entity(), sun = DirectionalLight()
     renderer.cameraSettings.isToneMappingEnabled = false
@@ -112,7 +112,7 @@ private func middle(_ values: [Double]) -> String { String(format: "%.2f", value
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .shared
-    guard let target = device.makeTexture(descriptor: descriptor), uploads.count == 3 else { throw RealityBackdropError("no texture") }
+    guard let target = device.makeTexture(descriptor: descriptor), uploads.count == 3 else { throw Failure("no texture") }
     let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: target))
     var main: [Double] = [], process: [Double] = [], wall: [Double] = []
     for frame in 0..<warmUp + timed + 10 {
