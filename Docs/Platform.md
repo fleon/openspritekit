@@ -301,7 +301,11 @@ decides, it hands in:
   (`formatting:`, per enum or per case) with the associated values in
   order. A key built at run time is `@L(.custom)`, read from the enum's
   `customKey` and `customFallback`; `formatting: .custom` hands the looked-up
-  string to its `customLocalized(_:)`. The compiler flags a case without
+  string to its `customLocalized(_:)`. `finishing: .custom` hands every
+  string with values in it to the enum's own `finish(_:format:)`, for what a
+  translation settles once it knows the value (another form of a name after
+  "of", a Korean particle after a vowel), but for a case that is
+  `formatting: .custom`, whose string is its own to finish. The compiler flags a case without
   `@L`, a fallback whose placeholders don't match the associated values, and
   a key used twice; generated members carry the enum's `nonisolated`.
 - **Debugging** (`Markers`, `FrameLog`; `LaunchArgumentReader` in

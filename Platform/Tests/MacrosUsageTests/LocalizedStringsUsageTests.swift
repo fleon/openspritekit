@@ -67,7 +67,29 @@ nonisolated enum LookedUpText {
     }
 }
 
+@LocalizedStrings(finishing: .custom)
+nonisolated enum FinishedText {
+    @L("menu.of", "Land of <%@>") case landOf(String)
+    @L("menu.taken", "%d of <%@>", formatting: .localized) case taken(Int, String)
+    @L("menu.plain", "Land of <nobody>") case plain
+    @L("menu.own", "Own <%@>", formatting: .custom) case own(String)
+
+    static func finish(_ text: String, format: String) -> String {
+        #expect(format.contains("<%@>"))
+        return text.replacingOccurrences(of: "<", with: "«").replacingOccurrences(of: ">", with: "»")
+    }
+
+    private func customLocalized(_ format: String) -> String { format }
+}
+
 struct LocalizedStringsUsageTests {
+    @Test func finishesTheStringsWithValuesInThem() {
+        #expect(FinishedText.landOf("Ada").localized == "Land of «Ada»")
+        #expect(FinishedText.taken(3, "Ada").localized == "3 of «Ada»")
+        #expect(FinishedText.plain.localized == "Land of <nobody>")
+        #expect(FinishedText.own("Ada").localized == "Own <%@>")
+    }
+
     @Test @MainActor func fillsInTheFallbacks() {
         #expect(MenuText.start.key == "menu.start")
         #expect(MenuText.start.comment == "Menu button")
