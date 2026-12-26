@@ -73,10 +73,32 @@ public final class DemoController: GameHost {
                 }
             }
         }
+        if ShellArguments.has("-SleepCheck") { Task { await Self.checkSleep() } }
         // `-Capture <file>`: the frame a moment after the scene shows, as a
         // PNG, then quit.
         guard let path = ShellArguments.value(after: "-Capture") else { return }
         capture(to: path, after: 1.5)
+    }
+
+    /// `-SleepCheck`: a task that sleeps wakes, on either of Swift's clocks and
+    /// no sooner than it asked, and one that is cancelled wakes at once.
+    private static func checkSleep() async {
+        let start = ContinuousClock.now
+        do {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(for: .milliseconds(100))
+            try await Task.sleep(until: .now + .milliseconds(100), clock: .suspending)
+        } catch {
+            return Log.error("demo: sleep check: \(error)")
+        }
+        let slept = ContinuousClock.now - start
+        let long = Task { try await Task.sleep(for: .seconds(3600)) }
+        long.cancel()
+        let isCancelled = (try? await long.value) == nil
+        guard slept >= .milliseconds(300), isCancelled else {
+            return Log.error("demo: sleep check: woke after \(slept), cancelled \(isCancelled)")
+        }
+        Log.info("demo: sleep check: every task woke")
     }
 
     /// By the clock, not an action's wait: as on Apple, actions don't count the

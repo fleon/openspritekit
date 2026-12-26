@@ -74,7 +74,8 @@ ska_get_main_executor(SkaGetMainOriginal original) {
 
 /* The global executor's jobs (a `Task`'s, and `Task.sleep`'s wake-ups),
    which WASI's cooperative executor would run only from an `async` main
-   that never returns. Kept here and, without threads, run by
+   that never returns. Kept here (the wake-ups without threads through
+   `GlobalExecutor.swift`, for no hook sees them) and, without threads, run by
    `ska_web_run_jobs` between frames, as the frame loop runs the main
    actor's. With threads (`_REENTRANT`, `-pthread`) the runtime is the
    multithreaded one with these hooks as its global executor
@@ -142,6 +143,16 @@ static void ska_push_job_locked(SkaJob *job, int64_t due) {
     ska_jobs[ska_job_count++] = (SkaPending){ job, due };
 }
 
+/* A wait too long to count never ends. */
+static int64_t ska_due_after(uint64_t delay) {
+    int64_t now = ska_monotonic_ns();
+    return delay < (uint64_t)(INT64_MAX - now) ? now + (int64_t)delay : INT64_MAX;
+}
+
+void ska_web_enqueue_job(void *job, uint64_t delay) {
+    ska_push_job(job, delay ? ska_due_after(delay) : 0);
+}
+
 static void __attribute__((swiftcall)) ska_enqueue_global(SkaJob *job, SkaEnqueueOriginal original) {
     (void)original;
     ska_push_job(job, 0);
@@ -150,7 +161,7 @@ static void __attribute__((swiftcall)) ska_enqueue_global(SkaJob *job, SkaEnqueu
 static void __attribute__((swiftcall))
 ska_enqueue_global_with_delay(unsigned long long delay, SkaJob *job, SkaDelayOriginal original) {
     (void)original;
-    ska_push_job(job, ska_monotonic_ns() + (int64_t)delay);
+    ska_push_job(job, ska_due_after(delay));
 }
 
 /* Both of Swift's clocks are CLOCK_MONOTONIC on WASI. */

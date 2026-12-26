@@ -320,8 +320,9 @@ Foundation is: every queue's work goes on one list the frame loop runs
 between frames, as a run loop would. `sync` runs inline, and a wait (a
 semaphore, a group, a condition) runs that list until what it waits for has
 happened. Swift concurrency's jobs (a `Task`, a `Task.sleep`) run between
-frames too (`Shell/Sources/CAndroidShell/web.c`), and the main actor is the
-frame loop's, as on Android.
+frames too (`Shell/Sources/CAndroidShell/web.c`, and for a sleep
+`Sources/WebShell/GlobalExecutor.swift`), and the main actor is the frame
+loop's, as on Android.
 
 So work a game sends to a background queue, a scene it loads off the main
 thread, runs on the one thread before the next frame: a long load is a long
