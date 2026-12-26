@@ -158,7 +158,7 @@ jobs:
               > "$GITHUB_WORKSPACE/out/$name.log" 2>&1 || status=$?
             cat "$GITHUB_WORKSPACE/out/$name.log"
             echo "exit status $status"
-            [ -s "$GITHUB_WORKSPACE/out/$name.png" ]
+            [ -s "$GITHUB_WORKSPACE/out/$name.png" ] || { echo "::error::$name: no picture was taken"; return 1; }
             # What the port says of a shader or a target it can't have.
             if grep -E "(RealityKit|Shaders): " "$GITHUB_WORKSPACE/out/$name.log"; then return 1; fi
           }

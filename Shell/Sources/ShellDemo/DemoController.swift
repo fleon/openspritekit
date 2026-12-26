@@ -79,10 +79,15 @@ public final class DemoController: GameHost {
         capture(to: path, after: 1.5)
     }
 
+    /// By the clock, not an action's wait: as on Apple, actions don't count the
+    /// time of a frame longer than a second, and a heavy scene drawn in
+    /// software may have no shorter ones.
     private func capture(to path: String, after delay: TimeInterval) {
-        view.scene?.run(.sequence([.wait(forDuration: delay), .run { [weak self] in
-            Self.isShown() ? self?.capture(to: path) : self?.capture(to: path, after: 0.5)
-        }]))
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            MainActor.assumeIsolated {
+                Self.isShown() ? self?.capture(to: path) : self?.capture(to: path, after: 0.5)
+            }
+        }
     }
 
     private func capture(to path: String) {

@@ -323,6 +323,11 @@ final class InterfaceScene: SKScene {
     private var start: TimeInterval?
     /// `-HoldAt <seconds>`: when everything stops, for a picture of one moment.
     private let hold = argument("-HoldAt").flatMap(TimeInterval.init)
+    /// Over what is behind the view until there is a picture of it, and when it
+    /// began to fade.
+    private var cover: SKSpriteNode?
+    private var hasPicture = false
+    private var uncovering: TimeInterval?
 
     init(size: CGSize, title heading: String, subtitle line: String, stage: Stage) {
         self.stage = stage
@@ -367,15 +372,24 @@ final class InterfaceScene: SKScene {
         let cover = SKSpriteNode(color: SKColor(red: 0.05, green: 0.06, blue: 0.1, alpha: 1), size: size)
         cover.zPosition = -1
         addChild(cover)
-        Task {
+        self.cover = cover
+        Task { [weak self] in
             await backdrop.shown()
-            Self.uncover(cover)
+            self?.hasPicture = true
         }
     }
 
-    /// Not waited for: a scene that has been made again meanwhile runs nothing.
-    private static func uncover(_ cover: SKNode) {
-        cover.run(.sequence([.fadeOut(withDuration: 0.4), .run { RealityDemo.isShown = true }, .removeFromParent()]))
+    /// By the clock: an action doesn't count the time of a frame longer than a
+    /// second, so where every frame is one its fade would never end.
+    private func uncover(at time: TimeInterval) {
+        guard hasPicture, let cover else { return }
+        let begun = uncovering ?? time
+        uncovering = begun
+        cover.alpha = 1 - min((time - begun) / 0.4, 1)
+        guard cover.alpha <= 0 else { return }
+        cover.removeFromParent()
+        self.cover = nil
+        RealityDemo.isShown = true
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -390,6 +404,7 @@ final class InterfaceScene: SKScene {
         start = begun
         let time = currentTime - begun
         stage.move(to: min(time, hold ?? .infinity))
+        uncover(at: currentTime)
         if let hold, time >= hold, RealityDemo.isShown { view?.isPaused = true }
     }
 }
