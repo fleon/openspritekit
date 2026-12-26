@@ -317,9 +317,10 @@ struct MusicTests {
         let shell = RecordingAudioBackend()
         harness.audio.use(shell)
         #expect(shell.calls == [
-            .prepare(names: ["Tap", "Chime"], poolSize: 3, volume: 0.8),
+            .prepare(names: ["Tap"], poolSize: 3, volume: 0.8),
             .prepare(names: ["Step"], poolSize: 6, volume: 0.8),
             .prepare(names: ["Jingle"], poolSize: 1, volume: 0.5),
+            .prepare(names: ["Chime"], poolSize: 3, volume: 0.8),
             .music(track: "Play", loop: MusicLoop(start: 100, end: 900), volume: 0.4, fade: 0),
         ])
     }

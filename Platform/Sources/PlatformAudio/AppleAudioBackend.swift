@@ -7,16 +7,14 @@ import UIKit
 
 /// `AudioBackend` on iPhone, iPad, Apple TV and the Mac.
 ///
-/// Sounds play from pools of `AVAudioPlayer`s, so quick repeats overlap;
-/// a sound on a voice of its own gets a player of its own, let go once it
-/// ends. Music streams from its file through an `AVAudioEngine`: a track
+/// Sounds share the voices of an `AVAudioEngine` of their own, so quick
+/// repeats overlap and any number of them can be prepared (`SoundVoices`).
+/// Music streams from its file through an `AVAudioEngine`: a track
 /// plays its intro once, then repeats its loop section seamlessly, and
 /// tracks crossfade on player nodes of their own (`MusicDeck`).
 ///
-/// Starting, stopping and preparing an `AVAudioPlayer` each hold their
-/// thread for several milliseconds (they wait for the system's audio
-/// server), a frame or more of a game's. So once its file is open, a player
-/// is used only on `soundQueue`, in the order of the calls.
+/// Starting an engine and decoding a file take milliseconds, a frame or more
+/// of a game's, so sounds play on `soundQueue`, in the order of the calls.
 ///
 /// It looks after the system's side itself: an ambient session, and picking
 /// the soundtrack up where it was after an interruption, a route change or
@@ -34,12 +32,12 @@ public final class AppleAudioBackend: AudioBackend {
     private let soundExtensions: [String]
     private let musicExtensions: [String]
 
-    private let openPlayer: (URL) throws -> AVAudioPlayer
     private let soundQueue = DispatchQueue(label: "\(Bundle.main.bundleIdentifier ?? "app").sounds", qos: .userInteractive)
-    private var pools: [String: SoundPool] = [:]
-    private var voices: [AudioVoice: SoundVoice] = [:]
+    private let voices: SoundVoices
+    /// The files of the sounds prepared, and how long those asked about play.
+    private var files: [String: URL] = [:]
+    private var durations: [String: TimeInterval] = [:]
     private var nextVoice = 0
-    private var soundLevel: Float = 1
 
     private let engine = AVAudioEngine()
     /// Player nodes for the soundtrack: the current track's and any still
@@ -57,13 +55,8 @@ public final class AppleAudioBackend: AudioBackend {
 
     /// Starts an ambient session and listens for what stops the engine.
     /// Files are looked for in `bundle` with each extension in turn.
-    public convenience init(bundle: Bundle = .main, soundExtensions: [String] = ["wav"], musicExtensions: [String] = ["m4a", "mp3"]) {
-        self.init(bundle: bundle, soundExtensions: soundExtensions, musicExtensions: musicExtensions) { try AVAudioPlayer(contentsOf: $0) }
-    }
-
-    /// Opens its sounds with `openPlayer`, for a test to hand it players of its own.
-    init(bundle: Bundle, soundExtensions: [String], musicExtensions: [String], openPlayer: @escaping (URL) throws -> AVAudioPlayer) {
-        self.openPlayer = openPlayer
+    public init(bundle: Bundle = .main, soundExtensions: [String] = ["wav"], musicExtensions: [String] = ["m4a", "mp3"]) {
+        voices = SoundVoices(queue: soundQueue)
         self.bundle = bundle
         self.soundExtensions = soundExtensions
         self.musicExtensions = musicExtensions
@@ -95,6 +88,10 @@ public final class AppleAudioBackend: AudioBackend {
             guard info[AVAudioSessionInterruptionReasonKey] as? UInt != AVAudioSession.InterruptionReason.appWasSuspended.rawValue,
                   info[AVAudioSessionInterruptionWasSuspendedKey] as? Bool != true else { return }
             backend.musicStopped(pausing: true)
+            backend.soundQueue.async { [voices = backend.voices] in voices.suspend() }
+        }
+        on(.AVAudioEngineConfigurationChange, voices.engine) { backend, _ in
+            backend.soundQueue.async { [voices = backend.voices] in voices.restart() }
         }
         on(.AVAudioEngineConfigurationChange, engine) { backend, _ in
             backend.musicStopped(pausing: false)
@@ -126,32 +123,22 @@ public final class AppleAudioBackend: AudioBackend {
     // MARK: Sounds
 
     public func prepareSounds(_ names: [String], poolSize: Int, volume: Float) {
-        for name in names where pools[name] == nil {
+        for name in names where files[name] == nil {
             guard let url = url(of: name, soundExtensions) else { continue }
-            let players = (0..<max(1, poolSize)).compactMap { _ in try? openPlayer(url) }
-            guard let first = players.first else { continue }
-            pools[name] = SoundPool(url: url, volume: volume, duration: first.duration, players: players)
-            let heard = volume * soundLevel
-            soundQueue.async {
-                for player in players {
-                    player.volume = heard
-                    player.prepareToPlay()
-                }
-            }
+            files[name] = url
+            soundQueue.async { [voices] in voices.prepare(name, at: url, volume: volume, limit: poolSize) }
         }
     }
 
     public func setSoundLevel(_ level: Float) {
-        soundLevel = level
-        let players = pools.values.flatMap { pool in zip(pool.players, pool.shares).map { ($0, pool.volume * $1 * level) } }
-            + voices.values.map { ($0.player, $0.volume * level) }
-        soundQueue.async {
-            for (player, volume) in players { player.volume = volume }
-        }
+        soundQueue.async { [voices] in voices.setLevel(level) }
     }
 
     public func duration(ofSound name: String) -> TimeInterval? {
-        pools[name]?.duration
+        if let known = durations[name] { return known }
+        guard let duration = files[name].flatMap(SoundVoices.duration(of:)) else { return nil }
+        durations[name] = duration
+        return duration
     }
 
     public func play(sound name: String, rate: Float) {
@@ -159,70 +146,20 @@ public final class AppleAudioBackend: AudioBackend {
     }
 
     public func play(sound name: String, rate: Float, volume: Float, pan: Float) {
-        guard let pool = pools[name] else { return }
-        let turn = pool.nextTurn()
-        let heard = pool.volume * volume * soundLevel
-        pool.shares[turn.index] = volume
-        soundQueue.async {
-            // A later play has taken this player since: it would cut this
-            // one off as it started. So however far the queue is behind,
-            // no more plays of a sound wait than it has players.
-            guard pool.isLatest(turn) else { return }
-            let player = pool.players[turn.index]
-            player.currentTime = 0
-            Self.set(rate, on: player)
-            // It still has the volume and place of its last play.
-            if player.volume != heard { player.volume = heard }
-            if player.pan != pan { player.pan = pan }
-            player.play()
-        }
+        guard files[name] != nil else { return }
+        soundQueue.async { [voices] in voices.play(name, rate: rate, share: volume, pan: pan) }
     }
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
-        guard let pool = pools[name], let player = try? openPlayer(pool.url) else { return nil }
+        guard files[name] != nil else { return nil }
         nextVoice += 1
-        let voice = AudioVoice(id: nextVoice)
-        // Let go of the player on the next turn of the run loop: released
-        // as it reports its end, its own end-of-playback message would reach
-        // a freed player.
-        let finisher = VoiceFinisher { [weak self] in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { _ = self?.voices.removeValue(forKey: voice) }
-            }
-        }
-        voices[voice] = SoundVoice(player: player, volume: pool.volume, finisher: finisher)
-        let heard = pool.volume * soundLevel
-        soundQueue.async {
-            player.volume = heard
-            player.numberOfLoops = looping ? -1 : 0
-            Self.set(rate, on: player)
-            player.delegate = finisher
-            player.play()
-        }
-        return voice
+        let id = nextVoice
+        soundQueue.async { [voices] in voices.play(name, rate: rate, share: 1, pan: 0, id: id, repeats: looping) }
+        return AudioVoice(id: id)
     }
 
     public func stop(_ voice: AudioVoice, over fade: TimeInterval) {
-        guard let sound = voices.removeValue(forKey: voice) else { return }
-        soundQueue.async { [soundQueue] in
-            sound.player.delegate = nil
-            guard fade > 0 else {
-                sound.stop()
-                return
-            }
-            sound.player.setVolume(0, fadeDuration: fade)
-            soundQueue.asyncAfter(deadline: .now() + fade) { sound.stop() }
-        }
-    }
-
-    /// A player plays at another rate only once it's been told it may, before it prepares.
-    nonisolated private static func set(_ rate: Float, on player: AVAudioPlayer) {
-        guard rate != 1 || player.enableRate else { return }
-        if !player.enableRate {
-            player.enableRate = true
-            player.prepareToPlay()
-        }
-        player.rate = rate
+        soundQueue.async { [voices] in voices.stop(voice.id, over: fade) }
     }
 
     // MARK: Music
@@ -260,6 +197,7 @@ public final class AppleAudioBackend: AudioBackend {
     public func suspend() {
         isInBackground = true
         musicStopped(pausing: true)
+        soundQueue.async { [voices] in voices.suspend() }
     }
 
     public func resume() {
@@ -267,8 +205,9 @@ public final class AppleAudioBackend: AudioBackend {
         activateSession(thenRestart: true)
     }
 
-    /// Plays the current track again if the engine stopped under it.
+    /// Plays the current track again if the engine stopped under it, and whatever sound repeats.
     private func restartMusic() {
+        if !isInBackground { soundQueue.async { [voices] in voices.resume() } }
         if let currentDeck, startEngine(), !currentDeck.isPlaying { startPlaying(currentDeck) }
     }
 
@@ -371,85 +310,6 @@ public final class AppleAudioBackend: AudioBackend {
             fadeTimer = nil
             pauseEngineIfIdle()
         }
-    }
-}
-
-/// A sound's players, taken in turn. The main thread hands out the turns;
-/// the players are the sound queue's, and `shares` the main thread's.
-nonisolated private final class SoundPool: @unchecked Sendable {
-    /// One play: the player it takes, and its number among that player's.
-    struct Turn {
-        let index: Int
-        let number: Int
-    }
-
-    let url: URL
-    let volume: Float
-    let duration: TimeInterval
-    let players: [AVAudioPlayer]
-    /// How loud each player's last play is, of the sound's own volume.
-    var shares: [Float]
-    private let turns: Locked<(next: Int, taken: [Int])>
-
-    init(url: URL, volume: Float, duration: TimeInterval, players: [AVAudioPlayer]) {
-        self.url = url
-        self.volume = volume
-        self.duration = duration
-        self.players = players
-        shares = Array(repeating: 1, count: players.count)
-        turns = Locked((0, Array(repeating: 0, count: players.count)))
-    }
-
-    func nextTurn() -> Turn {
-        turns.withLock { turns in
-            let index = turns.next
-            turns.next = (index + 1) % turns.taken.count
-            turns.taken[index] += 1
-            return Turn(index: index, number: turns.taken[index])
-        }
-    }
-
-    /// No later play has taken the turn's player.
-    func isLatest(_ turn: Turn) -> Bool {
-        turns.withLock { $0.taken[turn.index] == turn.number }
-    }
-}
-
-/// A sound on a player of its own, and the delegate that hears its end.
-nonisolated private final class SoundVoice: @unchecked Sendable {
-    let player: AVAudioPlayer
-    /// The sound's own, before the level of them all.
-    let volume: Float
-    let finisher: VoiceFinisher
-
-    init(player: AVAudioPlayer, volume: Float, finisher: VoiceFinisher) {
-        self.player = player
-        self.volume = volume
-        self.finisher = finisher
-    }
-
-    /// Stops the player, and lets go of it and its delegate on the main
-    /// thread, which may be telling them of its end meanwhile.
-    func stop() {
-        player.stop()
-        DispatchQueue.main.async { withExtendedLifetime(self) {} }
-    }
-}
-
-/// A voice's `AVAudioPlayerDelegate`: says when it has played to the end.
-private final class VoiceFinisher: NSObject, AVAudioPlayerDelegate {
-    private let finished: @Sendable () -> Void
-
-    init(_ finished: @escaping @Sendable () -> Void) {
-        self.finished = finished
-    }
-
-    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        finished()
-    }
-
-    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-        finished()
     }
 }
 #endif
