@@ -24,6 +24,25 @@ import Testing
         #expect(try #require(Port()).misplaced(#require(ParityScene.all.first { $0.name == name })) == 0)
     }
 
+    /// Specks are let through, and nothing in one piece, however small.
+    @Test func onlySpecksAreAlike() {
+        let width = 64, whole = [Float](repeating: 100, count: width * 64 * 4)
+        func isAlike(_ pixels: [(x: Int, y: Int)], by change: Float = 50) -> Bool {
+            var other = whole
+            for (x, y) in pixels { other[(y * width + x) * 4 + 1] += change }
+            return Port.isAlike(whole, other, width: width, within: 2) && Port.isAlike(other, whole, width: width, within: 2)
+        }
+        #expect(isAlike([]))
+        #expect(isAlike((0..<10).map { ($0 * 6, $0 * 5) }))
+        #expect(!isAlike((0..<11).map { ($0 * 5, $0 * 5) }))
+        #expect(!isAlike([(9, 9), (10, 9), (9, 10), (10, 10)]))
+        #expect(!isAlike([(62, 62), (63, 62), (62, 63), (63, 63)]))
+        // Not beside each other, but at the two ends of a row.
+        #expect(isAlike([(63, 9), (0, 10), (63, 10), (0, 11)]))
+        #expect(isAlike((0..<4096).map { ($0 % 64, $0 / 64) }, by: 2))
+        #expect(!isAlike((0..<4096).map { ($0 % 64, $0 / 64) }, by: .nan))
+    }
+
     /// With shadows, lamps, environments and shaders of the game's own.
     @Test(arguments: ["shapes", "environments-apart", "moved-by-sun", "faded", "own-shaders"]) func aPictureStaysUntilTheNextIsReady(name: String) throws {
         let port = try #require(Port()), scene = try #require(ParityScene.all.first { $0.name == name })
