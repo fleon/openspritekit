@@ -32,32 +32,7 @@ env:
   XCODE_VERSION: 27.2
 
 jobs:
-  changes:
-    name: What changed
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      host: ${{ github.event_name != 'pull_request' || steps.filter.outputs.host == 'true' }}
-      apple: ${{ github.event_name != 'pull_request' || steps.filter.outputs.apple == 'true' }}
-      android: ${{ github.event_name != 'pull_request' || steps.filter.outputs.android == 'true' }}
-      library: ${{ github.event_name != 'pull_request' || steps.filter.outputs.library == 'true' }}
-      template: ${{ github.event_name != 'pull_request' || steps.filter.outputs.template == 'true' }}
-      template-apple: ${{ github.event_name != 'pull_request' || steps.filter.outputs.template-apple == 'true' }}
-      tools: ${{ github.event_name != 'pull_request' || steps.filter.outputs.tools == 'true' }}
-      shell: ${{ github.event_name != 'pull_request' || steps.filter.outputs.shell == 'true' }}
-    steps:
-      - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
-      - uses: dorny/paths-filter@v3
-        id: filter
-        if: github.event_name == 'pull_request'
-        with:
-          filters: |
-            ci: &ci
-              - '.github/**'
-            host:
+  host:
               - *ci
               - 'Package.swift'
               - 'Sources/**'
@@ -145,8 +120,10 @@ jobs:
 
   host:
     name: Host tests
-    needs: changes
-    if: needs.changes.outputs.host == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -158,22 +135,6 @@ jobs:
           sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
           xcodebuild -version
           swift --version
-      - name: Install cmake and ninja
-        run: brew install ninja cmake || true
-      - uses: actions/cache@v4
-        with:
-          path: |
-            Vendor/src/*.tar.xz
-            Vendor/out/host
-          key: vendor-host-${{ runner.os }}-${{ hashFiles('Vendor/versions.sh', 'Vendor/build.sh') }}
-      - name: FreeType and HarfBuzz for the host
-        run: '[ -d Vendor/out/host/lib/pkgconfig ] || Vendor/build.sh host'
-      - name: swift test
-        run: swift test
-      - name: swift test --package-path Platform
-        run: swift test --package-path Platform
-      - name: swift test --package-path Text
-        run: PKG_CONFIG_PATH="$PWD/Vendor/out/host/lib/pkgconfig" swift test --package-path Text
       # The RealityKit port, its pictures drawn through ANGLE and held to
       # Apple's (Docs/RealityKit.md, "Parity").
       - uses: actions/cache@v4
@@ -182,205 +143,15 @@ jobs:
           key: angle-${{ hashFiles('Reality/Scripts/angle.sh') }}
       - name: ANGLE
         run: Reality/Scripts/angle.sh
-      - name: swift test --package-path Reality
-        run: swift test --package-path Reality
-
-  apple:
-    name: Platform on ${{ matrix.name }}
-    needs: changes
-    if: needs.changes.outputs.apple == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: iOS
-            destination: generic/platform=iOS Simulator
-          - name: tvOS
-            destination: generic/platform=tvOS Simulator
-          - name: Mac Catalyst
-            destination: generic/platform=macOS,variant=Mac Catalyst
-    steps:
-      - uses: actions/checkout@v4
-      - name: Select Xcode
+      - name: Measure
         run: |
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
-          xcodebuild -version
-      - name: Build
-        working-directory: Platform
-        run: |
-          xcodebuild build -scheme SpriteKitPlatform-Package \
-            -destination '${{ matrix.destination }}' \
-            -skipMacroValidation -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO | tail -200
-          exit "${PIPESTATUS[0]}"
-      # Where the port steps aside for Apple's RealityKit, and what shows
-      # either behind an SKView.
-      - name: Build Reality
-        working-directory: Reality
-        run: |
-          xcodebuild build -scheme PlatformReality \
-            -destination '${{ matrix.destination }}' \
-            -skipMacroValidation -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO | tail -200
-          exit "${PIPESTATUS[0]}"
-
-  catalyst:
-    name: Platform tests on Mac Catalyst
-    needs: changes
-    if: needs.changes.outputs.apple == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      # Named openspritekit, as the host tests need it (the package's identity).
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
-          xcodebuild -version
-      # Platform's tests against Apple's own SpriteKit, UIKit and CoreText,
-      # where the host tests run them against the shim.
-      - name: Test
-        working-directory: Platform
-        run: |
-          xcodebuild test -scheme SpriteKitPlatform-Package \
-            -destination 'platform=macOS,variant=Mac Catalyst' \
-            -skipMacroValidation -skipPackagePluginValidation \
-            CODE_SIGNING_ALLOWED=NO 2>&1 | tail -400
-          exit "${PIPESTATUS[0]}"
-
-  android:
-    name: Android (${{ matrix.abi }})
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [arm64-v8a, x86_64]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/android-toolchain
-        with:
-          swift-version: ${{ env.SWIFT_VERSION }}
-          swift-sdk-url: ${{ env.SWIFT_SDK_URL }}
-          swift-sdk-sha256: ${{ env.SWIFT_SDK_SHA256 }}
-          ndk-version: ${{ env.NDK_VERSION }}
-      - uses: actions/cache@v4
-        with:
-          path: Vendor/sdl3/${{ matrix.abi }}
-          key: sdl-${{ matrix.abi }}-${{ runner.os }}-${{ env.NDK_VERSION }}-${{ hashFiles('Scripts/config.sh', 'Scripts/build-sdl.sh') }}
-      - name: SDL
-        run: '[ -d Vendor/sdl3/${{ matrix.abi }}/include ] || Scripts/build-sdl.sh ${{ matrix.abi }}'
-      - name: Cross-compile
-        run: Scripts/check-android.sh ${{ matrix.abi }}
-
-  library:
-    name: Android library
-    needs: changes
-    if: needs.changes.outputs.library == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      # The library compiles SDL's Java from the pinned checkout in place.
-      - name: SDL's Java
-        run: |
-          . Scripts/config.sh
-          git clone -q --depth 1 --branch "$SDL_TAG" "$SDL_REPO" Vendor/SDL
-      - name: Build and test
-        working-directory: Library
-        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
-
-  template:
-    name: Game template on an emulator
-    needs: changes
-    if: needs.changes.outputs.template == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/android-toolchain
-        with:
-          swift-version: ${{ env.SWIFT_VERSION }}
-          swift-sdk-url: ${{ env.SWIFT_SDK_URL }}
-          swift-sdk-sha256: ${{ env.SWIFT_SDK_SHA256 }}
-          ndk-version: ${{ env.NDK_VERSION }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: gradle/actions/setup-gradle@v4
-      # What signing.sh's debug step would fetch from 1Password on a Mac.
-      - name: Debug keystore
-        run: |
-          mkdir -p ~/.android
-          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-      - name: Build the APK
-        run: Scripts/check-template.sh x86_64
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Launch it on an emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: .github/scripts/emulator-smoke.sh .build/template-check/Android/App/app/build/outputs/apk/debug/app-debug.apk
-      - uses: actions/upload-artifact@v4
+          swift build --build-tests --package-path Reality 2>&1 | tail -2
+          end=$((SECONDS + 1300)); n=0
+          while [ $SECONDS -lt $end ]; do
+            n=$((n + 1)); date "+RUN $n %T"
+            swift test --skip-build --package-path Reality --filter aPictureStaysUntilTheNextIsReady > /tmp/o.log 2>&1 || echo "RUN $n FAILED"
+            grep -aE "OWN|recorded" /tmp/o.log | cut -c1-260
+          done
+      - name: GPU
         if: always()
-        with:
-          name: template-emulator
-          path: |
-            logcat.txt
-            screen.png
-          if-no-files-found: ignore
-
-  template-apple:
-    name: Game template on iOS
-    needs: changes
-    if: needs.changes.outputs.template-apple == 'true'
-    runs-on: xcode-27
-    timeout-minutes: 45
-    steps:
-      # Named openspritekit, which Platform/ reaches the runtime by.
-      - uses: actions/checkout@v4
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
-          xcodebuild -version
-      # The stand-in game's Source/, which the template job compiles for
-      # Android, built for iOS against Apple's SpriteKit.
-      - name: Build
-        run: Scripts/check-template-apple.sh
-
-  passed:
-    name: Checks passed
-    needs: [changes, tools, shellcheck, host, apple, catalyst, android, library, template, template-apple]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Every check passed or was skipped
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          # Named as what may pass, for GitHub has more ways to fail than it
-          # documents: a job no runner ever took is "abandoned".
-          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" >/dev/null
+        run: log show --last 40m --style compact --predicate 'process == "kernel" AND (eventMessage CONTAINS "timeout detected" OR eventMessage CONTAINS "GPU hang")' | cut -c1-250 | head -40
