@@ -360,16 +360,19 @@ import SpriteKitShim
     func outlivesContext(_ scene: ParityScene) throws -> Bool {
         let texture = try texture(width: scene.width, height: scene.height), reality = try RealityRenderer()
         try scene.build(reality)
-        func draw() throws -> [Float] {
-            try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
-            return try renderer.read(texture)
+        // Two frames from when the last context went. The one context there is:
+        // its names are taken, so any used again from before would be another's.
+        // The first is held to the first and the second to the second, for a
+        // program's first draw is sent off by itself (`send_first_draw`), which
+        // rounds a few pixels of its frame.
+        func frames() throws -> [[Float]] {
+            SKView.backdropDevice?.contextWillGo()
+            return try (0 ..< 2).map { _ in
+                try reality.updateAndRender(deltaTime: 0, cameraOutput: .init(.singleProjection(colorTexture: texture)))
+                return try renderer.read(texture)
+            }
         }
-        // ANGLE's Metal rounds a few pixels of its first frame otherwise.
-        _ = try draw()
-        let before = try draw()
-        SKView.backdropDevice?.contextWillGo()
-        // The one context there is: its names are taken, so any used again
-        // from before would be another's.
-        return try draw() == before
+        let before = try frames()
+        return try frames() == before
     }
 }
