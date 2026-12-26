@@ -166,6 +166,53 @@ final class LocalizedStringsTests: XCTestCase {
         )
     }
 
+    func testCustomFinishing() {
+        assertMacroExpansion(
+            """
+            @LocalizedStrings(finishing: .custom)
+            enum Text {
+                @L("land")
+                case land(String)
+                @L("days", formatting: .localized)
+                case days(Int)
+                @L("plain")
+                case plain
+            }
+            """,
+            expandedSource: """
+            enum Text {
+                case land(String)
+                case days(Int)
+                case plain
+
+                var key: String {
+                    switch self {
+                    case .land:
+                        return "land"
+                    case .days:
+                        return "days"
+                    case .plain:
+                        return "plain"
+                    }
+                }
+
+                var localized: String {
+                    let format = NSLocalizedString(key, comment: "")
+                    switch self {
+                    case let .land(value0):
+                        return Self.finish(String(format: format, value0), format: format)
+                    case let .days(value0):
+                        return Self.finish(String.localizedStringWithFormat(format, value0), format: format)
+                    case .plain:
+                        return format
+                    }
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
     func testDiagnosesUnmarkedCasesPlaceholdersAndDuplicates() {
         assertMacroExpansion(
             """

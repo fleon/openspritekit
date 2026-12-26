@@ -206,7 +206,8 @@ public struct LocalizedStringsMacro: MemberMacro {
                 }
                 let names = entry.values.indices.map { "value\($0)" }.joined(separator: ", ")
                 let call = formatting == .localized ? "String.localizedStringWithFormat(format, " : "String(format: format, "
-                arms.append("    case let .\(entry.name)(\(names)): return \(call)\(names))")
+                let filled = options.customFinishing ? "Self.finish(\(call)\(names)), format: format)" : "\(call)\(names))"
+                arms.append("    case let .\(entry.name)(\(names)): return \(filled)")
             case nil:
                 verbatim.append(entry.name)
             }
@@ -256,6 +257,7 @@ private struct EnumOptions {
     var bundle: String?
     var customLookup = false
     var formatting = Formatting.plain
+    var customFinishing = false
 
     init(_ node: AttributeSyntax) {
         guard case let .argumentList(arguments) = node.arguments else { return }
@@ -267,6 +269,7 @@ private struct EnumOptions {
             case "bundle": bundle = expression.trimmedDescription
             case "lookup": customLookup = expression.as(MemberAccessExprSyntax.self)?.declName.baseName.text == "custom"
             case "formatting": formatting = Formatting(expression) ?? .plain
+            case "finishing": customFinishing = expression.as(MemberAccessExprSyntax.self)?.declName.baseName.text == "custom"
             default: break
             }
         }

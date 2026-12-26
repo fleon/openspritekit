@@ -21,6 +21,17 @@ public enum LocalizedLookup {
     case custom
 }
 
+/// What becomes of a string once its associated values are in it.
+public enum LocalizedFinishing {
+    /// Nothing.
+    case none
+    /// The enum's own `static func finish(_ text: String, format: String) -> String`
+    /// has the last word, given the string and what it was made from: what a
+    /// translation can only settle once it knows the value, such as another
+    /// form of a name after a preposition.
+    case custom
+}
+
 /// A case whose key is built at run time.
 public enum LocalizedKey {
     /// The enum's own `customKey` (and `customFallback` and `customComment`,
@@ -47,6 +58,8 @@ public enum LocalizedKey {
 /// then, for a case with associated values, `String(format:)` with them in
 /// order. `table` and `bundle` go to `NSLocalizedString`; `lookup: .custom`
 /// reads the enum's own `lookup` instead; `formatting` is every case's default.
+/// `finishing: .custom` hands each string with values in it to the enum's own
+/// `finish`; one without values, or whose case is `formatting: .custom`, isn't.
 ///
 /// Each case needs `@L`; a fallback whose placeholders don't match the
 /// associated values, and a key used twice, are errors.
@@ -55,7 +68,8 @@ public macro LocalizedStrings(
     table: String? = nil,
     bundle: Bundle? = nil,
     lookup: LocalizedLookup = .foundation,
-    formatting: LocalizedFormatting = .plain
+    formatting: LocalizedFormatting = .plain,
+    finishing: LocalizedFinishing = .none
 ) = #externalMacro(module: "MacrosPlugin", type: "LocalizedStringsMacro")
 
 /// A `@LocalizedStrings` case: its key, its English fallback, its comment
