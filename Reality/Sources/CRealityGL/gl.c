@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <stdio.h>
+#include <string.h>
 
 #define DEFINE_POINTER(result, name, parameters, arguments) static result(*p_##name) parameters;
 REALITY_GL_CALLS(DEFINE_POINTER)
@@ -17,6 +18,60 @@ REALITY_GL_CALLS(DEFINE_CALL)
 typedef void *(*FindProc)(const char *);
 static FindProc find_proc;
 static void *proc(const char *name) { return find_proc ? find_proc(name) : 0; }
+
+// macOS stops what a GPU was sent at once when it isn't done after ten seconds,
+// and drops the picture. A virtual Mac's GPU, as a CI runner has, takes a second
+// or so over the first draw with each program, and a frame may have a dozen new
+// ones: so the first draw with each is sent off by itself.
+static unsigned char has_drawn[4096];
+static GLuint current;
+static void (*link_program)(GLuint);
+static void (*use_program)(GLuint);
+static void (*draw_arrays)(GLenum, GLint, GLsizei);
+static void (*draw_elements)(GLenum, GLsizei, GLenum, const void *);
+static void (*draw_instanced)(GLenum, GLsizei, GLenum, const void *, GLsizei);
+
+static void send_first_draw(void) {
+    if (current >= sizeof has_drawn || has_drawn[current]) return;
+    has_drawn[current] = 1;
+    p_glFlush();
+}
+static void link_new(GLuint program) {
+    // Names are used again.
+    if (program < sizeof has_drawn) has_drawn[program] = 0;
+    link_program(program);
+}
+static void use_and_note(GLuint program) {
+    current = program;
+    use_program(program);
+}
+static void draw_arrays_and_send(GLenum mode, GLint first, GLsizei count) {
+    draw_arrays(mode, first, count);
+    send_first_draw();
+}
+static void draw_elements_and_send(GLenum mode, GLsizei count, GLenum type, const void *indices) {
+    draw_elements(mode, count, type, indices);
+    send_first_draw();
+}
+static void draw_instanced_and_send(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances) {
+    draw_instanced(mode, count, type, indices, instances);
+    send_first_draw();
+}
+
+static void send_first_draws(void) {
+    memset(has_drawn, 0, sizeof has_drawn);
+    current = 0;
+    link_program = p_glLinkProgram;
+    use_program = p_glUseProgram;
+    draw_arrays = p_glDrawArrays;
+    draw_elements = p_glDrawElements;
+    draw_instanced = p_glDrawElementsInstanced;
+    p_glLinkProgram = link_new;
+    p_glUseProgram = use_and_note;
+    p_glDrawArrays = draw_arrays_and_send;
+    p_glDrawElements = draw_elements_and_send;
+    p_glDrawElementsInstanced = draw_instanced_and_send;
+}
 
 const char *reality_gl_open(const char *folder) {
     static char problem[512];
@@ -38,6 +93,7 @@ const char *reality_gl_open(const char *folder) {
         return problem;                                        \
     }
     REALITY_GL_CALLS(FIND)
+    send_first_draws();
     // As much of EGL as making one context takes.
     typedef void *Handle;
     Handle (*get_display)(unsigned, void *, const int *) = (Handle(*)(unsigned, void *, const int *))proc("eglGetPlatformDisplayEXT");
