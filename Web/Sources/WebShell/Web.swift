@@ -60,6 +60,9 @@ public enum Web {
         if ska_set_main_executor(executor.identity, UInt(executor.implementation)) == 0 || !MainActorJobs.isInstalled {
             Log.warning("main actor: the runtime's executor hook isn't there")
         }
+        #if !_runtime(_multithreaded)
+        GlobalExecutor.install()
+        #endif
         // The page passes the URL's `args` as the process's.
         ShellArguments.install(argc: CommandLine.argc, argv: CommandLine.unsafeArgv)
         MediaTime.source = { TimeInterval(SDL_GetTicksNS()) / 1_000_000_000 }

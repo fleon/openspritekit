@@ -237,6 +237,9 @@ SKA_WEB_IMPORT(audio_suspend) void ska_web_audio_suspend(int suspended);
 /// `Task.sleep`'s wake-up), which `ska_set_main_executor` routes here on the
 /// web: its frame loop calls this between frames. Returns how many ran.
 int ska_web_run_jobs(void);
+/// Sends a job (Swift's `UnownedJob`) there, to run once `delay` nanoseconds
+/// have passed.
+void ska_web_enqueue_job(void *job, uint64_t delay);
 #endif
 
 #endif /* CANDROIDSHELL_H */
