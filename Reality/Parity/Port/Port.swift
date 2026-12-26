@@ -228,6 +228,63 @@ import SpriteKitShim
         print("OWN cut", scene.name, said.joined(separator: " "))
     }
 
+    /// Pixels off by more than 2, and squares of 2 and of 3 all of whose are.
+    static func blocks(_ a: [UInt8], _ b: [UInt8], _ width: Int) -> String {
+        let off = (0..<a.count / 4).map { p in (p * 4..<p * 4 + 4).contains { abs(Int(a[$0]) - Int(b[$0])) > 2 } }, height = off.count / width
+        func squares(_ side: Int) -> Int {
+            var count = 0
+            for y in 0...height - side { for x in 0...width - side where (0..<side * side).allSatisfy({ off[(y + $0 / side) * width + x + $0 % side] }) { count += 1 } }
+            return count
+        }
+        return "\(squares(1))/\(squares(2))/\(squares(3))"
+    }
+
+    /// Which wrong frames there are, a new context every few scenes.
+    func wrongFrames(_ scene: ParityScene, seconds: Double) throws {
+        var whole: [UInt8]?, kinds: [String: Int] = [:], frames = 0
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            renderer.contextWillGo()
+            for _ in 0..<6 {
+                let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+                backdrop.buildsBeside = false
+                try scene.build(reality)
+                for _ in 0..<2 {
+                    backdrop.render(width: scene.width, height: scene.height, elapsed: 0)
+                    let shown = screen(backdrop, scene)
+                    frames += 1
+                    guard let whole else { whole = shown; continue }
+                    guard shown != whole else { continue }
+                    let values = zip(shown, whole), off = values.reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) }, most = values.map { abs(Int($0) - Int($1)) }.max() ?? 0
+                    kinds["\(off) most \(most) " + Self.blocks(whole, shown, scene.width), default: 0] += 1
+                }
+            }
+        }
+        print("OWN wrong", scene.name, frames, "frames;", kinds.sorted { $0.value > $1.value }.map { "×\($0.value) \($0.key)" }.joined(separator: "; "))
+    }
+
+    /// How many pixels are off when a draw is left out, for each.
+    func leaveOut(_ scene: ParityScene) throws {
+        func picture(_ skip: Int32) throws -> [UInt8] {
+            let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+            backdrop.buildsBeside = false
+            try scene.build(reality)
+            (reality_gl_drawn, reality_gl_skip) = (0, skip)
+            backdrop.render(width: scene.width, height: scene.height, elapsed: 0)
+            reality_gl_skip = -1
+            return screen(backdrop, scene)
+        }
+        renderer.contextWillGo()
+        _ = try picture(-1)
+        let whole = try picture(-1), all = Int32(reality_gl_drawn)
+        var said: [String] = []
+        for skip in 1..<all {
+            let other = try picture(skip)
+            said.append(Self.blocks(whole, other, scene.width))
+        }
+        print("OWN leave", scene.name, "of", whole.count / 4, said.joined(separator: " "))
+    }
+
     /// What more and more triangles in an empty corner, drawn last, do to the rest.
     func fillUp(_ scene: ParityScene, _ counts: [Int], tag: String) throws {
         func picture(_ count: Int) throws -> [[UInt8]] {

@@ -60,7 +60,7 @@ jobs:
       - name: Measure
         run: |
           swift build --build-tests --package-path Reality 2>&1 | tail -2
-          for n in 1 2; do swift test --skip-build --package-path Reality --filter OwnTests 2>&1 | grep -aE "OWN|error|✘"; done
+          for n in 1 2; do swift test --skip-build --package-path Reality --filter wrongFrames 2>&1 | grep -aE "OWN|error|✘"; done
       - name: GPU
         if: always()
         run: log show --last 40m --style compact --predicate 'process == "kernel" AND (eventMessage CONTAINS "timeout detected" OR eventMessage CONTAINS "GPU hang")' | cut -c1-250 | head -40

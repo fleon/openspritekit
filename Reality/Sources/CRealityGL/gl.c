@@ -32,7 +32,7 @@ static void (*draw_arrays)(GLenum, GLint, GLsizei);
 static void (*draw_elements)(GLenum, GLsizei, GLenum, const void *);
 static void (*draw_instanced)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 
-int reality_gl_drawn = 0, reality_gl_split = -1;
+int reality_gl_drawn = 0, reality_gl_split = -1, reality_gl_skip = -1;
 static void send_first_draw(void) {
     if (++reality_gl_drawn == reality_gl_split) p_glFlush();
     if (current >= sizeof has_drawn || has_drawn[current]) return;
@@ -49,15 +49,15 @@ static void use_and_note(GLuint program) {
     use_program(program);
 }
 static void draw_arrays_and_send(GLenum mode, GLint first, GLsizei count) {
-    draw_arrays(mode, first, count);
+    if (reality_gl_drawn + 1 != reality_gl_skip) draw_arrays(mode, first, count);
     send_first_draw();
 }
 static void draw_elements_and_send(GLenum mode, GLsizei count, GLenum type, const void *indices) {
-    draw_elements(mode, count, type, indices);
+    if (reality_gl_drawn + 1 != reality_gl_skip) draw_elements(mode, count, type, indices);
     send_first_draw();
 }
 static void draw_instanced_and_send(GLenum mode, GLsizei count, GLenum type, const void *indices, GLsizei instances) {
-    draw_instanced(mode, count, type, indices, instances);
+    if (reality_gl_drawn + 1 != reality_gl_skip) draw_instanced(mode, count, type, indices, instances);
     send_first_draw();
 }
 
