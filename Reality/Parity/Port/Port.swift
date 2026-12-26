@@ -154,6 +154,23 @@ import SpriteKitShim
         return shown
     }
 
+    /// Whether two pictures the port drew the same way are alike, but for specks.
+    ///
+    /// Told to draw the very same, a Mac's GPU rounds the edges of triangles
+    /// otherwise in a frame now and then, a virtual one's above all: pixels here
+    /// and there, 26 in 60,000 by more than 2 in 255. What isn't there, or is
+    /// drawn another way, is off in one piece: so no 2 × 2 pixels may be, nor
+    /// more than one in 400.
+    static func isAlike(_ a: [Float], _ b: [Float], width: Int, within: Float) -> Bool {
+        guard a.count == b.count else { return false }
+        // What isn't a number is off too.
+        let isOff = stride(from: 0, to: a.count, by: 4).map { at in !(at..<at + 4).allSatisfy { abs(a[$0] - b[$0]) <= within } }
+        let isPiece = isOff.indices.contains { at in
+            isOff[at] && at % width + 1 < width && at + width + 1 < isOff.count && isOff[at + 1] && isOff[at + width] && isOff[at + width + 1]
+        }
+        return !isPiece && isOff.count { $0 } * 400 <= isOff.count
+    }
+
     /// Whether the last picture stays, whole, while the programs of the next are
     /// built beside the frames, and the next is then as one that was waited for:
     /// a scene in a new context, and one more model in it that takes others.
@@ -190,8 +207,7 @@ import SpriteKitShim
         }
         let beside = try pictures(isBeside: true), waited = try pictures(isBeside: false)
         let none = (0..<scene.width * scene.height).flatMap { _ in [0, 0, 0, 255] as [UInt8] }
-        // ANGLE's Metal rounds a few pixels of a context's first frame otherwise.
-        func isAlike(_ a: [UInt8], _ b: [UInt8]) -> Bool { zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 2 } }
+        func isAlike(_ a: [UInt8], _ b: [UInt8]) -> Bool { Self.isAlike(a.map(Float.init), b.map(Float.init), width: scene.width, within: 2) }
         return (zip(beside, [none, waited[0], waited[0], waited[1]]).allSatisfy(isAlike) && !isAlike(waited[0], waited[1]) && !isAlike(waited[0], none), frames)
     }
 
@@ -373,6 +389,6 @@ import SpriteKitShim
             }
         }
         let before = try frames()
-        return try frames() == before
+        return try zip(frames(), before).allSatisfy { Self.isAlike($0, $1, width: scene.width, within: 0.01) }
     }
 }
