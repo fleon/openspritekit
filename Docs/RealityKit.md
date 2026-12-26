@@ -449,6 +449,12 @@ try group.show(40)                  // Copies 0 to 39. In any frame, as the crow
   one mesh share theirs. One that isn't full has room for 4, 8, 16 and so on, and
   is made anew when it outgrows that, so a mesh of 2,000 vertices of 36 bytes
   takes 5 MB of vertices for 64 copies and 0.3 for the first four.
+- **A group whose number changes has two of them,** which take turns, so ask it
+  for a number once a frame at most. RealityKit may still be drawing the last
+  frame while the next is made ready, and on iOS 18 it crashes if the `parts` of
+  a mesh in it change then (`re::encodeDrawCalls` on the render thread). The same
+  goes for a `LowLevelMesh` of a game's own: change the parts of one that the
+  last frame didn't draw.
 - **Nothing else may be asked of a copy:** it has no transform, so a plain
   material draws them all in one place, and `vertex_id` counts on through the
   copies. A mesh may not use `uv7`, nor strips, nor change afterwards.

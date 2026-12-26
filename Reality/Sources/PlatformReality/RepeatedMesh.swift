@@ -98,10 +98,13 @@ public final class RepeatedMesh {
 
     func isShared(_ merged: Merged) -> Bool { merged === full }
 
+    /// One the last frame didn't draw, as whoever takes it next changes its parts.
     func giveBack(_ merged: Merged) {
         if !isShared(merged), merged.room > spare?.room ?? 0 { spare = merged }
     }
 
+    /// Never of one the last frame drew: RealityKit may still be drawing that
+    /// frame, and on iOS 18 it crashes if the parts of a mesh change under it.
     func show(_ count: Int, of merged: Merged) {
         let size = Self.size(merged.mesh.descriptor.indexType)
         var start = 0
@@ -172,7 +175,9 @@ public final class MeshCopies {
     public let entity: ModelEntity
     public let mesh: RepeatedMesh
     private let show: (MeshCopies, Int) throws -> Void
-    private var merged: RepeatedMesh.Merged?
+    private(set) var merged: RepeatedMesh.Merged?
+    /// The group's other mesh, which takes the next number of copies: the last frame didn't draw it.
+    private var resting: RepeatedMesh.Merged?
 
     /// How many are drawn: the first so many. With none the entity is turned off.
     public private(set) var count = 0
@@ -192,6 +197,7 @@ public final class MeshCopies {
     }
 
     /// Shows the first `count`, up to the mesh's `capacity`. Cheap where that is what it shows already.
+    /// Call it once a frame at most: before iOS 26 a group has two meshes, which take turns.
     public func show(_ count: Int) throws {
         let count = min(max(count, 0), mesh.capacity)
         guard count != self.count else { return }
@@ -200,16 +206,20 @@ public final class MeshCopies {
         self.count = count
     }
 
-    private func showMerged(_ count: Int) throws {
-        // One with too much room is kept, unless all could share one.
-        let isAll = count == mesh.capacity
-        if merged.map({ $0.room < count || mesh.isShared($0) != isAll }) ?? true {
-            let next = try mesh.merged(count)
-            if let merged { mesh.giveBack(merged) }
-            merged = next
-            entity.model?.mesh = next.resource
+    func showMerged(_ count: Int) throws {
+        let next: RepeatedMesh.Merged
+        if count < mesh.capacity, let resting, resting.room >= count {
+            // One with too much room is kept.
+            next = resting
+        } else {
+            next = try mesh.merged(count)
+            if let resting { mesh.giveBack(resting) }
         }
-        if !isAll, let merged { mesh.show(count, of: merged) }
+        if !mesh.isShared(next) { mesh.show(count, of: next) }
+        // The one all full groups share never changes, so it needn't rest.
+        resting = merged.flatMap { mesh.isShared($0) ? nil : $0 }
+        merged = next
+        entity.model?.mesh = next.resource
     }
 }
 

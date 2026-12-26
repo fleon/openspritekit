@@ -74,6 +74,18 @@ struct RepeatedMeshTests {
         #expect(group.count == 0 && !group.entity.isEnabled)
     }
 
+    /// The last frame may still be being drawn, so what it draws doesn't change.
+    @Test func whatIsDrawnIsLeftAlone() throws {
+        let repeated = try RepeatedMesh(square(), capacity: 16, bounds: box)
+        let groups = try (0..<3).map { _ in try repeated.makeGroup(materials: [UnlitMaterial(), UnlitMaterial()]) }
+        for (one, two, three) in [(1, 3, 2), (2, 5, 2), (3, 16, 9), (4, 9, 16), (9, 2, 1), (16, 1, 9), (5, 16, 9), (3, 4, 2)] {
+            let drawn = groups.compactMap { group in group.merged.map { ($0, $0.mesh.parts.map(\.indexCount)) } }
+            for (group, count) in zip(groups, [one, two, three]) { try group.showMerged(count) }
+            for (merged, parts) in drawn { #expect(merged.mesh.parts.map(\.indexCount) == parts) }
+            #expect(groups.map { $0.merged?.mesh.parts.map(\.indexCount) } == [one, two, three].map { [6 * $0, 3 * $0] })
+        }
+    }
+
     @Test func whatCantBeRepeated() throws {
         let strip = try square()
         strip.parts.replaceAll([.init(indexCount: 9, topology: .triangleStrip, bounds: box)])
