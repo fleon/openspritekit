@@ -32,7 +32,9 @@ static void (*draw_arrays)(GLenum, GLint, GLsizei);
 static void (*draw_elements)(GLenum, GLsizei, GLenum, const void *);
 static void (*draw_instanced)(GLenum, GLsizei, GLenum, const void *, GLsizei);
 
+int reality_gl_drawn = 0, reality_gl_split = -1;
 static void send_first_draw(void) {
+    if (++reality_gl_drawn == reality_gl_split) p_glFlush();
     if (current >= sizeof has_drawn || has_drawn[current]) return;
     has_drawn[current] = 1;
     p_glFlush();
@@ -59,17 +61,7 @@ static void draw_instanced_and_send(GLenum mode, GLsizei count, GLenum type, con
     send_first_draw();
 }
 
-int reality_gl_between = 0;
-static void (*bind_framebuffer)(GLenum, GLuint);
-static void bind_after(GLenum target, GLuint name) {
-    if (reality_gl_between == 1) p_glFlush();
-    if (reality_gl_between == 2) { GLsync sync = p_glFenceSync(0x9117, 0); p_glClientWaitSync(sync, 1, 20000000000ull); p_glDeleteSync(sync); }
-    bind_framebuffer(target, name);
-}
-
 static void send_first_draws(void) {
-    bind_framebuffer = p_glBindFramebuffer;
-    p_glBindFramebuffer = bind_after;
     memset(has_drawn, 0, sizeof has_drawn);
     current = 0;
     link_program = p_glLinkProgram;

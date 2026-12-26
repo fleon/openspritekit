@@ -195,31 +195,37 @@ import SpriteKitShim
         return (zip(beside, [none, waited[0], waited[0], waited[1]]).allSatisfy(isAlike) && !isAlike(waited[0], waited[1]) && !isAlike(waited[0], none), frames)
     }
 
-    /// How often each of a new scene's first three frames is off the last scene's third.
-    func measureOwn(_ scene: ParityScene, between: Int32, seconds: Double) throws -> String {
-        reality_gl_between = between
-        defer { reality_gl_between = 0 }
+    /// Draws scenes and hands over each frame.
+    func measureOwn(_ scene: ParityScene, seconds: Double, before: () -> Void, _ heard: (_ frame: Int, _ off: Int, _ sum: Int) -> Void) throws {
         renderer.contextWillGo()
-        func frames() throws -> [[UInt8]] {
+        func frames(_ count: Int = 3, split: Int32 = -1, _ each: (Int, [UInt8]) -> Void) throws {
             let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
             backdrop.buildsBeside = false
             try scene.build(reality)
-            return (0..<3).map { _ in backdrop.render(width: scene.width, height: scene.height, elapsed: 0); return screen(backdrop, scene) }
-        }
-        _ = try frames()
-        let whole = try frames()[2]
-        var kinds: [[Int: Int]] = [[:], [:], [:]], scenes = 0, saved = 0
-        let end = Date().addingTimeInterval(seconds)
-        try Data(whole).write(to: URL(fileURLWithPath: "/tmp/own/\(scene.name)-whole.rgba"))
-        while Date() < end {
-            scenes += 1
-            for (i, picture) in try frames().enumerated() {
-                let off = zip(picture, whole).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) }
-                kinds[i][off, default: 0] += 1
-                if off > 20, saved < 6 { saved += 1; try Data(picture).write(to: URL(fileURLWithPath: "/tmp/own/\(scene.name)-between\(between)-scene\(scenes)-frame\(i)-off\(off).rgba")) }
+            for i in 0..<count {
+                before()
+                (reality_gl_drawn, reality_gl_split) = (0, i == 0 ? split : -1)
+                backdrop.render(width: scene.width, height: scene.height, elapsed: 0)
+                let shown = screen(backdrop, scene)
+                reality_gl_split = -1
+                each(i, shown)
             }
         }
-        return "\(scene.name) between \(between): \(scenes) scenes; " + kinds.enumerated().map { "frame \($0): \($1.sorted { $0.key < $1.key }.map { "\($0.key) off ×\($0.value)" }.joined(separator: ", "))" }.joined(separator: "; ")
+        var whole: [UInt8] = []
+        try frames { _, _ in }
+        try frames { whole = $1 }
+        func off(_ picture: [UInt8]) -> (Int, Int) {
+            var count = 0, sum = 0
+            for i in 0..<whole.count where picture[i] != whole[i] { count += 1; sum = (sum &* 31 &+ i &* 7 &+ Int(picture[i])) & 0xFFFFFF }
+            return (count, sum)
+        }
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { try frames { let o = off($1); heard($0, o.0, o.1) } }
+        // Cut on purpose after each draw.
+        var said: [String] = []
+        let all = Int32(reality_gl_drawn)
+        for split in 1...max(1, all) { try frames(1, split: split) { let o = off($1); said.append("\(split):\(o.0)#\(o.1)") } }
+        print("OWN cut", scene.name, said.joined(separator: " "))
     }
 
     /// Whether the last picture stays while the next has all but the effect it
