@@ -228,6 +228,38 @@ import SpriteKitShim
         print("OWN cut", scene.name, said.joined(separator: " "))
     }
 
+    /// What more and more triangles in an empty corner, drawn last, do to the rest.
+    func fillUp(_ scene: ParityScene, _ counts: [Int], tag: String) throws {
+        func picture(_ count: Int) throws -> [[UInt8]] {
+            let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+            backdrop.buildsBeside = false
+            try scene.build(reality)
+            let ball = MeshResource.generateSphere(radius: 0.05)
+            let copies = try LowLevelInstanceData(instanceCount: count)
+            copies.withMutableTransforms { for i in 0..<count { $0[i] = Transform(translation: V3(Float(i % 16) * 0.05 - 0.4, 0, 0)).matrix } }
+            reality.add(ball, [UnlitMaterial(color: .white)], at: V3(0, scene.name == "own-shaders" ? -1.72 : -1.95, 0)).components.set(try MeshInstancesComponent(mesh: ball, instances: copies))
+            return (0..<3).map { _ in
+                backdrop.render(width: scene.width, height: scene.height, elapsed: 0)
+                return screen(backdrop, scene)
+            }
+        }
+        renderer.contextWillGo()
+        _ = try picture(16)
+        let whole = try picture(16)[2]
+        for count in counts {
+            let words = try picture(count).map { picture in
+                var off = 0, sum = 0, corner = 0, top = 0
+                for i in 0..<whole.count where picture[i] != whole[i] {
+                    let x = i / 4 % scene.width, y = i / 4 / scene.width
+                    if y < 14, x > 100, x < 220 { corner += 1; continue }
+                    off += 1; top = max(top, abs(Int(picture[i]) - Int(whole[i]))); sum = (sum &* 31 &+ i &* 7 &+ Int(picture[i])) & 0xFFFFFF
+                }
+                return "\(off)#\(sum) most \(top) corner \(corner)"
+            }
+            print("OWN fill", tag, scene.name, count, words.joined(separator: "; "))
+        }
+    }
+
     /// Whether the last picture stays while the next has all but the effect it
     /// goes through.
     func staysForEffect(_ scene: ParityScene) throws -> Bool {

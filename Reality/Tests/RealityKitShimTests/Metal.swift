@@ -19,7 +19,10 @@ func listenToMetal() {
                 let color = pass.colorAttachments[0], texture = color?.texture, depth = pass.depthAttachment.texture
                 note("pass \(texture.map { "\($0.width)x\($0.height)s\($0.sampleCount)f\($0.pixelFormat.rawValue)" } ?? "-")\(depth.map { "d\($0.width)s\($0.sampleCount)" } ?? "") load\(color?.loadAction.rawValue ?? 9) store\(color?.storeAction.rawValue ?? 9)")
             }
-            return old(me, make, what)
+            let encoder = old(me, make, what)
+            if let encoder { listen(to: encoder.takeUnretainedValue()) }
+            encoderSaid.append(("pass", 0))
+            return encoder
         }
         method_setImplementation(method, imp_implementationWithBlock(new))
     }
@@ -37,6 +40,69 @@ func listenToMetal() {
         let old = unsafeBitCast(method_getImplementation(method), to: Commit.self)
         let new: @convention(block) (AnyObject) -> Void = { me in note("commit"); old(me, commit) }
         method_setImplementation(method, imp_implementationWithBlock(new))
+    }
+}
+
+/// All an encoder was told, in numbers that don't hang on where things lie.
+nonisolated(unsafe) var encoderSaid: [(String, UInt64)] = []
+nonisolated(unsafe) var listened: Set<String> = []
+
+func hashOf(_ bytes: UnsafeRawPointer, _ count: Int) -> UInt64 {
+    var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+    for word in UnsafeRawBufferPointer(start: bytes, count: count) { hash = (hash ^ UInt64(word)) &* 0x100_0000_01b3 }
+    return hash
+}
+
+func listen(to encoder: AnyObject) {
+    let kind: AnyClass = object_getClass(encoder)!
+    guard listened.insert(NSStringFromClass(kind)).inserted else { return }
+    print("OWN encoder", NSStringFromClass(kind))
+    func hook(_ name: String, _ make: (Selector, IMP) -> Any) {
+        let select = NSSelectorFromString(name)
+        guard let method = class_getInstanceMethod(kind, select) else { return print("OWN has no", name) }
+        method_setImplementation(method, imp_implementationWithBlock(make(select, method_getImplementation(method))))
+    }
+    func note(_ what: String, _ number: UInt64) { if encoderSaid.count < 20000 { encoderSaid.append((what, number)) } }
+    func contents(_ buffer: AnyObject?, _ offset: Int) -> UInt64 {
+        guard let buffer = buffer as? MTLBuffer else { return 0 }
+        guard buffer.storageMode != .private else { return 1 }
+        return hashOf(buffer.contents() + offset, max(0, min(256, buffer.length - offset)))
+    }
+    for stage in ["Vertex", "Fragment"] {
+        hook("set\(stage)Buffer:offset:atIndex:") { select, imp in
+            let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, AnyObject?, Int, Int) -> Void).self)
+            let new: @convention(block) (AnyObject, AnyObject?, Int, Int) -> Void = { me, buffer, offset, index in note("\(stage) buffer \(index)", contents(buffer, offset)); old(me, select, buffer, offset, index) }
+            return new
+        }
+        hook("set\(stage)Bytes:length:atIndex:") { select, imp in
+            let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, UnsafeRawPointer, Int, Int) -> Void).self)
+            let new: @convention(block) (AnyObject, UnsafeRawPointer, Int, Int) -> Void = { me, bytes, length, index in note("\(stage) bytes \(index)", hashOf(bytes, length)); old(me, select, bytes, length, index) }
+            return new
+        }
+    }
+    hook("setRenderPipelineState:") { select, imp in
+        let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, AnyObject) -> Void).self)
+        let new: @convention(block) (AnyObject, AnyObject) -> Void = { me, state in note("pipeline", UInt64(UInt(bitPattern: ObjectIdentifier(state)))); old(me, select, state) }
+        return new
+    }
+    func indices(_ buffer: AnyObject?, _ offset: Int, _ count: Int, _ type: Int) -> UInt64 {
+        guard let buffer = buffer as? MTLBuffer, buffer.storageMode != .private else { return 1 }
+        return hashOf(buffer.contents() + offset, min(count * (type == 0 ? 2 : 4), buffer.length - offset)) &+ UInt64(count)
+    }
+    hook("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:") { select, imp in
+        let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, Int, Int, Int, AnyObject, Int) -> Void).self)
+        let new: @convention(block) (AnyObject, Int, Int, Int, AnyObject, Int) -> Void = { me, kind, count, type, buffer, offset in note("draw", indices(buffer, offset, count, type)); old(me, select, kind, count, type, buffer, offset) }
+        return new
+    }
+    hook("drawIndexedPrimitives:indexCount:indexType:indexBuffer:indexBufferOffset:instanceCount:") { select, imp in
+        let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, Int, Int, Int, AnyObject, Int, Int) -> Void).self)
+        let new: @convention(block) (AnyObject, Int, Int, Int, AnyObject, Int, Int) -> Void = { me, kind, count, type, buffer, offset, copies in note("draw copies", indices(buffer, offset, count, type) &+ UInt64(copies)); old(me, select, kind, count, type, buffer, offset, copies) }
+        return new
+    }
+    hook("drawPrimitives:vertexStart:vertexCount:") { select, imp in
+        let old = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector, Int, Int, Int) -> Void).self)
+        let new: @convention(block) (AnyObject, Int, Int, Int) -> Void = { me, kind, start, count in note("draw arrays", UInt64(count)); old(me, select, kind, start, count) }
+        return new
     }
 }
 
