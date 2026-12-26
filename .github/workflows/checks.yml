@@ -60,12 +60,11 @@ jobs:
       - name: Measure
         run: |
           swift build --build-tests --package-path Reality 2>&1 | tail -2
-          end=$((SECONDS + 1300)); n=0
-          while [ $SECONDS -lt $end ]; do
-            n=$((n + 1)); date "+RUN $n %T"
-            swift test --skip-build --package-path Reality --filter aPictureStaysUntilTheNextIsReady > /tmp/o.log 2>&1 || echo "RUN $n FAILED"
-            grep -aE "OWN|recorded" /tmp/o.log | cut -c1-260
-          done
+          for n in 1 2; do swift test --skip-build --package-path Reality --filter OwnTests 2>&1 | grep -aE "OWN|error|✘"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: own-${{ matrix.run }}
+          path: /tmp/own
       - name: GPU
         if: always()
         run: log show --last 40m --style compact --predicate 'process == "kernel" AND (eventMessage CONTAINS "timeout detected" OR eventMessage CONTAINS "GPU hang")' | cut -c1-250 | head -40

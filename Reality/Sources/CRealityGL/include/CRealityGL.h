@@ -42,4 +42,5 @@ void reality_gl_renderbuffer_tile_samples(GLsizei samples, GLenum format, GLsize
 void reality_gl_framebuffer_tile_samples(GLuint texture, GLsizei samples);
 #endif
 
+extern int reality_gl_between;
 #endif

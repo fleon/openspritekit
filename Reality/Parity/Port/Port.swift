@@ -192,16 +192,34 @@ import SpriteKitShim
         let none = (0..<scene.width * scene.height).flatMap { _ in [0, 0, 0, 255] as [UInt8] }
         // ANGLE's Metal rounds a few pixels of a context's first frame otherwise.
         func isAlike(_ a: [UInt8], _ b: [UInt8]) -> Bool { zip(a, b).allSatisfy { abs(Int($0) - Int($1)) <= 2 } }
-        func off(_ a: [UInt8], _ b: [UInt8]) -> String {
-            var count = 0, most = 0, far = 0, box = (9999, 9999, -1, -1), sum = 0
-            for i in 0..<a.count { let d = abs(Int(a[i]) - Int(b[i])); sum += Int(a[i]); guard d > 0 else { continue }
-                count += 1; most = max(most, d); if d > 2 { far += 1; let p = i / 4, x = p % scene.width, y = p / scene.width; box = (min(box.0, x), min(box.1, y), max(box.2, x), max(box.3, y)) } }
-            return "\(count) off, \(far) by >2, most \(most), in \(box), sum \(sum)"
-        }
-        print("OWN \(scene.name) shell \(SKView.backdropPrograms != nil) frames \(frames)")
-        for (i, (a, b)) in zip(beside, [none, waited[0], waited[0], waited[1]]).enumerated() { print("OWN   \(isAlike(a, b) ? "ok " : "BAD") \(i): \(off(a, b)), waited sum \(b.reduce(0) { $0 + Int($1) })") }
-        if !isAlike(beside[1], waited[0]) || !isAlike(beside[3], waited[1]) { print("OWN   beside 1-2: \(off(beside[1], beside[2])); beside 3-1: \(off(beside[3], beside[1])); waited 0-1 \(off(waited[0], waited[1]))") }
         return (zip(beside, [none, waited[0], waited[0], waited[1]]).allSatisfy(isAlike) && !isAlike(waited[0], waited[1]) && !isAlike(waited[0], none), frames)
+    }
+
+    /// How often each of a new scene's first three frames is off the last scene's third.
+    func measureOwn(_ scene: ParityScene, between: Int32, seconds: Double) throws -> String {
+        reality_gl_between = between
+        defer { reality_gl_between = 0 }
+        renderer.contextWillGo()
+        func frames() throws -> [[UInt8]] {
+            let reality = try RealityRenderer(), backdrop = RealityBackdrop(reality, gl: renderer)
+            backdrop.buildsBeside = false
+            try scene.build(reality)
+            return (0..<3).map { _ in backdrop.render(width: scene.width, height: scene.height, elapsed: 0); return screen(backdrop, scene) }
+        }
+        _ = try frames()
+        let whole = try frames()[2]
+        var kinds: [[Int: Int]] = [[:], [:], [:]], scenes = 0, saved = 0
+        let end = Date().addingTimeInterval(seconds)
+        try Data(whole).write(to: URL(fileURLWithPath: "/tmp/own/\(scene.name)-whole.rgba"))
+        while Date() < end {
+            scenes += 1
+            for (i, picture) in try frames().enumerated() {
+                let off = zip(picture, whole).reduce(0) { $0 + ($1.0 != $1.1 ? 1 : 0) }
+                kinds[i][off, default: 0] += 1
+                if off > 20, saved < 6 { saved += 1; try Data(picture).write(to: URL(fileURLWithPath: "/tmp/own/\(scene.name)-between\(between)-scene\(scenes)-frame\(i)-off\(off).rgba")) }
+            }
+        }
+        return "\(scene.name) between \(between): \(scenes) scenes; " + kinds.enumerated().map { "frame \($0): \($1.sorted { $0.key < $1.key }.map { "\($0.key) off ×\($0.value)" }.joined(separator: ", "))" }.joined(separator: "; ")
     }
 
     /// Whether the last picture stays while the next has all but the effect it

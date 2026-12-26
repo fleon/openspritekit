@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 #define DEFINE_POINTER(result, name, parameters, arguments) static result(*p_##name) parameters;
 REALITY_GL_CALLS(DEFINE_POINTER)
@@ -58,7 +59,17 @@ static void draw_instanced_and_send(GLenum mode, GLsizei count, GLenum type, con
     send_first_draw();
 }
 
+int reality_gl_between = 0;
+static void (*bind_framebuffer)(GLenum, GLuint);
+static void bind_after(GLenum target, GLuint name) {
+    if (reality_gl_between == 1) p_glFlush();
+    if (reality_gl_between == 2) { GLsync sync = p_glFenceSync(0x9117, 0); p_glClientWaitSync(sync, 1, 20000000000ull); p_glDeleteSync(sync); }
+    bind_framebuffer(target, name);
+}
+
 static void send_first_draws(void) {
+    bind_framebuffer = p_glBindFramebuffer;
+    p_glBindFramebuffer = bind_after;
     memset(has_drawn, 0, sizeof has_drawn);
     current = 0;
     link_program = p_glLinkProgram;
