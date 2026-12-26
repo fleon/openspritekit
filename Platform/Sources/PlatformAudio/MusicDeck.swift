@@ -7,19 +7,13 @@ import Foundation
 /// to its end once. Segments stream from the file and are queued two loops
 /// ahead, topped up as the player consumes them.
 final class MusicDeck {
-    struct Fade {
-        var from: Float
-        var to: Float
-        var start: TimeInterval
-        var duration: TimeInterval
-    }
-
     private static let loopsAhead = 2
 
     let node = AVAudioPlayerNode()
     private(set) var loop: Range<AVAudioFramePosition>?
     var isPlaying = false
-    var fade: Fade?
+    /// How many fades it has been given: one that ends after another began is over already.
+    var fades = 0
     /// Where to pick up when the engine restarts after a stop.
     var resumeFrame: AVAudioFramePosition?
     private var file: AVAudioFile?
@@ -64,7 +58,7 @@ final class MusicDeck {
         node.stop()
         file = nil
         isPlaying = false
-        fade = nil
+        fades += 1
         resumeFrame = nil
     }
 

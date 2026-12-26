@@ -26,8 +26,6 @@ import UIKit
 /// silences it for a call, Siri or an alarm; the soundtrack comes back as
 /// they end, or at the latest as the app is next active.
 public final class AppleAudioBackend: AudioBackend {
-    private static let fadeStep: TimeInterval = 1.0 / 60
-
     private let bundle: Bundle
     private let soundExtensions: [String]
     private let musicExtensions: [String]
@@ -47,7 +45,7 @@ public final class AppleAudioBackend: AudioBackend {
     private var currentTrack: String?
     private var musicVolume: Float = 1
     private var musicFade: TimeInterval = 0
-    private var fadeTimer: Timer?
+    private let fader = MusicFader()
     /// The app is in the background: music waits for `resume()`.
     private var isInBackground = false
     private let sessionQueue = DispatchQueue(label: "\(Bundle.main.bundleIdentifier ?? "app").audio-session", qos: .userInitiated)
@@ -183,7 +181,7 @@ public final class AppleAudioBackend: AudioBackend {
             if old.isPlaying {
                 self.fade(old, to: 0, over: fade)
             } else {
-                old.release()
+                release(old)
             }
         }
         guard let track, let deck = prepareDeck(for: track, loop: loop) else {
@@ -270,7 +268,7 @@ public final class AppleAudioBackend: AudioBackend {
         let now = mach_absolute_time()
         for deck in decks where deck.isPlaying {
             if deck !== currentDeck {
-                deck.release()
+                release(deck)
             } else if engine.isRunning || deck.resumeFrame == nil {
                 // Once stopped, the first estimate is the closest.
                 deck.resumeFrame = deck.frame(at: now)
@@ -285,31 +283,27 @@ public final class AppleAudioBackend: AudioBackend {
     }
 
     private func fade(_ deck: MusicDeck, to volume: Float, over duration: TimeInterval) {
-        deck.fade = MusicDeck.Fade(from: deck.node.volume, to: volume, start: ProcessInfo.processInfo.systemUptime, duration: duration)
-        stepFades()
-        guard fadeTimer == nil, decks.contains(where: { $0.fade != nil }) else { return }
-        fadeTimer = Timer.scheduledTimer(withTimeInterval: Self.fadeStep, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.stepFades() }
+        deck.fades += 1
+        fader.fade(deck.node, to: volume, over: duration) { @Sendable [weak self, fade = deck.fades] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.faded(deck, fade) }
+            }
         }
     }
 
-    /// Linear volume ramps; a track that faded out is stopped.
-    private func stepFades() {
-        let now = ProcessInfo.processInfo.systemUptime
-        for deck in decks {
-            guard let fade = deck.fade else { continue }
-            let progress = fade.duration > 0 ? CGFloat((now - fade.start) / fade.duration).clamp(0, 1) : 1
-            deck.node.volume = Float(progress.lerp(CGFloat(fade.from), CGFloat(fade.to)))
-            deck.noteTime()
-            guard progress == 1 else { continue }
-            deck.fade = nil
-            if deck !== currentDeck { deck.release() }
-        }
-        if decks.allSatisfy({ $0.fade == nil }) {
-            fadeTimer?.invalidate()
-            fadeTimer = nil
-            pauseEngineIfIdle()
-        }
+    /// `deck` is at the volume its fade numbered `fade` led to: a track that
+    /// faded out is stopped.
+    private func faded(_ deck: MusicDeck, _ fade: Int) {
+        guard fade == deck.fades else { return }
+        deck.noteTime()
+        guard deck !== currentDeck else { return }
+        release(deck)
+        pauseEngineIfIdle()
+    }
+
+    private func release(_ deck: MusicDeck) {
+        fader.cancel(deck.node)
+        deck.release()
     }
 }
 #endif
