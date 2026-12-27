@@ -205,6 +205,23 @@ struct EffectTests {
         ])
     }
 
+    @Test func anEffectMayHaveALevelOfItsOwn() {
+        let harness = Harness()
+        harness.backend.clear()
+        harness.audio.soundLevel = 0
+        let id = harness.audio.playEffect("Tap", level: 0.6)
+        harness.audio.playEffect("Tap", repeats: true, level: 3)
+        harness.audio.stopEffect(id ?? 0, fadeDuration: 0.3)
+        #expect(harness.backend.calls == [
+            .soundLevel(0),
+            .leveledVoice(name: "Tap", rate: 1, looping: false, level: 0.6),
+            .leveledVoice(name: "Tap", rate: 1, looping: true, level: 1),
+            .stop(AudioVoice(id: 1), fade: 0.3),
+        ])
+        harness.audio.soundEnabled = false
+        #expect(harness.audio.playEffect("Tap", level: 1) == nil)
+    }
+
     @Test func loopingEffectsStopTogetherAndWhenSoundGoesOff() {
         let harness = Harness()
         let first = harness.audio.playEffect("Tap", repeats: true)

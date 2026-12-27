@@ -73,6 +73,10 @@ public protocol AudioBackend: AnyObject {
     /// can't hand one out; it then plays the sound once, as `play(sound:rate:)`.
     func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice?
 
+    /// The same at `level`, from 0 to 1, in place of what `setSoundLevel(_:)`
+    /// says, now and as that changes.
+    func play(sound name: String, rate: Float, looping: Bool, level: Float) -> AudioVoice?
+
     /// Fades a voice from `play(sound:rate:looping:)` out and lets it go.
     func stop(_ voice: AudioVoice, over fade: TimeInterval)
 }
@@ -97,6 +101,11 @@ public extension AudioBackend {
     func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
         play(sound: name, rate: rate)
         return nil
+    }
+
+    /// For a backend whose sounds all have one level: as loud as the others.
+    func play(sound name: String, rate: Float, looping: Bool, level: Float) -> AudioVoice? {
+        play(sound: name, rate: rate, looping: looping)
     }
 
     func stop(_ voice: AudioVoice, over fade: TimeInterval) {}
@@ -126,6 +135,8 @@ public final class RecordingAudioBackend: AudioBackend {
         case placedSound(name: String, rate: Float, volume: Float, pan: Float)
         case music(track: String?, loop: MusicLoop?, volume: Float, fade: TimeInterval)
         case voice(name: String, rate: Float, looping: Bool)
+        /// One at a level of its own.
+        case leveledVoice(name: String, rate: Float, looping: Bool, level: Float)
         case stop(AudioVoice, fade: TimeInterval)
         case suspend
         case resume
@@ -174,6 +185,12 @@ public final class RecordingAudioBackend: AudioBackend {
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
         calls.append(.voice(name: name, rate: rate, looping: looping))
+        voices += 1
+        return AudioVoice(id: voices)
+    }
+
+    public func play(sound name: String, rate: Float, looping: Bool, level: Float) -> AudioVoice? {
+        calls.append(.leveledVoice(name: name, rate: rate, looping: looping, level: level))
         voices += 1
         return AudioVoice(id: voices)
     }

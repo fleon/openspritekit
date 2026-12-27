@@ -138,7 +138,7 @@ public final class AudioManager {
     /// How loud every sound is, from 0 to 1, on top of its own volume: for
     /// a game with a volume slider, which saves it itself. It's heard at
     /// once, in the sounds already playing too. The soundtrack keeps its
-    /// volume.
+    /// volume, and so does an effect played at a `level` of its own.
     public static var soundLevel: Float {
         get { shared.soundLevel }
         set { shared.soundLevel = newValue }
@@ -210,9 +210,13 @@ public final class AudioManager {
 
     /// Plays a sound on a voice of its own: once, calling `onFinish` as it
     /// ends, or for ever when it `repeats`. Returns an id for `stopEffect`,
-    /// or nil while sound is off.
+    /// or nil while sound is off. `level`, from 0 to 1, is how loud this one
+    /// is in place of `soundLevel`, whatever that is or becomes: for a
+    /// narrator, say, with a volume slider of its own.
     @discardableResult
-    public func playEffect(_ name: String, repeats: Bool = false, variants count: Int? = nil, onFinish: (() -> Void)? = nil) -> Int? {
+    public func playEffect(
+        _ name: String, repeats: Bool = false, variants count: Int? = nil, level: Float? = nil, onFinish: (() -> Void)? = nil
+    ) -> Int? {
         let file = resolve(name, variants: count)
         configuration.onSound?(file)
         guard soundEnabled else { return nil }
@@ -220,7 +224,12 @@ public final class AudioManager {
         let rate = rate(of: file, like: name)
         nextEffect += 1
         let id = nextEffect
-        effects[id] = Effect(voice: backend.play(sound: file, rate: rate, looping: repeats), repeats: repeats)
+        let voice = if let level {
+            backend.play(sound: file, rate: rate, looping: repeats, level: min(max(level, 0), 1))
+        } else {
+            backend.play(sound: file, rate: rate, looping: repeats)
+        }
+        effects[id] = Effect(voice: voice, repeats: repeats)
         if !repeats {
             let heard = backend.duration(ofSound: file).map { $0 / TimeInterval(rate) } ?? 0
             clock.after(heard) { [weak self] in

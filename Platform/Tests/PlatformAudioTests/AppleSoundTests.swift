@@ -36,8 +36,8 @@ private final class Harness {
         queue.sync { voices.prepare(name, at: url, volume: volume, limit: limit) }
     }
 
-    func play(_ name: String, rate: Float = 1, share: Float = 1, pan: Float = 0, id: Int? = nil, repeats: Bool = false) {
-        change { $0.play(name, rate: rate, share: share, pan: pan, id: id, repeats: repeats) }
+    func play(_ name: String, rate: Float = 1, share: Float = 1, pan: Float = 0, id: Int? = nil, repeats: Bool = false, level: Float? = nil) {
+        change { $0.play(name, rate: rate, share: share, pan: pan, id: id, repeats: repeats, level: level) }
     }
 
     /// Changes what is heard, and renders a few frames at a time until it has
@@ -165,6 +165,22 @@ private func expect(_ heard: (left: Float, right: Float), _ left: Float, _ right
         expect(try harness.heard(), 0.2, 0.2)
         harness.play("Tone")
         expect(try harness.heard(), 0.2, 0.2)
+    }
+
+    @Test func onePlayedAtALevelOfItsOwnKeepsToIt() throws {
+        let harness = try Harness()
+        harness.prepare("Tone", at: try harness.file("Tone", seconds: 2), volume: 0.8)
+        harness.queue.sync { harness.voices.setLevel(0) }
+        harness.play("Tone", id: 1, level: 0.5)
+        expect(try harness.heard(), 0.2, 0.2)
+        harness.queue.sync { harness.voices.setLevel(1) }
+        expect(try harness.heard(), 0.2, 0.2)
+        harness.queue.sync { harness.voices.stop(1, over: 1) }
+        expect(try harness.heard(after: 0.5), 0.1, 0.1)
+        expect(try harness.heard(after: 0.6), 0, 0)
+        // Its voice plays the next one at everyone's level.
+        harness.play("Tone")
+        expect(try harness.heard(), 0.4, 0.4)
     }
 
     @Test func soundsOverlapUpToTheirLimit() throws {

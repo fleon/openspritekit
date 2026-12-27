@@ -61,6 +61,8 @@ nonisolated final class SoundVoices: @unchecked Sendable {
         var id: Int?
         /// Its sound's volume and that of this play.
         var volume: Float = 0
+        /// How loud it is in place of every sound's level.
+        var level: Float?
         /// The buffer it repeats for ever.
         var repeated: AVAudioPCMBuffer?
         var order = 0
@@ -202,8 +204,9 @@ nonisolated final class SoundVoices: @unchecked Sendable {
     // MARK: Plays
 
     /// Plays `name` at `share` of its volume. One with an `id` can be
-    /// stopped by it, and doesn't count among the sound's plays at once.
-    func play(_ name: String, rate: Float, share: Float, pan: Float, id: Int? = nil, repeats: Bool = false) {
+    /// stopped by it, and doesn't count among the sound's plays at once. One
+    /// with a `level` keeps to it, whatever `setLevel` says.
+    func play(_ name: String, rate: Float, share: Float, pan: Float, id: Int? = nil, repeats: Bool = false, level: Float? = nil) {
         guard !isSuspended, let sound = sounds[name], var buffer = buffer(of: name) else { return }
         if rate != 1, let sped = Self.sped(buffer, by: rate) { buffer = sped }
         let time = now()
@@ -212,6 +215,7 @@ nonisolated final class SoundVoices: @unchecked Sendable {
         voice.name = name
         voice.id = id
         voice.volume = sound.volume * share
+        voice.level = level
         voice.repeated = repeats ? buffer : nil
         voice.order = uses
         let length = TimeInterval(buffer.frameLength) / buffer.format.sampleRate
@@ -249,7 +253,7 @@ nonisolated final class SoundVoices: @unchecked Sendable {
 
     private func setVolume(of voice: Voice, at time: TimeInterval) {
         let left = voice.fade.map { Float(max(0, 1 - (time - $0.start) / $0.duration)) } ?? 1
-        voice.node.volume = voice.volume * level * left * voice.gain
+        voice.node.volume = voice.volume * (voice.level ?? level) * left * voice.gain
     }
 
     private func silence(_ voice: Voice) {
