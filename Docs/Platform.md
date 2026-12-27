@@ -144,8 +144,8 @@ Shell.audioDidOpen = { AudioManager.shared.use($0) }
 
 Then `AudioManager.shared.play(_:)` (a name or a `String` enum; returns the
 sound's duration; `skipIfPlaying`, `variants`), `playEffect(_:repeats:
-variants:onFinish:)` and `stopEffect(_:fadeDuration:)` for sounds on voices
-of their own, `playMusic(_:loop:)` (the track already playing keeps going,
+variants:level:onFinish:)` and `stopEffect(_:fadeDuration:)` for sounds on
+voices of their own, `playMusic(_:loop:)` (the track already playing keeps going,
 another crossfades in, nil fades out), `stopMusic`, `pauseMusic`,
 `resumeMusic`, `duckMusicForJingle()` and `restoreMusicAfterJingle(duration:)`
 (the free functions `playSound`, `playMusic`, `stopMusic`, `pauseMusic` and
@@ -155,7 +155,8 @@ switches, saved under `settings.soundEnabled` and `settings.musicEnabled`
 unless the configuration says otherwise, and `savedDataDidSync(_:)` follows
 another device's. `AudioManager.soundLevel`, from 0 to 1, turns every sound
 up or down on top of its own volume, those playing too, for a game with a
-volume slider; the game saves it. A play's own `volume` and `pan` (-1 left,
+volume slider; the game saves it. An effect played at a `level` keeps to that
+instead: a narrator with a slider of its own. A play's own `volume` and `pan` (-1 left,
 1 right) are for a sound from somewhere in a scene; Android and the desktop
 shell play it in the middle. Only the music switch silences the
 soundtrack: it mixes with other apps' audio, the player's own music

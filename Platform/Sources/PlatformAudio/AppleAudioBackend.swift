@@ -149,10 +149,18 @@ public final class AppleAudioBackend: AudioBackend {
     }
 
     public func play(sound name: String, rate: Float, looping: Bool) -> AudioVoice? {
+        voice(name, rate: rate, looping: looping, level: nil)
+    }
+
+    public func play(sound name: String, rate: Float, looping: Bool, level: Float) -> AudioVoice? {
+        voice(name, rate: rate, looping: looping, level: level)
+    }
+
+    private func voice(_ name: String, rate: Float, looping: Bool, level: Float?) -> AudioVoice? {
         guard files[name] != nil else { return nil }
         nextVoice += 1
         let id = nextVoice
-        soundQueue.async { [voices] in voices.play(name, rate: rate, share: 1, pan: 0, id: id, repeats: looping) }
+        soundQueue.async { [voices] in voices.play(name, rate: rate, share: 1, pan: 0, id: id, repeats: looping, level: level) }
         return AudioVoice(id: id)
     }
 
